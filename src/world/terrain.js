@@ -21,7 +21,7 @@ const CARVE_WORLD_SPAN = DESERT_TILE;
 const CARVE_WORLD_HALF = CARVE_WORLD_SPAN * 0.5;
 const CARVE_TEX_SIZE = 1024;
 const MAX_CAPSULE_STAMPS = 32;
-const CLIPMAP_HALF = 24;
+const CLIPMAP_HALF = 40;
 
 // Lower dramatic golden sun (elev = 0.245 rad = 14.0 deg toward -Z) so sweeping dunes cast long cinematic shadows without darkening valleys
 export const SUN_ELEV = 0.245;
@@ -550,7 +550,7 @@ function buildGeoClipmapGeometry() {
         positions.push(ix, c, iz);
       }
     }
-    const hole = 11;
+    const hole = (H >> 1) - 1;
     for (let iz = -H; iz < H; iz++) {
       for (let ix = -H; ix < H; ix++) {
         if (level > 0 && ix >= -hole && ix < hole && iz >= -hole && iz < hole) continue;
@@ -773,8 +773,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           vec4 dwV = evalDiveWave(clipAt, uTime);
           sandH += dwV.x * diveWaveFade;
         }
-        // Tuck the 1-ring inner safety overlap (ix/iz == 11, where CLIPMAP_HALF/2 = 12) cleanly below the finer ring
-        if (clipC > 1.5 && max(abs(position.x), abs(position.z)) < 11.5) {
+        // Tuck the 1-ring inner safety overlap (ix/iz == CLIPMAP_HALF/2 - 1) cleanly below the finer ring
+        if (clipC > 1.5 && max(abs(position.x), abs(position.z)) < ${(CLIPMAP_HALF * 0.5 - 0.5).toFixed(1)}) {
           sandH -= 0.05 * clipC;
         }
         #ifdef USE_TANGENT
@@ -865,9 +865,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         float dip = smoothstep(0.2, -3.4, rise);
         float ridge = lay.g;
         float steep = smoothstep(0.36, 0.66, length(H.yz));
-        float nearF = exp(-d * 0.0155);
-        // Keep mid-distance sculpted sand ripples readable further out so distant dunes never look flat/plastic!
-        float midF = exp(-d * 0.0034);
+        float nearF = exp(-d * 0.0115);
+        // Keep mid- and far-distance sculpted sand ripples & wind-carved dune texture physically readable!
+        float midF = exp(-d * 0.0024);
 
         // Subtle natural macro sand variation (warm golden ergs + subtle iron-ochre wind drifts + mineral bands — NO artificial flat patches!)
         float biomeRedNoise = texture2D(uRippleTex, sandXZ * 0.00075 + vec2(0.18, 0.63)).a;
@@ -892,8 +892,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         }
 
         float lee;
-        vec2 rip = blownRipple(r1.xy - 0.5, lee) * 0.78 * nearF * hold
-                 + (r2.xy - 0.5) * 0.36 * midF * (1.0 - 0.6 * steep);
+        vec2 rip = blownRipple(r1.xy - 0.5, lee) * 0.80 * nearF * hold
+                 + (r2.xy - 0.5) * 0.58 * midF * (1.0 - 0.55 * steep);
         if (fine2 > 0.0 && ripSuppress < 1.0) {
           vec4 rF = texture2D(uRippleTex, mat2(0.95, 0.31, -0.31, 0.95) * sandXZ * vec2(0.52, 0.62) + creep * 7.0);
           rip += (rF.xy - 0.5) * 0.56 * exp(-d * 0.055) * hold * fine2 * (1.0 - ripSuppress);
