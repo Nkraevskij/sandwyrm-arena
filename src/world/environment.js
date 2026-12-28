@@ -241,12 +241,12 @@ function createSkyDome(sunDir, rippleTex = null) {
                 tIn = (-bb + sqrt(discIn)) / aa;
               }
               float tStart = max(tIn, 8.0);
-              float tEnd = min(tOut, tStart + 215.0);
+              float tEnd = min(tOut, tStart + 225.0);
               float span = tEnd - tStart;
-              float stormVis = 1.0 - smoothstep(420.0, 760.0, tStart);
-              // Analytical early-out: skip all 10 raymarch steps on upper sky rays that pass above max cloud height (142m)!
+              float stormVis = 1.0 - smoothstep(640.0, 980.0, tStart);
+              // Analytical early-out: skip all 10 raymarch steps on upper sky rays that pass above max cloud height (175m)!
               float entryY = uCamPos.y + v.y * tStart;
-              if (span > 4.0 && stormVis > 0.005 && (entryY < 142.0 || v.y < 0.0)) {
+              if (span > 4.0 && stormVis > 0.005 && (entryY < 175.0 || v.y < 0.0)) {
                 float stepLen = span / 10.0;
                 vec3 stormAccum = vec3(0.0);
                 float stormTrans = 1.0;
@@ -254,47 +254,47 @@ function createSkyDome(sunDir, rippleTex = null) {
                 for (int si = 0; si < 10; si++) {
                   float t = tStart + (float(si) + 0.5) * stepLen;
                   vec3 p = uCamPos + v * t;
-                  if (p.y > 138.0) continue;
+                  if (p.y > 172.0) continue;
                   float rXZ = length(p.xz);
 
                   // Soft billowing radial entry & exit envelope (ZERO hard wall!)
-                  float rEnv = smoothstep(R_IN, R_IN + 58.0, rXZ) * (1.0 - smoothstep(R_OUT - 35.0, R_OUT, rXZ));
-                  // Organic world-space boiling cumulus top height (54m..132m)
-                  float dome1 = texture2D(uRippleTex, p.xz * 0.0020 + vec2(uTime * 0.007, -uTime * 0.005)).a;
-                  float dome2 = texture2D(uRippleTex, p.xz * 0.0058 - vec2(uTime * 0.014, uTime * 0.010)).a;
-                  float topH = 54.0 + dome1 * 62.0 + (dome2 - 0.5) * 28.0;
-                  float hEnv = (1.0 - smoothstep(topH * 0.36, topH, p.y)) * smoothstep(-40.0, 14.0, p.y);
+                  float rEnv = smoothstep(R_IN, R_IN + 54.0, rXZ) * (1.0 - smoothstep(R_OUT - 32.0, R_OUT, rXZ));
+                  // Towering sculpted cauliflower Haboob cumulus top height (72m..165m!)
+                  float dome1 = texture2D(uRippleTex, p.xz * 0.0018 + vec2(uTime * 0.006, -uTime * 0.004)).a;
+                  float dome2 = texture2D(uRippleTex, p.xz * 0.0052 - vec2(uTime * 0.013, uTime * 0.009)).a;
+                  float topH = 72.0 + dome1 * 72.0 + (dome2 - 0.45) * 34.0;
+                  float hEnv = (1.0 - smoothstep(topH * 0.34, topH, p.y)) * smoothstep(-40.0, 12.0, p.y);
 
                   if (rEnv * hEnv > 0.004) {
                     // Continuous 3D swirling volumetric dust density in world space (zero seams, zero squares!)
-                    vec2 wUV1 = p.xz * 0.0044 + vec2(p.y * 0.0030 + uTime * 0.020, -p.y * 0.0022 - uTime * 0.013);
-                    vec2 wUV2 = p.xz * 0.0115 + vec2(-p.y * 0.0058 - uTime * 0.036, p.y * 0.0046 + uTime * 0.024);
+                    vec2 wUV1 = p.xz * 0.0040 + vec2(p.y * 0.0028 + uTime * 0.022, -p.y * 0.0020 - uTime * 0.014);
+                    vec2 wUV2 = p.xz * 0.0108 + vec2(-p.y * 0.0056 - uTime * 0.038, p.y * 0.0044 + uTime * 0.026);
                     float n1 = texture2D(uRippleTex, wUV1).a;
                     float n2 = texture2D(uRippleTex, wUV2).a;
-                    float rawD = n1 * 0.62 + n2 * 0.38;
-                    float dens = smoothstep(0.22, 0.80, rawD) * hEnv * rEnv;
+                    float rawD = n1 * 0.58 + n2 * 0.42;
+                    float dens = smoothstep(0.18, 0.78, rawD) * hEnv * rEnv;
 
                     if (dens > 0.004) {
-                      // True volumetric sun self-shadowing: sample cloud density toward the sun
-                      vec3 pSun = p + uSunDir * 28.0 + vec3(0.0, 10.0, 0.0);
-                      vec2 sUV1 = pSun.xz * 0.0044 + vec2(pSun.y * 0.0030 + uTime * 0.020, -pSun.y * 0.0022 - uTime * 0.013);
+                      // True volumetric sun self-shadowing: sample cloud density toward the sun & upward!
+                      vec3 pSun = p + uSunDir * 32.0 + vec3(0.0, 14.0, 0.0);
+                      vec2 sUV1 = pSun.xz * 0.0040 + vec2(pSun.y * 0.0028 + uTime * 0.022, -pSun.y * 0.0020 - uTime * 0.014);
                       float nSun = texture2D(uRippleTex, sUV1).a;
-                      float sunTrans = exp(-smoothstep(0.22, 0.82, nSun) * 2.35);
+                      float sunTrans = exp(-smoothstep(0.18, 0.80, nSun) * 2.85);
 
                       float hFrac = clamp(p.y / max(topH, 1.0), 0.0, 1.0);
-                      vec3 darkCore = vec3(0.118, 0.058, 0.026);
-                      vec3 midSand  = vec3(0.370, 0.218, 0.114);
-                      vec3 litCrest = vec3(0.765, 0.515, 0.278);
+                      vec3 darkCore = vec3(0.082, 0.038, 0.016);
+                      vec3 midSand  = vec3(0.340, 0.190, 0.095);
+                      vec3 litCrest = vec3(0.900, 0.605, 0.310);
 
-                      vec3 stepCol = mix(darkCore, midSand, clamp(sunTrans * 0.62 + hFrac * 0.38, 0.0, 1.0));
-                      stepCol = mix(stepCol, litCrest, smoothstep(0.32, 0.90, sunTrans * (0.45 + 0.55 * hFrac)));
-                      // Golden forward-scattered sunlight glowing through upper cloud edges
-                      stepCol += vec3(0.92, 0.62, 0.32) * pow(s, 3.0) * sunTrans * (0.25 + 0.55 * hFrac) * 0.42;
+                      vec3 stepCol = mix(darkCore, midSand, clamp(sunTrans * 0.58 + hFrac * 0.42, 0.0, 1.0));
+                      stepCol = mix(stepCol, litCrest, smoothstep(0.28, 0.88, sunTrans * (0.40 + 0.60 * hFrac)));
+                      // Golden-copper backlit silver lining glowing through upper cauliflower cloud crests!
+                      stepCol += vec3(1.0, 0.68, 0.34) * (0.20 + 0.80 * pow(s, 2.5)) * sunTrans * smoothstep(0.45, 0.98, hFrac) * 0.55;
 
-                      float stepAlpha = 1.0 - exp(-dens * stepLen * 0.024);
+                      float stepAlpha = 1.0 - exp(-dens * stepLen * 0.030);
                       stormAccum += stormTrans * stepAlpha * stepCol;
                       stormTrans *= (1.0 - stepAlpha);
-                      if (stormTrans < 0.025) break;
+                      if (stormTrans < 0.022) break;
                     }
                   }
                 }
@@ -302,7 +302,7 @@ function createSkyDome(sunDir, rippleTex = null) {
                 float stormCov = (1.0 - stormTrans) * stormVis;
                 vec3 stormFinal = stormAccum / max(1.0 - stormTrans, 0.001);
                 // Smooth atmospheric distance integration into desert horizon
-                float farHaze = smoothstep(260.0, 680.0, tStart) * 0.38;
+                float farHaze = smoothstep(380.0, 920.0, tStart) * 0.42;
                 stormFinal = mix(stormFinal, hz, farHaze);
                 col = mix(col, stormFinal, clamp(stormCov, 0.0, 0.96));
               }
@@ -1658,95 +1658,183 @@ function createLandmarkRocks(maxAniso = 8, mountainAssets = null) {
 function createAirborneAtmosphere(dustTex) {
   const group = new THREE.Group();
 
-  // 1) Fine sunlit airborne sand grains (tightens & whips fast past camera inside the storm)
-  const count = 640;
-  const spanXZ = 165;
-  const spanY = 44;
+  // 1) Crisp wind-whipped airborne sand streaks (velocity-oriented ShaderMaterial -> ZERO round polka-dots!)
+  const count = 720;
+  const spanXZ = 145;
+  const spanY = 38;
   const positions = new Float32Array(count * 3);
   const speeds = new Float32Array(count);
+  const seeds = new Float32Array(count);
   const rand = createSeededRandom(5512);
 
   for (let i = 0; i < count; i++) {
     positions[i * 3] = (rand() - 0.5) * spanXZ;
     positions[i * 3 + 1] = rand() * spanY - 6;
     positions[i * 3 + 2] = (rand() - 0.5) * spanXZ;
-    speeds[i] = 0.75 + rand() * 1.25;
+    speeds[i] = 0.75 + rand() * 1.35;
+    seeds[i] = rand();
   }
 
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  const baseQuad = new THREE.PlaneGeometry(1, 1);
+  const streakGeo = new THREE.InstancedBufferGeometry();
+  streakGeo.index = baseQuad.index;
+  streakGeo.attributes.position = baseQuad.attributes.position;
+  streakGeo.attributes.uv = baseQuad.attributes.uv;
+  const streakPosAttr = new THREE.InstancedBufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage);
+  streakGeo.setAttribute('aPos', streakPosAttr);
+  streakGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 1));
+  streakGeo.instanceCount = count;
 
-  const mat = new THREE.PointsMaterial({
-    map: dustTex,
-    color: 0xf7e4c4,
-    size: 0.34,
-    sizeAttenuation: true,
+  const streakMat = new THREE.ShaderMaterial({
     transparent: true,
-    opacity: 0.14,
     depthWrite: false,
-    blending: THREE.NormalBlending,
+    depthTest: true,
+    fog: false,
+    uniforms: {
+      uWindDir: { value: new THREE.Vector3(WIND_DIR.x, -0.06, WIND_DIR.y).normalize() },
+      uStorm: { value: 0 },
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec3 aPos;
+      attribute float aSeed;
+      uniform vec3 uWindDir;
+      uniform float uStorm;
+      varying vec2 vUv;
+      varying float vFade;
+      varying float vSeed;
+
+      void main() {
+        vUv = uv;
+        vSeed = aSeed;
+        vec3 toCam = normalize(cameraPosition - aPos);
+        vec3 side = normalize(cross(uWindDir, toCam) + vec3(0.0, 0.001, 0.0));
+        // Elongate sharply along wind direction inside the storm (crisp whipping sand needles & wind ribbons!)
+        float len = mix(0.28, 3.6 + aSeed * 3.4, uStorm);
+        float wid = mix(0.055, 0.085 + aSeed * 0.055, uStorm);
+        vec3 worldPos = aPos + uWindDir * (position.x * len) + side * (position.y * wid);
+        float dist = length(cameraPosition - aPos);
+        vFade = smoothstep(2.5, 10.0, dist) * (1.0 - smoothstep(42.0, 78.0, dist));
+        gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uStorm;
+      varying vec2 vUv;
+      varying float vFade;
+      varying float vSeed;
+      void main() {
+        // Tapered razor-clean wind streak (zero square edges, zero round bokeh orbs!)
+        float lx = 1.0 - abs(vUv.x * 2.0 - 1.0);
+        float ly = 1.0 - abs(vUv.y * 2.0 - 1.0);
+        float shape = smoothstep(0.0, 0.55, lx) * smoothstep(0.0, 0.85, ly);
+        float alpha = shape * vFade * mix(0.14, 0.42 + vSeed * 0.24, uStorm);
+        if (alpha < 0.008) discard;
+        vec3 col = mix(vec3(0.92, 0.78, 0.56), vec3(0.84, 0.58, 0.34), uStorm * 0.65 + vSeed * 0.25);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
   });
+  const streakMesh = new THREE.Mesh(streakGeo, streakMat);
+  streakMesh.frustumCulled = false;
+  streakMesh.renderOrder = 4;
+  group.add(streakMesh);
 
-  const points = new THREE.Points(geo, mat);
-  points.frustumCulled = false;
-  group.add(points);
-
-  // 2) Secondary storm-only fine swirling sand haze specks (strictly circular Points, never flat sheets!)
-  const mistCount = 180;
-  const mistSpanXZ = 110;
-  const mistSpanY = 36;
+  // 2) Secondary storm-only elongated wispy wind-blown sand curtains (horizontal feathery streaks, NEVER round dots!)
+  const mistCount = 110;
+  const mistSpanXZ = 105;
+  const mistSpanY = 30;
   const mistPos = new Float32Array(mistCount * 3);
   const mistSpeeds = new Float32Array(mistCount);
+  const mistSeeds = new Float32Array(mistCount);
   for (let i = 0; i < mistCount; i++) {
     mistPos[i * 3] = (rand() - 0.5) * mistSpanXZ;
     mistPos[i * 3 + 1] = rand() * mistSpanY - 4;
     mistPos[i * 3 + 2] = (rand() - 0.5) * mistSpanXZ;
     mistSpeeds[i] = 0.85 + rand() * 1.1;
+    mistSeeds[i] = rand();
   }
-  const mistGeo = new THREE.BufferGeometry();
-  mistGeo.setAttribute('position', new THREE.BufferAttribute(mistPos, 3));
-  const mistMat = new THREE.PointsMaterial({
-    map: dustTex,
-    color: 0xd9a064,
-    size: 1.6,
-    sizeAttenuation: true,
-    transparent: true,
-    opacity: 0.0,
-    depthWrite: false,
-    blending: THREE.NormalBlending,
-  });
-  const mistPoints = new THREE.Points(mistGeo, mistMat);
-  mistPoints.frustumCulled = false;
-  group.add(mistPoints);
+  const mistGeo = new THREE.InstancedBufferGeometry();
+  mistGeo.index = baseQuad.index;
+  mistGeo.attributes.position = baseQuad.attributes.position;
+  mistGeo.attributes.uv = baseQuad.attributes.uv;
+  const mistPosAttr = new THREE.InstancedBufferAttribute(mistPos, 3).setUsage(THREE.DynamicDrawUsage);
+  mistGeo.setAttribute('aPos', mistPosAttr);
+  mistGeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(mistSeeds, 1));
+  mistGeo.instanceCount = mistCount;
 
-  const calmDustCol = new THREE.Color(0xf7e4c4);
-  const stormDustCol = new THREE.Color(0xe0a668);
+  const mistMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    depthTest: true,
+    fog: false,
+    uniforms: {
+      uWindDir: { value: new THREE.Vector3(WIND_DIR.x, -0.05, WIND_DIR.y).normalize() },
+      uStorm: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      attribute vec3 aPos;
+      attribute float aSeed;
+      uniform vec3 uWindDir;
+      varying vec2 vUv;
+      varying float vFade;
+      varying float vSeed;
+      void main() {
+        vUv = uv;
+        vSeed = aSeed;
+        vec3 toCam = normalize(cameraPosition - aPos);
+        vec3 side = normalize(cross(uWindDir, toCam) + vec3(0.0, 0.001, 0.0));
+        float len = 12.0 + aSeed * 14.0;
+        float wid = 1.6 + aSeed * 1.8;
+        vec3 worldPos = aPos + uWindDir * (position.x * len) + side * (position.y * wid);
+        float dist = length(cameraPosition - aPos);
+        vFade = smoothstep(5.0, 16.0, dist) * (1.0 - smoothstep(34.0, 58.0, dist));
+        gl_Position = projectionMatrix * viewMatrix * vec4(worldPos, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uStorm;
+      varying vec2 vUv;
+      varying float vFade;
+      varying float vSeed;
+      void main() {
+        vec2 p = vUv * 2.0 - 1.0;
+        float r2 = dot(p, p);
+        if (r2 >= 1.0) discard;
+        float soft = pow(1.0 - r2, 2.2);
+        float alpha = soft * vFade * uStorm * (0.14 + vSeed * 0.08);
+        if (alpha < 0.005) discard;
+        vec3 col = mix(vec3(0.42, 0.24, 0.12), vec3(0.72, 0.46, 0.24), vSeed * 0.7);
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+  });
+  const mistMesh = new THREE.Mesh(mistGeo, mistMat);
+  mistMesh.frustumCulled = false;
+  mistMesh.renderOrder = 3;
+  group.add(mistMesh);
 
   function update(dt, time, cameraPos, stormAmt = 0) {
     const s = Math.max(0, Math.min(1, stormAmt));
     const s2 = s * s;
 
-    // Inside the sandstorm: dense fine sand grains whip past the camera (ZERO flat planes or square corners!)
-    mat.opacity = 0.14 + s * 0.64;
-    mat.size = 0.34 + s * 0.42;
-    mat.color.lerpColors(calmDustCol, stormDustCol, s);
+    streakMat.uniforms.uStorm.value = s;
+    streakMat.uniforms.uTime.value = time;
+    mistMat.uniforms.uStorm.value = s;
+    mistMesh.visible = s > 0.01;
 
-    mistMat.opacity = s * 0.24;
-    mistMat.size = 1.4 + s * 1.6;
-
-    const posAttr = geo.attributes.position;
-    const arr = posAttr.array;
-    const gustMul = 1.0 + s * 6.5 + s2 * 2.5;
-    const windX = WIND_DIR.x * 11.5 * gustMul;
-    const windZ = WIND_DIR.y * 11.5 * gustMul;
-    const curSpanXZ = spanXZ * (1.0 - s * 0.52);
+    const arr = streakPosAttr.array;
+    const gustMul = 1.0 + s * 7.5 + s2 * 3.0;
+    const windX = WIND_DIR.x * 12.5 * gustMul;
+    const windZ = WIND_DIR.y * 12.5 * gustMul;
+    const curSpanXZ = spanXZ * (1.0 - s * 0.46);
     const halfSpanXZ = curSpanXZ * 0.5;
 
     for (let i = 0; i < count; i++) {
       const idx = i * 3;
       const sp = speeds[i];
       arr[idx] += windX * sp * dt;
-      arr[idx + 1] += (Math.sin(time * (0.8 + s * 5.0) + i * 0.7) * (0.55 + s * 3.8)) * dt;
+      arr[idx + 1] += (Math.sin(time * (0.8 + s * 5.0) + i * 0.7) * (0.45 + s * 3.2)) * dt;
       arr[idx + 2] += windZ * sp * dt;
 
       const dx = arr[idx] - cameraPos.x;
@@ -1761,18 +1849,17 @@ function createAirborneAtmosphere(dustTex) {
       if (dy > spanY * 0.55) arr[idx + 1] -= spanY;
       else if (dy < -spanY * 0.45) arr[idx + 1] += spanY;
     }
-    posAttr.needsUpdate = true;
+    streakPosAttr.needsUpdate = true;
 
     if (s > 0.01) {
-      const mAttr = mistGeo.attributes.position;
-      const mArr = mAttr.array;
+      const mArr = mistPosAttr.array;
       const halfM = mistSpanXZ * 0.5;
       for (let i = 0; i < mistCount; i++) {
         const idx = i * 3;
         const sp = mistSpeeds[i];
-        mArr[idx] += windX * 0.82 * sp * dt;
-        mArr[idx + 1] += Math.sin(time * 3.5 + i * 1.1) * 2.2 * dt;
-        mArr[idx + 2] += windZ * 0.82 * sp * dt;
+        mArr[idx] += windX * 0.78 * sp * dt;
+        mArr[idx + 1] += Math.sin(time * 3.5 + i * 1.1) * 1.8 * dt;
+        mArr[idx + 2] += windZ * 0.78 * sp * dt;
 
         const dx = mArr[idx] - cameraPos.x;
         if (dx > halfM) mArr[idx] -= mistSpanXZ;
@@ -1786,7 +1873,7 @@ function createAirborneAtmosphere(dustTex) {
         if (dy > mistSpanY * 0.55) mArr[idx + 1] -= mistSpanY;
         else if (dy < -mistSpanY * 0.45) mArr[idx + 1] += mistSpanY;
       }
-      mAttr.needsUpdate = true;
+      mistPosAttr.needsUpdate = true;
     }
   }
 

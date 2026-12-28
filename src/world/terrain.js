@@ -550,7 +550,7 @@ function buildGeoClipmapGeometry() {
         positions.push(ix, c, iz);
       }
     }
-    const hole = 15;
+    const hole = 11;
     for (let iz = -H; iz < H; iz++) {
       for (let ix = -H; ix < H; ix++) {
         if (level > 0 && ix >= -hole && ix < hole && iz >= -hole && iz < hole) continue;
@@ -773,9 +773,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           vec4 dwV = evalDiveWave(clipAt, uTime);
           sandH += dwV.x * diveWaveFade;
         }
-        // Tuck the 1-ring inner safety overlap cleanly below the finer ring so it NEVER pokes through shadowed valleys
-        if (clipC > 1.5 && max(abs(position.x), abs(position.z)) < 15.5) {
-          sandH -= 0.06 * clipC;
+        // Tuck the 1-ring inner safety overlap (ix/iz == 11, where CLIPMAP_HALF/2 = 12) cleanly below the finer ring
+        if (clipC > 1.5 && max(abs(position.x), abs(position.z)) < 11.5) {
+          sandH -= 0.05 * clipC;
         }
         #ifdef USE_TANGENT
           vec3 objectTangent = vec3( tangent.xyz );
@@ -973,12 +973,19 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         vec3 dirHaze = refHaze(v, uSunDir, uStorm);
         col = mix(col, dirHaze * vec3(1.08, 0.96, 0.82), sal * 0.22 * (0.35 + 0.65 * sh));
 
-        // Apocalyptic boiling dark sandstorm wall around arena edge (r = 615m) + blinding murk inside!
+        // Apocalyptic boiling dark sandstorm wall around arena edge (r = 558m) + raging wind-whipped sand sheets inside!
         float ring = length(vSandWorldPos.xz);
         vec3 stormC = vec3(0.0);
-        if (ring > STORM_WALL - 95.0) {
+        if (ring > STORM_WALL - 95.0 || uStorm > 0.02) {
           stormC = stormWallCol(vSandWorldPos, uRippleTex, uTime);
-          col = mix(col, stormC, smoothstep(STORM_WALL - 95.0, STORM_WALL + 40.0, ring) * (1.0 - exp(-d * 0.035)));
+          // Fast howling wind-driven sand sheets ripping across the dunes inside the storm
+          float gustSheet1 = texture2D(uRippleTex, vec2(sandXZ.x * 0.014 - uTime * 0.42, sandXZ.y * 0.036 - uTime * 1.65)).a;
+          float gustSheet2 = texture2D(uRippleTex, vec2(sandXZ.x * 0.030 - uTime * 0.72, sandXZ.y * 0.078 - uTime * 2.45)).a;
+          float sheetMask = smoothstep(0.38, 0.84, gustSheet1 * 0.62 + gustSheet2 * 0.38);
+          vec3 sheetCol = mix(vec3(0.24, 0.13, 0.062), vec3(0.68, 0.44, 0.23), sheetMask * (0.5 + 0.5 * toSun));
+          stormC = mix(stormC, sheetCol, 0.45 + 0.35 * sheetMask);
+          float edgeBlend = smoothstep(STORM_WALL - 95.0, STORM_WALL + 40.0, ring) * (1.0 - exp(-d * 0.035));
+          col = mix(col, stormC, clamp(edgeBlend + uStorm * sheetMask * 0.42, 0.0, 0.92));
         }
 
         // Cinematic valley-hugging atmospheric mist + storm-wall horizon merge
