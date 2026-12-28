@@ -1655,6 +1655,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   const tmpNext = new THREE.Vector3();
   const tmpNormal = new THREE.Vector3();
   const tmpForward = new THREE.Vector3();
+  const tmpNegForward = new THREE.Vector3();
   const tmpSide = new THREE.Vector3();
   const tmpUp = new THREE.Vector3();
   const tmpMat = new THREE.Matrix4();
@@ -1662,6 +1663,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   const tmpQuat = new THREE.Quaternion();
   const tmpLookMat = new THREE.Matrix4();
   const rollQuat = new THREE.Quaternion();
+  const seg2Pos = new THREE.Vector3();
+  const seg2Quat = new THREE.Quaternion();
+  const seg2Scale = new THREE.Vector3(1, 1, 1);
+  const tmpSamplePt = new THREE.Vector3();
   const zAxis = new THREE.Vector3(0, 0, 1);
   const upVec = new THREE.Vector3(0, 1, 0);
 
@@ -1740,7 +1745,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     tmpSide.crossVectors(tmpForward, tmpUp).normalize();
     tmpUp.crossVectors(tmpSide, tmpForward).normalize();
 
-    tmpLookMat.makeBasis(tmpSide, tmpUp, tmpForward.clone().negate());
+    tmpNegForward.copy(tmpForward).negate();
+    tmpLookMat.makeBasis(tmpSide, tmpUp, tmpNegForward);
     headGroup.quaternion.setFromRotationMatrix(tmpLookMat);
     rollQuat.setFromAxisAngle(zAxis, state.bank * (0.22 + state.driftFactor * 0.24));
     headGroup.quaternion.multiply(rollQuat);
@@ -1749,9 +1755,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
     // Instanced body segments FIRST so we capture segment[2]'s EXACT 3D world transform (wave, pulse, slither, slope, roll)
     // and weld the rider directly onto segment[2]'s armor surface -> ZERO floating above or sinking into the worm!
-    const seg2Pos = new THREE.Vector3();
-    const seg2Quat = new THREE.Quaternion();
-    const seg2Scale = new THREE.Vector3(1, 1, 1);
+    seg2Scale.set(1, 1, 1);
     let curDist = segSpacing * 0.18;
     const denomSeg = Math.max(1, activeSegCount - 1);
     for (let i = 0; i < activeSegCount; i++) {
@@ -1786,7 +1790,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       tmpPos.x += tmpSide.x * latSway;
       tmpPos.z += tmpSide.z * latSway;
 
-      tmpLookMat.makeBasis(tmpSide, tmpUp, tmpForward.clone().negate());
+      tmpNegForward.copy(tmpForward).negate();
+      tmpLookMat.makeBasis(tmpSide, tmpUp, tmpNegForward);
       tmpQuat.setFromRotationMatrix(tmpLookMat);
       // Progressive muscular bank rolling down the body during turns & Drift!
       const segRoll = state.bank * (0.24 + state.driftFactor * 0.24) * Math.exp(-i * 0.065);
@@ -2040,15 +2045,14 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     if (!state.alive) return outArr;
     const activeSegCount = state.segmentCount;
     const step = 2;
-    const p = new THREE.Vector3();
     for (let i = 2; i < activeSegCount - 2; i += step) {
       const t = i / Math.max(1, activeSegCount - 1);
       const { scale: tailScale } = computeProfileByT(t);
       const dist = (i + 0.38) * segSpacing + wormScale * 0.05;
-      sampleTrail(dist, p);
+      sampleTrail(dist, tmpSamplePt);
       // Skip segments physically buried beneath the desert sand!
-      if (p.y < getTerrainHeight(p.x, p.z) - 1.6) continue;
-      outArr.push({ x: p.x, z: p.z, radius: baseRadius * tailScale * 0.90 });
+      if (tmpSamplePt.y < getTerrainHeight(tmpSamplePt.x, tmpSamplePt.z) - 1.6) continue;
+      outArr.push({ x: tmpSamplePt.x, z: tmpSamplePt.z, radius: baseRadius * tailScale * 0.90 });
     }
     return outArr;
   }
@@ -2108,8 +2112,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           if (headMaterial?.userData?.uDissolve) headMaterial.userData.uDissolve.value = 0.0;
         }
       }
-      dustPlume.update(dt, time, state.position, state.heading, baseRadius, 0, sampleTrail, 80, false);
-      sandSpray.update(dt, time);
+      if (!sandParticles) {
+        dustPlume.update(dt, time, state.position, state.heading, baseRadius, 0, sampleTrail, 80, false);
+        sandSpray.update(dt, time);
+      }
       return;
     }
 

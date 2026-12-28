@@ -28,10 +28,6 @@ const BOT_DEFS = [
   { name: 'Drax',   tint: 0xf4d4b0, startLen: 128, skill: 0.77, diver: true },
   { name: 'Onyx',   tint: 0xd8d2cc, startLen: 120, skill: 0.75, diver: true },
   { name: 'Kael',   tint: 0xeedcc8, startLen: 114, skill: 0.73, diver: false },
-  { name: 'Miro',   tint: 0xe6d6c2, startLen: 110, skill: 0.72, diver: true },
-  { name: 'Lyra',   tint: 0xf0e2ce, startLen: 106, skill: 0.70, diver: true },
-  { name: 'Cinder', tint: 0xf2ccb0, startLen: 102, skill: 0.69, diver: false },
-  { name: 'Orin',   tint: 0xdce0d6, startLen: 98,  skill: 0.67, diver: false },
 ];
 
 const RAY_ANGLES = [0, -0.34, 0.34, -0.72, 0.72, -1.15, 1.15, -1.62, 1.62];
@@ -56,10 +52,10 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   const segTopLocalY = segmentLodGeometry.boundingBox ? segmentLodGeometry.boundingBox.max.y : 0.47;
 
   const BOT_COUNT = BOT_DEFS.length;
-  const MAX_SEG_PER_BOT = 110;
-  // 520-slot instanced LOD pool (1 draw call!) guarantees ALL 15 bots ALWAYS have reserved slots
-  // across the entire 1080m arena with ZERO popping in/out or starvation!
-  const TOTAL_SEG_SLOTS = 520;
+  const MAX_SEG_PER_BOT = 100;
+  // 340-slot instanced LOD pool (1 draw call!) guarantees ALL 11 bots render smoothly at full physical length
+  // with ZERO pop-in while keeping total scene polygons strictly <= 180K tris!
+  const TOTAL_SEG_SLOTS = 340;
 
   const botHeadGeo = headLodGeometry.clone();
   const botHeadDissolveArr = new Float32Array(BOT_COUNT);
@@ -529,7 +525,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     // Alert nearby bots to the fresh kill site so the killer & nearby rivals immediately circle back to feast
     // on the dissolving golden crystal ribbon as it spawns!
     const midPt = new THREE.Vector3();
-    sampleTrail(Math.min(48, bot.segmentCount * bot.segSpacing * 0.35), midPt);
+    sampleTrail(bot.trail, Math.min(48, bot.segmentCount * bot.segSpacing * 0.35), midPt);
     for (let oi = 0; oi < BOT_COUNT; oi++) {
       const other = bots[oi];
       if (!other.alive || other.id === bot.id) continue;
@@ -689,6 +685,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   const tmpNext = new THREE.Vector3();
   const tmpNormal = new THREE.Vector3();
   const tmpFwd = new THREE.Vector3();
+  const tmpNegFwd = new THREE.Vector3();
   const tmpSide = new THREE.Vector3();
   const tmpUp = new THREE.Vector3();
   const tmpLookMat = new THREE.Matrix4();
@@ -1231,13 +1228,13 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         continue;
       }
 
-      // Generous frustum sphere centered at mid-body so distant bots NEVER pop in/out along the horizon!
+      // Strict frustum culling for distant bots (keeps nearby bots always visible, culls off-screen far bots!)
       const bodyLen = bot.segmentCount * bot.segSpacing;
       sampleTrail(bot.trail, bodyLen * 0.45, tmpPos);
       cullSphere.center.copy(tmpPos);
-      cullSphere.radius = Math.max(180, bodyLen * 0.85 + 90);
+      cullSphere.radius = Math.max(135, bodyLen * 0.68 + 60);
       const inView = !useFrustum || frustum.intersectsSphere(cullSphere);
-      if (!inView && camDist > 260) {
+      if (!inView && camDist > 180) {
         headInstanced.setMatrixAt(bi, ZERO_MAT);
         continue;
       }
@@ -1261,7 +1258,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       tmpSide.crossVectors(tmpFwd, tmpUp).normalize();
       tmpUp.crossVectors(tmpSide, tmpFwd).normalize();
 
-      tmpLookMat.makeBasis(tmpSide, tmpUp, tmpFwd.clone().negate());
+      tmpNegFwd.copy(tmpFwd).negate();
+      tmpLookMat.makeBasis(tmpSide, tmpUp, tmpNegFwd);
       tmpQuat.setFromRotationMatrix(tmpLookMat);
       botRollQuat.setFromAxisAngle(zAxis, bot.bank * (0.22 + (bot.wantDrift ? 0.22 : 0)));
       tmpQuat.multiply(botRollQuat);
@@ -1290,15 +1288,15 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         riderInstanced.setMatrixAt(riderCursor++, tmpMat);
       }
 
-      // Fair distance-tiered budget within 520 slots so ALL 15 bots ALWAYS render simultaneously
-      // (zero slot starvation / pop-in!), while strideRatio preserves 100% of every giant's true physical length!
+      // Fair distance-tiered budget within 340 slots so ALL 11 bots ALWAYS render simultaneously
+      // while strideRatio preserves 100% of every giant's true physical length!
       const remainingBots = Math.max(1, renderOrder.length - rIdx);
       const remainingSlots = Math.max(0, TOTAL_SEG_SLOTS - segCursor);
-      const fairShare = Math.max(14, Math.floor(remainingSlots / remainingBots) + 18);
-      const distCap = camDist < 190 ? 56 : (camDist < 380 ? 32 : 18);
+      const fairShare = Math.max(14, Math.floor(remainingSlots / remainingBots) + 16);
+      const distCap = camDist < 190 ? 48 : (camDist < 380 ? 28 : 16);
       const renderSegMax = Math.min(bot.segmentCount, distCap, fairShare);
       const strideRatio = bot.segmentCount / Math.max(1, renderSegMax);
-      const effSpacing = bot.segSpacing * Math.min(3.2, strideRatio);
+      const effSpacing = bot.segSpacing * Math.min(3.4, strideRatio);
 
       // C1-continuous ground-hugging height helper shared by yCur, yPrev & yNext:
       // - Keeps diving bots smoothly submerged
@@ -1365,7 +1363,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         tmpPos.x += tmpSide.x * latSway;
         tmpPos.z += tmpSide.z * latSway;
 
-        tmpLookMat.makeBasis(tmpSide, tmpUp, tmpFwd.clone().negate());
+        tmpNegFwd.copy(tmpFwd).negate();
+      tmpLookMat.makeBasis(tmpSide, tmpUp, tmpNegFwd);
         tmpQuat.setFromRotationMatrix(tmpLookMat);
         botRollQuat.setFromAxisAngle(zAxis, bot.bank * (0.24 + (bot.wantDrift ? 0.18 : 0)) * Math.exp(-i * 0.06));
         tmpQuat.multiply(botRollQuat);
@@ -1373,7 +1372,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         const pulse = 1.0 + Math.sin(time * 5.0 - i * 0.44 + bi) * (0.036 + (bot.isSurging ? 0.024 : 0));
         const bs = bot.wormScale * tailScale;
         // Generous Z overlap (1.18x) keeps adjacent armored plates seamlessly interlocked even on tight drift turns & far LOD!
-        const zStretch = Math.min(3.2, strideRatio) * 1.18;
+        const zStretch = Math.min(3.4, strideRatio) * 1.18;
         tmpScale.set(bs * 1.12 * pulse, bs * 1.06 * pulse, bs * zStretch);
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);
 

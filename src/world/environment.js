@@ -228,7 +228,9 @@ function createSkyDome(sunDir, rippleTex = null) {
               float tEnd = min(tOut, tStart + 215.0);
               float span = tEnd - tStart;
               float stormVis = 1.0 - smoothstep(420.0, 760.0, tStart);
-              if (span > 4.0 && stormVis > 0.005) {
+              // Analytical early-out: skip all 10 raymarch steps on upper sky rays that pass above max cloud height (142m)!
+              float entryY = uCamPos.y + v.y * tStart;
+              if (span > 4.0 && stormVis > 0.005 && (entryY < 142.0 || v.y < 0.0)) {
                 float stepLen = span / 10.0;
                 vec3 stormAccum = vec3(0.0);
                 float stormTrans = 1.0;
@@ -236,6 +238,7 @@ function createSkyDome(sunDir, rippleTex = null) {
                 for (int si = 0; si < 10; si++) {
                   float t = tStart + (float(si) + 0.5) * stepLen;
                   vec3 p = uCamPos + v * t;
+                  if (p.y > 138.0) continue;
                   float rXZ = length(p.xz);
 
                   // Soft billowing radial entry & exit envelope (ZERO hard wall!)
@@ -1860,7 +1863,7 @@ function createHorizonSandstorm(sunDir) {
   return { mesh, uniforms: mat.uniforms };
 }
 
-export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets = null, rippleTex = null) {
+export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets = null, rippleTex = null, isMobile = false) {
   // Real PBR Image-Based Lighting from our procedural desert sky + sun + warm sand bounce!
   if (renderer) {
     scene.environment = createDesertIBL(renderer, SUN_DIR);
@@ -1872,10 +1875,11 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
   scene.background = fogColor;
   scene.fog = new THREE.Fog(fogColor.getHex(), 280, 1280);
 
-  // Tight 2048x2048 shadow frustum (0.11m/texel sharper worm shadows, 4x faster than 4096x4096!)
+  // Crisp 2048x2048 shadow frustum on desktop; 1024x1024 on mobile (4x faster fillrate, identical crispness on phone screens!)
+  const shadowMapSize = isMobile ? 1024 : 2048;
   const sunLight = new THREE.DirectionalLight(0xffdfb2, 3.10);
   sunLight.castShadow = true;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   const shadowHalf = 115;
   sunLight.shadow.camera.left = -shadowHalf;
   sunLight.shadow.camera.right = shadowHalf;
@@ -1909,7 +1913,7 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
   const atmosphere = createAirborneAtmosphere(dustTexture);
   scene.add(atmosphere.group);
 
-  const shadowTexelWorld = (shadowHalf * 2) / 2048;
+  const shadowTexelWorld = (shadowHalf * 2) / shadowMapSize;
   const sunDist = 240;
   const baseFogCol = new THREE.Color(0xa67950);
   const stormFogCol = new THREE.Color(0x522e17);

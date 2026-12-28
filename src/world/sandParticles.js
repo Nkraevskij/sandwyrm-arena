@@ -669,6 +669,10 @@ export function createDesertSandParticles(scene, terrain) {
     const cvy = camVel.y;
     const cvz = camVel.z;
 
+    // Precompute drag constants ONCE per frame (saves 960 Math.exp() calls/frame!)
+    const dragHeavy = Math.exp(-dt * 0.8);
+    const dragLight = Math.exp(-dt * 1.7);
+
     // Step physics for all active puffs & grains
     for (let i = 0; i < TOTAL; i++) {
       if (life[i] <= 0) {
@@ -682,7 +686,7 @@ export function createDesertSandParticles(scene, terrain) {
         continue;
       }
       if (i < MAX_PUFFS) {
-        const drag = Math.exp(-dt * (gravArr[i] > 0 ? 0.8 : 1.7));
+        const drag = gravArr[i] > 0 ? dragHeavy : dragLight;
         vx[i] = vx[i] * drag + 1.2 * dt;
         vz[i] = vz[i] * drag + 5.0 * dt;
         vy[i] = vy[i] * drag + (0.4 - gravArr[i]) * dt;
@@ -758,9 +762,18 @@ export function createDesertSandParticles(scene, terrain) {
     }
 
     geo.instanceCount = outCount;
-    aP.needsUpdate = true;
-    aC.needsUpdate = true;
-    aV.needsUpdate = true;
+    if (outCount > 0) {
+      const floatCount = outCount * 4;
+      aP.clearUpdateRanges();
+      aP.addUpdateRange(0, floatCount);
+      aC.clearUpdateRanges();
+      aC.addUpdateRange(0, floatCount);
+      aV.clearUpdateRanges();
+      aV.addUpdateRange(0, floatCount);
+      aP.needsUpdate = true;
+      aC.needsUpdate = true;
+      aV.needsUpdate = true;
+    }
   }
 
   return {

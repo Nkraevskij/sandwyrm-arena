@@ -147,6 +147,14 @@ async function init() {
   });
   // Crisp 1:1 native resolution capped smoothly at 1.25x DPR (<= 1920x1080) + 2x MSAA HDR RenderTarget:
   // Always reads live canvas CSS box (clientWidth/clientHeight) so mobile rotations & URL bar resizes NEVER stretch!
+  const isMobileDevice = Boolean(
+    window.matchMedia?.('(pointer: coarse)').matches ||
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '')
+  );
+  // Adaptive Dynamic Resolution Scaling (100% lossless on fast devices; smoothly eases to 0.78x ONLY if a weak device dips < 42 FPS!)
+  let adaptiveScale = 1.0;
+  let drsCooldown = 0;
+
   function getViewportCssSize() {
     const w = Math.max(1, Math.round(canvas.clientWidth || window.visualViewport?.width || window.innerWidth || 1));
     const h = Math.max(1, Math.round(canvas.clientHeight || window.visualViewport?.height || window.innerHeight || 1));
@@ -154,10 +162,11 @@ async function init() {
   }
   function computeRenderBufferSize() {
     const { cssW, cssH } = getViewportCssSize();
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
-    const maxPixels = 1920 * 1080;
-    let w = Math.max(1, Math.round(cssW * dpr));
-    let h = Math.max(1, Math.round(cssH * dpr));
+    const maxDpr = isMobileDevice ? 1.0 : 1.25;
+    const dpr = Math.min(window.devicePixelRatio || 1, maxDpr) * adaptiveScale;
+    const maxPixels = isMobileDevice ? (1280 * 720) : (1920 * 1080);
+    let w = Math.max(320, Math.round(cssW * dpr));
+    let h = Math.max(180, Math.round(cssH * dpr));
     if (w * h > maxPixels) {
       const s = Math.sqrt(maxPixels / (w * h));
       w = Math.round(w * s);
@@ -185,7 +194,7 @@ async function init() {
     3000
   );
 
-  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), isMobileDevice ? 4 : 8);
 
   // Load compressed GLB models (worm, rider, real 3D mountains) first so terrain & world build cleanly!
   const assets = await loadSandwyrmAssets(maxAniso);
@@ -194,7 +203,7 @@ async function init() {
   scene.add(terrain.mesh);
 
   const sandParticles = createDesertSandParticles(scene, terrain);
-  const environment = createEnvironment(scene, renderer, maxAniso, assets.mountains, terrain.rippleNormalTex);
+  const environment = createEnvironment(scene, renderer, maxAniso, assets.mountains, terrain.rippleNormalTex, isMobileDevice);
   const arena = createArenaBoundary(scene);
   const crystals = createCrystalsSystem(scene, environment.rockObstacles);
 
@@ -207,8 +216,8 @@ async function init() {
     chaseCamera.toggleMode();
   });
 
-  // Hardware 2x MSAA HDR RenderTarget (crisp edges at half the bandwidth of 4x MSAA!)
-  const msaaSamples = Math.min(2, renderer.capabilities.maxSamples || 0);
+  // Hardware 2x MSAA HDR RenderTarget on desktop; 0-sample fast HalfFloat on mobile (cuts mobile GPU bandwidth by 2x!)
+  const msaaSamples = isMobileDevice ? 0 : Math.min(2, renderer.capabilities.maxSamples || 0);
   const composerTarget = new THREE.WebGLRenderTarget(initBuf.w, initBuf.h, {
     type: THREE.HalfFloatType,
     samples: msaaSamples,
@@ -376,6 +385,8 @@ async function init() {
   let stormLevel = 0;
   let stormExposureTime = 0;
   const STORM_SURVIVAL_SEC = 7.5;
+  const diveNodesBuf = new Array(12).fill(null);
+  const deathCamTarget = new THREE.Vector3();
 
   function stampAllWormsToCarveMap(dt = 0.016) {
     sandwyrm.stampToCarveMap(terrain.stampCarve, false, dt);
@@ -451,7 +462,7 @@ async function init() {
         driftFactor: 0,
         diveActive: false,
       });
-      crystals.update(dt, elapsed);
+      crystals.update(dt, elapsed, camera.position);
       botsSystem.update(dt, elapsed, sandwyrm, camera);
       arena.update(elapsed);
       stormLevel += (0 - stormLevel) * (1 - Math.exp(-2.5 * dt));
@@ -516,7 +527,7 @@ async function init() {
         }
       }
 
-      crystals.update(dt, elapsed);
+      crystals.update(dt, elapsed, camera.position);
       botsSystem.update(dt, elapsed, sandwyrm, camera);
 
       if (mode === 'playing') {
@@ -560,12 +571,12 @@ async function init() {
       }
 
       stampAllWormsToCarveMap(dt);
-      const diveNodes = new Array(12).fill(null);
+      for (let i = 0; i < 12; i++) diveNodesBuf[i] = null;
       const playerDive = sandwyrm.getDiveWaveNodes();
-      for (let i = 0; i < Math.min(4, playerDive.length); i++) diveNodes[i] = playerDive[i];
+      for (let i = 0; i < Math.min(4, playerDive.length); i++) diveNodesBuf[i] = playerDive[i];
       const botDive = botsSystem.getDiveWaveNodes(camera.position, 2);
-      for (let i = 0; i < Math.min(8, botDive.length); i++) diveNodes[4 + i] = botDive[i];
-      terrain.setDiveWave(diveNodes);
+      for (let i = 0; i < Math.min(8, botDive.length); i++) diveNodesBuf[4 + i] = botDive[i];
+      terrain.setDiveWave(diveNodesBuf);
       const camFog = chaseCamera.getMode() === 'close' ? 0.0038 : 0.0029;
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, camFog, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, camFog, stormLevel);
@@ -617,7 +628,8 @@ async function init() {
           cy = Math.max(cy, terrain.getHeight(r.x, r.z) + (r.height || r.radius * 1.5) * 0.85 + 22);
         }
       }
-      camera.position.lerp(new THREE.Vector3(cx, cy, cz), 1 - Math.exp(-4.5 * dt));
+      deathCamTarget.set(cx, cy, cz);
+      camera.position.lerp(deathCamTarget, 1 - Math.exp(-4.5 * dt));
       // Hard clamp final camera position outside any visual mountain shell too
       for (let ri = 0; ri < rocks.length; ri++) {
         const r = rocks[ri];
@@ -811,6 +823,18 @@ async function init() {
       currentFps = fpsFrames / fpsAccum;
       fpsAccum = 0;
       fpsFrames = 0;
+      // Gentle adaptive resolution scaling ONLY on weak devices struggling below 42 FPS (fast devices stay 1.00 forever!)
+      if (drsCooldown > 0) {
+        drsCooldown -= 0.45;
+      } else if (currentFps < 40 && adaptiveScale > 0.78) {
+        adaptiveScale = Math.max(0.78, adaptiveScale - 0.06);
+        drsCooldown = 1.6;
+        onResize();
+      } else if (currentFps > 55 && adaptiveScale < 1.0) {
+        adaptiveScale = Math.min(1.0, adaptiveScale + 0.04);
+        drsCooldown = 2.0;
+        onResize();
+      }
     }
 
     stepSimulation(dt, now);

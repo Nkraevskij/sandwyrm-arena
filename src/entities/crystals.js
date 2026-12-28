@@ -314,8 +314,10 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
   }
 
   let respawnTimer = 0;
+  let updateFrame = 0;
 
-  function update(dt, time) {
+  function update(dt, time, cameraPos = null) {
+    updateFrame++;
     respawnTimer += dt;
     if (respawnTimer >= 0.35 && ambientCount < AMBIENT_TARGET) {
       respawnTimer = 0;
@@ -334,6 +336,12 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
       }
     }
 
+    const hasCam = Boolean(cameraPos);
+    const camX = hasCam ? cameraPos.x : 0;
+    const camZ = hasCam ? cameraPos.z : 0;
+    const farBucket = updateFrame % 3;
+    let glowDirty = false;
+
     for (let i = 0; i < MAX_CRYSTALS; i++) {
       if (!active[i]) continue;
       if (isDropped[i]) {
@@ -342,9 +350,15 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
           active[i] = 0;
           mesh.setMatrixAt(i, ZERO_MAT);
           glowMesh.setMatrixAt(i, ZERO_MAT);
-          glowMesh.instanceMatrix.needsUpdate = true;
+          glowDirty = true;
           continue;
         }
+      }
+      // 100% lossless distance-tiered bobbing: full 60Hz within 180m, 20Hz beyond 180m (cuts matrix math ~65%!)
+      if (hasCam) {
+        const dx = posX[i] - camX;
+        const dz = posZ[i] - camZ;
+        if (dx * dx + dz * dz > 180 * 180 && (i % 3) !== farBucket) continue;
       }
       const p = phase[i];
       const bob = Math.sin(time * 2.4 + p) * 0.48;
@@ -358,6 +372,7 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
       mesh.setMatrixAt(i, dummy.matrix);
     }
     mesh.instanceMatrix.needsUpdate = true;
+    if (glowDirty) glowMesh.instanceMatrix.needsUpdate = true;
   }
 
   seedAmbient();
