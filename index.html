@@ -7,6 +7,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#2a1c11" />
+  <link rel="manifest" href="./manifest.webmanifest" />
   <title>Sandwyrm Arena</title>
   <style>
     * {
@@ -33,6 +34,7 @@
     html, body {
       width: 100%;
       height: 100%;
+      height: 100dvh;
       overflow: hidden;
       background: #c8ad86;
       touch-action: none;
@@ -43,6 +45,8 @@
     }
 
     #game-canvas {
+      position: fixed;
+      inset: 0;
       display: block;
       width: 100%;
       height: 100%;
@@ -1173,7 +1177,7 @@
     </div>
 
     <div id="storm-warning" class="hidden">Sandstorm Ahead &mdash; Turn Back</div>
-    <div id="control-hint">A-D / Arrows Steer &middot; Space Surge (Jump Crests) &middot; Shift Drift &middot; S Dive &middot; C Camera</div>
+    <div id="control-hint">Mouse / A-D Steer &middot; Space / LMB Surge &middot; Shift / RMB Drift &middot; S Dive &middot; C Camera</div>
 
     <div id="abilities-bar">
       <div id="ab-dive" class="ability-pill">
@@ -1277,9 +1281,8 @@
     </div>
   </div>
 
-  <!-- Persistent Corner Stats + Audio Menu & Quick Mute -->
+  <!-- Persistent Corner Audio Menu & Quick Mute -->
   <div id="bottom-left-bar">
-    <div id="view-badge">60 FPS &middot; -- tris &middot; -- calls</div>
     <button id="audio-menu-btn" type="button">Audio</button>
     <button id="mute-btn" type="button">Sound On</button>
   </div>

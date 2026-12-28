@@ -174,7 +174,12 @@ export function createHud({
   }
 
   function isFullscreenActive() {
-    return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+    return Boolean(
+      document.fullscreenElement ||
+      document.webkitFullscreenElement ||
+      document.mozFullScreenElement ||
+      document.msFullscreenElement
+    );
   }
 
   function syncFsUi() {
@@ -190,6 +195,8 @@ export function createHud({
       if (isFullscreenActive()) {
         if (document.exitFullscreen) await document.exitFullscreen();
         else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+        else if (document.mozCancelFullScreen) document.mozCancelFullScreen();
+        else if (document.msExitFullscreen) document.msExitFullscreen();
       } else if (root.requestFullscreen) {
         await root.requestFullscreen({ navigationUI: 'hide' });
         if (screen.orientation?.lock) {
@@ -197,14 +204,19 @@ export function createHud({
         }
       } else if (root.webkitRequestFullscreen) {
         root.webkitRequestFullscreen();
+      } else if (root.mozRequestFullScreen) {
+        root.mozRequestFullScreen();
+      } else if (root.msRequestFullscreen) {
+        root.msRequestFullscreen();
       } else {
         window.scrollTo(0, 1);
-        showFsToast('iOS Safari: tap Share → Add to Home Screen for fullscreen');
+        showFsToast('iOS Safari: Share → Add to Home Screen for true fullscreen');
       }
     } catch {
-      showFsToast('Tap Share → Add to Home Screen for fullscreen on iPhone');
+      showFsToast('iOS Safari: Share → Add to Home Screen for true fullscreen');
     }
     syncFsUi();
+    setTimeout(() => window.dispatchEvent(new Event('resize')), 120);
   }
 
   quickFsBtn?.addEventListener('click', toggleFullscreen);

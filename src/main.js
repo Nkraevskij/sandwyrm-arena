@@ -146,20 +146,28 @@ async function init() {
     powerPreference: 'high-performance',
   });
   // Crisp 1:1 native resolution capped smoothly at 1.25x DPR (<= 1920x1080) + 2x MSAA HDR RenderTarget:
-  // Keeps razor-sharp edges while cutting HDR fillrate & bandwidth by >2.5x -> 90-120+ FPS!
+  // Always reads live canvas CSS box (clientWidth/clientHeight) so mobile rotations & URL bar resizes NEVER stretch!
+  function getViewportCssSize() {
+    const w = Math.max(1, Math.round(canvas.clientWidth || window.visualViewport?.width || window.innerWidth || 1));
+    const h = Math.max(1, Math.round(canvas.clientHeight || window.visualViewport?.height || window.innerHeight || 1));
+    return { cssW: w, cssH: h };
+  }
   function computeRenderBufferSize() {
+    const { cssW, cssH } = getViewportCssSize();
     const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
     const maxPixels = 1920 * 1080;
-    let w = Math.max(1, Math.round(window.innerWidth * dpr));
-    let h = Math.max(1, Math.round(window.innerHeight * dpr));
+    let w = Math.max(1, Math.round(cssW * dpr));
+    let h = Math.max(1, Math.round(cssH * dpr));
     if (w * h > maxPixels) {
       const s = Math.sqrt(maxPixels / (w * h));
       w = Math.round(w * s);
       h = Math.round(h * s);
     }
-    return { w, h };
+    return { w, h, cssW, cssH };
   }
   const initBuf = computeRenderBufferSize();
+  let lastCssW = initBuf.cssW;
+  let lastCssH = initBuf.cssH;
   renderer.setPixelRatio(1);
   renderer.setSize(initBuf.w, initBuf.h, false);
   renderer.shadowMap.enabled = true;
@@ -172,7 +180,7 @@ async function init() {
 
   const camera = new THREE.PerspectiveCamera(
     50,
-    window.innerWidth / window.innerHeight,
+    initBuf.cssW / Math.max(1, initBuf.cssH),
     0.5,
     3000
   );
@@ -335,11 +343,11 @@ async function init() {
   window.addEventListener('pointerdown', unlockOnce, { once: true });
   window.addEventListener('keydown', unlockOnce, { once: true });
 
-  // Responsive resizing with setPixelRatio(1) + manual internal resolution buffer (exact reference J_()!)
+  // Responsive resizing with setPixelRatio(1) + live CSS aspect lock (prevents horizontal stretching on mobile!)
   function onResize() {
-    const cssW = window.innerWidth;
-    const cssH = window.innerHeight;
-    const { w, h } = computeRenderBufferSize();
+    const { w, h, cssW, cssH } = computeRenderBufferSize();
+    lastCssW = cssW;
+    lastCssH = cssH;
     camera.aspect = cssW / Math.max(1, cssH);
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(1);
@@ -349,6 +357,14 @@ async function init() {
     bloomPass.resolution.set(Math.ceil(w / 4), Math.ceil(h / 4));
   }
   window.addEventListener('resize', onResize);
+  window.addEventListener('orientationchange', () => {
+    onResize();
+    setTimeout(onResize, 120);
+    setTimeout(onResize, 350);
+  });
+  document.addEventListener('fullscreenchange', () => setTimeout(onResize, 60));
+  document.addEventListener('webkitfullscreenchange', () => setTimeout(onResize, 60));
+  window.visualViewport?.addEventListener('resize', onResize);
 
   let fpsAccum = 0;
   let fpsFrames = 0;
@@ -389,6 +405,12 @@ async function init() {
   sandwyrm.stampToCarveMap(terrain.stampCarve, true);
 
   function renderFrame() {
+    // Self-healing per-frame aspect check: if mobile URL bar or rotation resized the canvas without firing resize, fix immediately!
+    const curW = Math.round(canvas.clientWidth || 0);
+    const curH = Math.round(canvas.clientHeight || 0);
+    if (curW > 0 && curH > 0 && (curW !== lastCssW || curH !== lastCssH)) {
+      onResize();
+    }
     renderer.info.reset();
     composer.render();
     lastTriangles = renderer.info.render.triangles;
