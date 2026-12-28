@@ -2417,10 +2417,6 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         }
       }
     }
-    if (pushX !== 0 || pushZ !== 0) {
-      state.x += pushX;
-      state.z += pushZ;
-    }
     if (targetLift > 0.4) {
       state.liftTime += dt;
     } else if (state.lift < 0.35) {
@@ -2465,9 +2461,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     const totalMove = state.speed * dt;
     const subSteps = Math.max(1, Math.min(18, Math.ceil(totalMove / 0.25)));
     const subDt = dt / subSteps;
-    const stepDist = totalMove / subSteps;
-    const stepX = fwdX * stepDist;
-    const stepZ = fwdZ * stepDist;
+    const stepX = (fwdX * totalMove + pushX) / subSteps;
+    const stepZ = (fwdZ * totalMove + pushZ) / subSteps;
+    const stepDist = Math.hypot(stepX, stepZ);
     const springK = 7.5;
     const lookAheadSpring = (state.speed * 2.0) / springK;
 

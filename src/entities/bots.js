@@ -286,13 +286,14 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   const BOT_TRAIL_MASK = BOT_TRAIL_CAP - 1;
 
   function sampleBotRideHeight(x, z, heading, radius) {
-    // Tight local sand contour sampling (70% directly underfoot, ±0.65r smoothing) — NEVER bridges valleys in mid-air!
-    const r = radius * 0.65;
+    // Smooth 5-point spine-averaged contour (zero sharp crest kinks when climbing dunes!)
+    const r = radius * 1.15;
     const dx = Math.sin(heading) * r;
     const dz = -Math.cos(heading) * r;
     return (
-      getTerrainHeight(x, z) * 0.70 +
-      (getTerrainHeight(x + dx, z + dz) + getTerrainHeight(x - dx, z - dz)) * 0.15
+      getTerrainHeight(x, z) * 0.34 +
+      (getTerrainHeight(x + dx, z + dz) + getTerrainHeight(x - dx, z - dz)) * 0.21 +
+      (getTerrainHeight(x + dx * 2, z + dz * 2) + getTerrainHeight(x - dx * 2, z - dz * 2)) * 0.12
     );
   }
 
@@ -440,6 +441,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       heading,
       turnRate: 0,
       bank: 0,
+      pitch: 0,
       speed: 42,
       length: def.startLen,
       displayLength: def.startLen,
@@ -1103,19 +1105,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       const bLiftRate = botTargetLift > bot.lift ? 9.0 : 4.5;
       bot.lift += (botTargetLift - bot.lift) * (1 - Math.exp(-bLiftRate * dt));
 
-      // Heavy, grounded dune-crest hop when surging over a sharp ridge (max ~1.2m lift — NEVER launches into the sky!)
-      if (!bot.isAirborne && bot.diveSink <= 0.04 && bot.lift <= 0.2 && bot.isSurging && bot.vy >= 2.2) {
-        const aheadRide = sampleBotRideHeight(bot.x + fx * bot.speed * 0.22, bot.z + fz * bot.speed * 0.22, bot.heading, bot.radius);
-        if (bot.surfaceY + bot.vy * 0.22 >= aheadRide + 0.65) {
-          bot.isAirborne = true;
-          bot.vy = Math.max(7.5, Math.min(9.5, bot.vy + 4.5));
-          if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 280) {
-            sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 1.15, Math.max(1.0, bot.radius / 3.8), 20);
-          }
-        }
-      }
-
-      // Responsive ground-hugging vertical spring (s = 14.0, ZERO valley-bridging look-ahead!)
+      // Smooth, critically-damped ground-hugging vertical spring (s = 8.5, ZERO hard crest clamps or mini-hop jerks!)
       const totalMove = bot.speed * dt;
       const subSteps = Math.max(1, Math.min(12, Math.ceil(totalMove / 0.35)));
       const subDt = dt / subSteps;
@@ -1124,7 +1114,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       const stepX = (fx * totalMove) / subSteps + pushSubX;
       const stepZ = (fz * totalMove) / subSteps + pushSubZ;
       const stepDist = Math.hypot(stepX, stepZ);
-      const springK = 14.0;
+      const springK = 8.5;
+      const lookAhead = (bot.speed * 0.38) / springK;
       const tr = bot.trail;
 
       for (let st = 0; st < subSteps; st++) {
@@ -1132,22 +1123,16 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         bot.z += stepZ;
         tr.acc += stepDist;
         const prevY = bot.surfaceY;
-        const curRide = sampleBotRideHeight(bot.x, bot.z, bot.heading, bot.radius);
+        const curRide = sampleBotRideHeight(bot.x + fx * lookAhead, bot.z + fz * lookAhead, bot.heading, bot.radius);
 
         if (bot.isAirborne) {
-          bot.vy -= 42.0 * subDt;
+          bot.vy -= 38.0 * subDt;
           bot.surfaceY += bot.vy * subDt;
-          // Hard physical ceiling: a massive 100-ton desert worm NEVER flies high in the sky!
-          const maxAirY = curRide + bot.radius * 0.90;
-          if (bot.surfaceY > maxAirY) {
-            bot.surfaceY = maxAirY;
-            if (bot.vy > 0) bot.vy *= 0.25;
-          }
           if (bot.vy <= 0 && bot.surfaceY <= curRide) {
             const impactPow = Math.min(1.2, Math.abs(bot.vy) / 12.0);
             bot.surfaceY = curRide;
             bot.isAirborne = false;
-            bot.vy = Math.max(bot.vy, -6.0);
+            bot.vy = Math.max(bot.vy, -5.0);
             if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 280) {
               sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 0.90 + impactPow * 0.35, Math.max(1.0, bot.radius / 3.8), 20);
             }
@@ -1156,12 +1141,6 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
           const targetY = curRide + Math.min(bot.lift, bot.radius * 1.15) - bot.diveDepth;
           bot.vy += ((targetY - bot.surfaceY) * springK * springK - 2.0 * springK * bot.vy) * subDt;
           bot.surfaceY += bot.vy * subDt;
-          // Keep non-diving, non-climbing bots tightly seated on the sand contour
-          const maxGroundY = curRide + Math.min(bot.lift, bot.radius * 1.15) + 0.55;
-          if (bot.surfaceY > maxGroundY) {
-            bot.surfaceY = maxGroundY;
-            if (bot.vy > 0) bot.vy = 0;
-          }
         }
 
         if (tr.acc >= 1.0) {
@@ -1208,8 +1187,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       bot.displayLength += (bot.length - bot.displayLength) * (1 - Math.exp(-5.0 * dt));
       syncBotScale(bot);
 
-      // Seat head lower into the sand so bots plow through dunes instead of hovering like a floating train!
-      bot.y = bot.surfaceY + bot.wormScale * 0.16 + Math.sin(time * 2.4 + bi) * 0.16;
+      // Seat head smoothly with body spine (zero artificial bobbing mismatch with segment 0!)
+      bot.y = bot.surfaceY + bot.wormScale * 0.16;
     }
 
     // ---- Step 2: Distance-prioritized rendering so closest giant bots (and dying bots!) get full colossal length ----
@@ -1249,16 +1228,13 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       const bvx = Math.sin(bot.heading);
       const bvz = -Math.cos(bot.heading);
       const hg = getTerrainHeight(bot.x, bot.z);
-      const bAheadG = getTerrainHeight(bot.x + bvx * 3.8, bot.z + bvz * 3.8);
-      const bSlope = (bAheadG - hg) / 3.8;
-      const bPitch = bot.isAirborne
-        ? Math.max(-0.85, Math.min(0.85, bot.vy / Math.max(20, bot.speed)))
-        : (bot.diveDepth > 1.5
-            ? -0.58
-            : (bot.lift > 0.15
-                ? Math.max(-0.68, Math.min(0.68, bot.vy / Math.max(20, bot.speed)))
-                : bSlope * 0.68));
-      tmpFwd.set(bvx, bPitch, bvz).normalize();
+      const bAheadG = getTerrainHeight(bot.x + bvx * 5.0, bot.z + bvz * 5.0);
+      const bSlope = (bAheadG - hg) / 5.0;
+      const targetPitch = bot.diveDepth > 1.5
+        ? -0.52
+        : Math.max(-0.68, Math.min(0.68, (bot.isAirborne || bot.lift > 0.15) ? (bot.vy / Math.max(22, bot.speed)) : bSlope * 0.72));
+      bot.pitch = (bot.pitch || 0) + (targetPitch - (bot.pitch || 0)) * (1 - Math.exp(-8.5 * dt));
+      tmpFwd.set(bvx, bot.pitch, bvz).normalize();
 
       getTerrainNormal(bot.x, bot.z, tmpNormal);
       tmpUp.copy(tmpNormal).lerp(upVec, bot.isAirborne ? 0.85 : 0.55).normalize();
@@ -1272,10 +1248,12 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       tmpQuat.multiply(botRollQuat);
       const headDissolve = bot.dying ? Math.max(0, Math.min(1, bot.deathTime / 0.42)) : 0.0;
       botHeadDissolveArr[bi] = headDissolve;
+      // Subtle distance lift prevents distant bots from clipping in & out of coarse far GeoClipmap triangles!
+      const farClearance = Math.min(1.6, Math.max(0, (camDist - 120) * 0.0032));
       if (headDissolve >= 0.99) {
         headInstanced.setMatrixAt(bi, ZERO_MAT);
       } else {
-        tmpPos.set(bot.x, bot.y, bot.z);
+        tmpPos.set(bot.x, bot.y + farClearance, bot.z);
         tmpScale.set(bot.wormScale * 1.12, bot.wormScale * 1.10, bot.wormScale * 1.12);
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);
         headInstanced.setMatrixAt(bi, tmpMat);
@@ -1302,25 +1280,10 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       const strideRatio = bot.segmentCount / Math.max(1, renderSegMax);
       const effSpacing = bot.segSpacing * Math.min(3.4, strideRatio);
 
-      // C1-continuous ground-hugging height helper shared by yCur, yPrev & yNext:
-      // - Keeps diving bots smoothly submerged
-      // - Strictly hugs the dune sand contour so bots NEVER hover over valleys or fly in the sky!
+      // Pure C1-continuous spline height (ZERO hard Math.min kinks on hill crests!) + far GeoClipmap clearance
       const evalBotSpineY = (pt, tNorm, tailTVal, tailScaleVal) => {
-        const localSandH = getTerrainHeight(pt.x, pt.z);
-        const above = pt.y - localSandH;
-        let spineY;
-        if (above > 0) {
-          // Only allow modest breach/climb lift near the front; rear 65% stays firmly grounded on the sand!
-          const settleU = Math.max(0, Math.min(1, (tNorm - 0.18) / 0.42));
-          const settle = settleU * settleU * (3 - 2 * settleU);
-          const maxLift = bot.radius * 0.90 * (1.0 - settle);
-          spineY = localSandH + Math.min(above, maxLift);
-        } else {
-          spineY = pt.y;
-        }
-        // Gentle minimal settling (0.22 * radius) so the tapering tail glides smoothly ALONG the sand (NEVER bends 90 deg vertically like a pipe!)
         const sinkExtra = tailTVal * tailTVal * bot.radius * 0.22;
-        return spineY + bot.wormScale * tailScaleVal * 0.14 - sinkExtra;
+        return pt.y + farClearance + bot.wormScale * tailScaleVal * 0.14 - sinkExtra;
       };
 
       // Cumulative arc-length spacing scaled by each ring's taper so sleek tapered tail rings stay 100% interlocked!
@@ -1346,12 +1309,14 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         const tailScalePrev = 1.0 - tailTPrev * tailTPrev * 0.82;
         const tailScaleNext = 1.0 - tailTNext * tailTNext * 0.82;
 
-        const waveAmp = (0.22 + (bot.isSurging ? 0.14 : 0)) * (1.0 - tailT * 0.65);
-        // Phase-locked to physical arc-length curDist (NEVER discrete index i) so tails glide smoothly with zero phase-jump!
-        const wave = Math.sin(time * 3.4 - curDist * 0.13 + bi * 1.3) * waveAmp;
+        const waveAmp = (0.12 + (bot.isSurging ? 0.08 : 0)) * (1.0 - tailT * 0.65);
+        // Phase-locked to physical arc-length curDist AND applied consistently to cur/prev/next so tangents never wobble!
+        const wave = Math.sin(time * 3.0 - curDist * 0.12 + bi * 1.3) * waveAmp;
+        const wavePrev = Math.sin(time * 3.0 - Math.max(0, curDist - tanSpan) * 0.12 + bi * 1.3) * waveAmp;
+        const waveNext = Math.sin(time * 3.0 - (curDist + tanSpan) * 0.12 + bi * 1.3) * waveAmp;
         const yCur = evalBotSpineY(tmpPos, t, tailT, tailScale) + wave;
-        const yPrev = evalBotSpineY(tmpPrev, tPrev, tailTPrev, tailScalePrev);
-        const yNext = evalBotSpineY(tmpNext, tNext, tailTNext, tailScaleNext);
+        const yPrev = evalBotSpineY(tmpPrev, tPrev, tailTPrev, tailScalePrev) + wavePrev;
+        const yNext = evalBotSpineY(tmpNext, tNext, tailTNext, tailScaleNext) + waveNext;
 
         tmpFwd.set(tmpPrev.x - tmpNext.x, yPrev - yNext, tmpPrev.z - tmpNext.z);
         if (tmpFwd.lengthSq() < 1e-6) tmpFwd.set(0, 0, -1);
