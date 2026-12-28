@@ -79,11 +79,11 @@ function createWormSandstoneDetailTexture(maxAnisotropy = 4) {
  * - Optional fleshy dusty-rose inner maw & pale bone teeth on the worm head!
  * - Non-destructive: preserves original GLB sculpted cavities, normal map & bot instanceColor tinting!
  */
-function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false) {
+function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer = false) {
   if (!mat || !mat.isMeshStandardMaterial) return mat;
-  mat.roughness = 0.88;
-  mat.metalness = 0.02;
-  mat.envMapIntensity = 0.42;
+  mat.roughness = isPlayer ? 0.76 : 0.88;
+  mat.metalness = isPlayer ? 0.14 : 0.02;
+  mat.envMapIntensity = isPlayer ? 0.56 : 0.42;
 
   const dissolveUniform = { value: 0.0 };
   mat.userData.uDissolve = dissolveUniform;
@@ -91,6 +91,7 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false) {
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSandstoneTex = { value: sandstoneTex };
     shader.uniforms.uIsHead = { value: isHead ? 1.0 : 0.0 };
+    shader.uniforms.uIsPlayer = { value: isPlayer ? 1.0 : 0.0 };
     shader.uniforms.uDissolve = dissolveUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -133,6 +134,7 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false) {
         #include <common>
         uniform sampler2D uSandstoneTex;
         uniform float uIsHead;
+        uniform float uIsPlayer;
         varying vec3 vWormLocalPos;
         varying vec3 vWormWorldNormal;
         varying vec3 vWormWorldPos;
@@ -156,12 +158,12 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false) {
         vec3 sGrain = texture2D(uSandstoneTex, vec2(ringAng * 8.5, vWormLocalPos.z * 7.2 + 0.4)).rgb;
         vec3 sTop   = texture2D(uSandstoneTex, vWormLocalPos.xz * 2.1 + vec2(0.17, 0.41)).rgb;
 
-        // Deep warm espresso-umber inter-segment crevices -> rich weathered golden-tan sandstone -> warm sun-kissed limestone bevels
-        vec3 grooveCol  = vec3(0.048, 0.028, 0.016);
-        vec3 flankStone = vec3(0.390, 0.272, 0.162);
-        vec3 warmRidge  = vec3(0.585, 0.440, 0.285);
-        vec3 sunBevel   = vec3(0.735, 0.585, 0.400);
-        vec3 sandDust   = vec3(0.710, 0.540, 0.345);
+        // Deep warm espresso-umber crevices -> weathered sandstone (bots) OR volcanic obsidian-charcoal (player!)
+        vec3 grooveCol  = mix(vec3(0.048, 0.028, 0.016), vec3(0.014, 0.017, 0.022), uIsPlayer);
+        vec3 flankStone = mix(vec3(0.410, 0.295, 0.185), vec3(0.088, 0.092, 0.104), uIsPlayer);
+        vec3 warmRidge  = mix(vec3(0.615, 0.475, 0.320), vec3(0.155, 0.162, 0.182), uIsPlayer);
+        vec3 sunBevel   = mix(vec3(0.765, 0.625, 0.440), vec3(0.245, 0.260, 0.288), uIsPlayer);
+        vec3 sandDust   = mix(vec3(0.710, 0.540, 0.345), vec3(0.280, 0.245, 0.210), uIsPlayer);
 
         // Subtle natural dorsal weathering (slightly richer weathered stone along the high spine, warmer ochre on flanks)
         float dorsalSpine = smoothstep(0.58, 0.96, wn.y);
@@ -180,7 +182,16 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false) {
         // Natural warm desert sand settling softly into recessed dorsal shelves & lower sand-plowing flanks
         float shelfDust = smoothstep(0.32, 0.85, wn.y) * (1.0 - edgeBevel * 0.75) * smoothstep(0.02, 0.12, origLum);
         float dustNoise = smoothstep(0.30, 0.76, sTop.b * 0.65 + sGrain.r * 0.35);
-        hide = mix(hide, sandDust, shelfDust * dustNoise * 0.36);
+        hide = mix(hide, sandDust, shelfDust * dustNoise * mix(0.36, 0.20, uIsPlayer));
+
+        // Subtle luminous turquoise-cyan accent vein along the player's obsidian dorsal ridge!
+        float playerSpineGlow = 0.0;
+        if (uIsPlayer > 0.5) {
+          float centerStripe = smoothstep(0.16, 0.015, abs(vWormLocalPos.x));
+          float topMask = smoothstep(0.68, 0.95, wn.y);
+          float seamPulse = 0.45 + 0.55 * (1.0 - grooveAO);
+          playerSpineGlow = centerStripe * topMask * seamPulse;
+        }
 
         // Warm dusty-rose fleshy inner maw rim, pale bone teeth & deep dark throat on worm head!
         if (uIsHead > 0.5) {
@@ -224,13 +235,16 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false) {
         '#include <emissivemap_fragment>',
         /* glsl */ `
         #include <emissivemap_fragment>
+        if (playerSpineGlow > 0.005) {
+          totalEmissiveRadiance += vec3(0.22, 1.55, 1.48) * playerSpineGlow * 0.85;
+        }
         if (deathEmberMask > 0.001) {
           totalEmissiveRadiance += mix(vec3(1.45, 0.72, 0.14), vec3(3.2, 1.95, 0.52), deathHotEdge * deathHotEdge) * deathEmberMask;
         }
         `
       );
   };
-  mat.customProgramCacheKey = () => (isHead ? 'worm-sandstone-head-v5' : 'worm-sandstone-body-v5');
+  mat.customProgramCacheKey = () => `worm-sandstone-${isPlayer ? 'player' : 'bot'}-${isHead ? 'head' : 'body'}-v6`;
   mat.needsUpdate = true;
   return mat;
 }
@@ -246,7 +260,7 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
       loader.load(url, resolve, undefined, reject);
     });
 
-  const [metaRes, headGltf, segGltf, headLodGltf, segLodGltf, riderGltf, riderAnimGltf, mtn1Gltf, mtn2Gltf] = await Promise.all([
+  const [metaRes, headGltf, segGltf, headLodGltf, segLodGltf, riderGltf, riderAnimGltf] = await Promise.all([
     fetch('./assets/models/model_meta.json'),
     loadGlb('./assets/models/worm_head.glb'),
     loadGlb('./assets/models/worm_segment.glb'),
@@ -254,8 +268,6 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
     loadGlb('./assets/models/worm_segment_lod.glb'),
     loadGlb('./assets/models/rider.glb'),
     loadGlb('./assets/models/rider_animated.glb'),
-    loadGlb('./assets/models/mountain1.glb'),
-    loadGlb('./assets/models/mountain2.glb'),
   ]);
 
   if (!metaRes.ok) {
@@ -329,19 +341,19 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
 
   const headMesh = extractPrimaryMesh(headGltf, {
     doubleSide: true,
-    minRoughness: 0.88,
-    envIntensity: 0.34,
+    minRoughness: 0.76,
+    envIntensity: 0.52,
     normalBoost: 1.45,
   });
-  applySandstoneWormMaterial(headMesh.material, sandstoneTex, true);
+  applySandstoneWormMaterial(headMesh.material, sandstoneTex, true, true);
 
   const segMesh = extractPrimaryMesh(segGltf, {
     doubleSide: true,
-    minRoughness: 0.88,
-    envIntensity: 0.36,
+    minRoughness: 0.76,
+    envIntensity: 0.54,
     normalBoost: 1.45,
   });
-  applySandstoneWormMaterial(segMesh.material, sandstoneTex, false);
+  applySandstoneWormMaterial(segMesh.material, sandstoneTex, false, true);
 
   const headLodMesh = extractPrimaryMesh(headLodGltf, {
     doubleSide: true,
@@ -365,12 +377,13 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
     normalBoost: 1.0,
   });
 
-  // Tune animated skinned rider (keeps full Armature + SkateboardingIdle clips intact!)
+  // Tune animated skinned rider (keeps full Armature + 41-bone procedural IK rig intact!)
   const riderAnimatedScene = riderAnimGltf.scene;
   const riderAnimatedClips = riderAnimGltf.animations || [];
   riderAnimatedScene.traverse((child) => {
     if (child.isMesh) {
-      child.castShadow = true;
+      // Worm armor beneath the rider casts the full shadow; skipping 14K skinned rider shadow saves 14K tris/frame!
+      child.castShadow = false;
       child.receiveShadow = true;
       child.frustumCulled = false;
       child.material = tuneMaterial(child.material, {
@@ -381,18 +394,7 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
       });
     }
   });
-  const mtn1Mesh = extractPrimaryMesh(mtn1Gltf, {
-    doubleSide: false,
-    minRoughness: 0.88,
-    envIntensity: 0.34,
-    normalBoost: 1.15,
-  });
-  const mtn2Mesh = extractPrimaryMesh(mtn2Gltf, {
-    doubleSide: false,
-    minRoughness: 0.88,
-    envIntensity: 0.34,
-    normalBoost: 1.15,
-  });
+  const mountains = [];
 
   const headGeometry = headMesh.geometry;
   const headMaterial = headMesh.material;
@@ -404,14 +406,6 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
   const segmentLodMaterial = segLodMesh.material;
   const riderGeometry = riderMesh.geometry;
   const riderMaterial = riderMesh.material;
-  const mountains = [
-    { geometry: mtn1Mesh.geometry, material: mtn1Mesh.material },
-    { geometry: mtn2Mesh.geometry, material: mtn2Mesh.material },
-  ];
-  for (const m of mountains) {
-    if (!m.geometry.attributes.normal) m.geometry.computeVertexNormals();
-    m.geometry.computeBoundingBox();
-  }
 
   // Ensure smooth vertex normals exist (never overwrite original HY3D smooth normals!)
   if (!headGeometry.attributes.normal) headGeometry.computeVertexNormals();

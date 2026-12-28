@@ -20,13 +20,13 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
   oct.dispose();
   geo.computeVertexNormals();
 
-  // Warm pale-gold luminous crystal gem with HDR core bloom glow & subtle sand-dust sparkle
+  // High-contrast luminous turquoise/cyan desert crystals (pops sharply against warm ochre sand!)
   const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0xf4c468),
-    emissive: new THREE.Color(0xffca6a),
-    emissiveIntensity: 1.55,
-    roughness: 0.16,
-    metalness: 0.35,
+    color: new THREE.Color(0x32f0e4),
+    emissive: new THREE.Color(0x16e2d8),
+    emissiveIntensity: 1.75,
+    roughness: 0.14,
+    metalness: 0.30,
     envMapIntensity: 1.35,
     flatShading: true,
     toneMapped: true,
@@ -40,7 +40,10 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
       vec3 cV = normalize(vViewPosition);
       float fresnel = pow(1.0 - clamp(abs(dot(cN, cV)), 0.0, 1.0), 1.8);
       float facetLight = clamp(dot(cN, normalize(vec3(-0.6, 0.72, 0.35))) * 0.55 + 0.45, 0.0, 1.0);
-      totalEmissiveRadiance *= (0.45 + 0.85 * facetLight + 1.85 * fresnel);
+      totalEmissiveRadiance *= (0.50 + 0.85 * facetLight + 1.95 * fresnel);
+      #ifdef USE_INSTANCING_COLOR
+        totalEmissiveRadiance *= vColor;
+      #endif
       `
     );
   };
@@ -52,16 +55,16 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(mesh);
 
-  // Warm luminous champagne-gold light-pool shimmer projected on the sand beneath every crystal
+  // Luminous turquoise-cyan aura shimmer projected on the sand beneath every crystal
   const glowCanvas = document.createElement('canvas');
   glowCanvas.width = 64;
   glowCanvas.height = 64;
   const gCtx = glowCanvas.getContext('2d');
   const radG = gCtx.createRadialGradient(32, 32, 1, 32, 32, 31);
-  radG.addColorStop(0.0, 'rgba(255, 232, 160, 0.85)');
-  radG.addColorStop(0.32, 'rgba(255, 186, 82, 0.40)');
-  radG.addColorStop(0.70, 'rgba(245, 148, 48, 0.12)');
-  radG.addColorStop(1.0, 'rgba(240, 120, 30, 0.0)');
+  radG.addColorStop(0.0, 'rgba(175, 255, 250, 0.90)');
+  radG.addColorStop(0.32, 'rgba(32, 224, 218, 0.46)');
+  radG.addColorStop(0.70, 'rgba(12, 158, 178, 0.15)');
+  radG.addColorStop(1.0, 'rgba(8, 110, 140, 0.0)');
   gCtx.fillStyle = radG;
   gCtx.fillRect(0, 0, 64, 64);
   const glowTex = new THREE.CanvasTexture(glowCanvas);
@@ -113,13 +116,13 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
   let ambientCount = 0;
   let droppedCursor = AMBIENT_TARGET;
 
-  // Color palette for ambient vs high-value dropped crystals (subtle warm gold-orange variation)
+  // High-contrast cyan/turquoise palette: dropped death-feast crystals glow 1.5x larger & noticeably brighter!
   const ambientColors = [
-    new THREE.Color(1.0, 0.72, 0.28),
-    new THREE.Color(1.0, 0.80, 0.36),
-    new THREE.Color(1.0, 0.62, 0.20),
+    new THREE.Color(0.20, 0.92, 0.90),
+    new THREE.Color(0.28, 0.98, 0.95),
+    new THREE.Color(0.14, 0.84, 0.98),
   ];
-  const droppedColor = new THREE.Color(1.15, 0.88, 0.42);
+  const droppedColor = new THREE.Color(0.82, 1.55, 1.52);
 
   function isClearOfRocks(x, z, pad = 6) {
     for (let i = 0; i < rockObstacles.length; i++) {
@@ -148,11 +151,12 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     isDropped[i] = dropped ? 1 : 0;
     posX[i] = x;
     posZ[i] = z;
-    posY[i] = getTerrainHeight(x, z) + (dropped ? 1.25 : 1.05);
+    posY[i] = getTerrainHeight(x, z) + (dropped ? 1.55 : 1.05);
     valueArr[i] = value;
-    baseScale[i] = dropped ? (0.95 + Math.min(0.45, value * 0.04)) : (0.78 + Math.random() * 0.30);
+    // Dropped crystals from dead worms are 1.5x larger & brighter than regular desert crystals!
+    baseScale[i] = dropped ? (1.38 + Math.min(0.42, value * 0.035)) : (0.78 + Math.random() * 0.26);
     phase[i] = Math.random() * Math.PI * 2;
-    spinSpeed[i] = (dropped ? 1.85 : 1.15) + Math.random() * 0.9;
+    spinSpeed[i] = (dropped ? 1.95 : 1.15) + Math.random() * 0.9;
     lifeLeft[i] = dropped ? 36.0 : 99999;
 
     getTerrainNormal(x, z, slopeNorm);
@@ -165,8 +169,8 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     quatZ[i] = slopeQuat.z;
     quatW[i] = slopeQuat.w;
 
-    // Write static ground light-pool matrix ONCE on spawn (wide soft golden shimmer right on the sand!)
-    const gs = baseScale[i] * 7.8;
+    // Static ground turquoise aura halo beneath every crystal (1.5x wider on death-feast crystals!)
+    const gs = baseScale[i] * (dropped ? 9.2 : 7.4);
     dummy.position.set(x + slopeNorm.x * 0.22, posY[i] - 0.85 + slopeNorm.y * 0.22, z + slopeNorm.z * 0.22);
     dummy.quaternion.copy(slopeQuat);
     dummy.scale.set(gs, 1, gs);

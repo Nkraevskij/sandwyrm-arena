@@ -305,7 +305,69 @@ export function createSoundEngine() {
   }
 
   function playPickup() {
-    // Crystal pickup audio disabled per user preference
+    if (!unlocked || !ctx || sfxMuted || sfxVolume <= 0.001) return;
+    try {
+      const nowMs = performance.now();
+      if (nowMs - lastPickupMs < 620) comboCount = Math.min(7, comboCount + 1);
+      else comboCount = 0;
+      lastPickupMs = nowMs;
+
+      const now = ctx.currentTime;
+      // Short, organic acoustic struck-quartz / stone-marimba clink (ZERO digital/arcade synth feel!)
+      // Subtle pentatonic pitch lift as you sweep up a crystal line
+      const pentatonic = [329.63, 369.99, 440.0, 493.88, 554.37, 659.25, 739.99, 880.0];
+      const f0 = pentatonic[comboCount] * (0.99 + Math.random() * 0.02);
+
+      const warmLp = ctx.createBiquadFilter();
+      warmLp.type = 'lowpass';
+      warmLp.frequency.setValueAtTime(2900, now);
+      warmLp.frequency.exponentialRampToValueAtTime(1100, now + 0.16);
+      warmLp.connect(sfxMasterGain);
+
+      // 1) Acoustic struck-mineral body resonance (short 145ms natural decay + real quartz 2.756x partial)
+      const bodyOsc = ctx.createOscillator();
+      const bodyGain = ctx.createGain();
+      bodyOsc.type = 'sine';
+      bodyOsc.frequency.setValueAtTime(f0, now);
+      bodyGain.gain.setValueAtTime(0.0005, now);
+      bodyGain.gain.linearRampToValueAtTime(0.078, now + 0.004);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.155);
+      bodyOsc.connect(bodyGain);
+      bodyGain.connect(warmLp);
+      bodyOsc.start(now);
+      bodyOsc.stop(now + 0.17);
+
+      const overOsc = ctx.createOscillator();
+      const overGain = ctx.createGain();
+      overOsc.type = 'sine';
+      overOsc.frequency.setValueAtTime(f0 * 2.756, now);
+      overGain.gain.setValueAtTime(0.0005, now);
+      overGain.gain.linearRampToValueAtTime(0.024, now + 0.003);
+      overGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.062);
+      overOsc.connect(overGain);
+      overGain.connect(warmLp);
+      overOsc.start(now);
+      overOsc.stop(now + 0.075);
+
+      // 2) Tiny 24ms acoustic pebble/quartz contact transient (filtered natural noise, gives real physical texture!)
+      if (noiseBuf) {
+        const tap = ctx.createBufferSource();
+        tap.buffer = noiseBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(2800 + comboCount * 220, now);
+        bp.Q.value = 5.2;
+        const tGain = ctx.createGain();
+        tGain.gain.setValueAtTime(0.0005, now);
+        tGain.gain.linearRampToValueAtTime(0.048, now + 0.003);
+        tGain.gain.exponentialRampToValueAtTime(0.0005, now + 0.028);
+        tap.connect(bp);
+        bp.connect(tGain);
+        tGain.connect(sfxMasterGain);
+        tap.start(now);
+        tap.stop(now + 0.035);
+      }
+    } catch {}
   }
 
   function playKill() {

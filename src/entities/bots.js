@@ -14,20 +14,24 @@ import { computeWormRadius, createNormalPuffTexture } from './sandwyrm.js';
  * - Individual skill [0.68..0.96] so apex bots grow into 300-600m+ Leviathans while
  *   weaker bots still die in dogfights and drop massive crystal feasts!
  */
-// Distinct, bright weathered desert armor hues (sandstone, pale ivory, bronze, copper, slate, terracotta)
-// so every rival worm reads clearly like the player's worm (NEVER dark black caterpillars!)
+// 4 distinct muted desert armor palettes via instanceColor so rival worms NEVER blend together in a tangle:
+// Desert Ochre (0xdfb06e), Rust Terracotta (0xc46948), Bleached Bone (0xebe2ce), Dark Patinated Bronze (0x7c5d42)
 const BOT_DEFS = [
-  { name: 'Nyx',    tint: 0xdce6f2, startLen: 310, skill: 0.96, diver: true },
-  { name: 'Sable',  tint: 0xf4e4d0, startLen: 265, skill: 0.93, diver: true },
-  { name: 'Riven',  tint: 0xd8eadc, startLen: 225, skill: 0.90, diver: true },
-  { name: 'Vex',    tint: 0xffecd6, startLen: 195, skill: 0.87, diver: true },
-  { name: 'Taro',   tint: 0xf2dfc2, startLen: 175, skill: 0.85, diver: true },
-  { name: 'Valk',   tint: 0xf6d8c0, startLen: 160, skill: 0.83, diver: true },
-  { name: 'Kora',   tint: 0xd4e2f4, startLen: 148, skill: 0.81, diver: true },
-  { name: 'Zara',   tint: 0xf8dcd0, startLen: 138, skill: 0.79, diver: true },
-  { name: 'Drax',   tint: 0xf4d4b0, startLen: 128, skill: 0.77, diver: true },
-  { name: 'Onyx',   tint: 0xd8d2cc, startLen: 120, skill: 0.75, diver: true },
-  { name: 'Kael',   tint: 0xeedcc8, startLen: 114, skill: 0.73, diver: false },
+  { name: 'Nyx',    tint: 0xdfb06e, startLen: 310, skill: 0.96, diver: true },
+  { name: 'Sable',  tint: 0xc46948, startLen: 265, skill: 0.93, diver: true },
+  { name: 'Riven',  tint: 0xebe2ce, startLen: 225, skill: 0.90, diver: true },
+  { name: 'Vex',    tint: 0x7c5d42, startLen: 195, skill: 0.87, diver: true },
+  { name: 'Taro',   tint: 0xdfb06e, startLen: 175, skill: 0.85, diver: true },
+  { name: 'Valk',   tint: 0xc46948, startLen: 160, skill: 0.83, diver: true },
+  { name: 'Kora',   tint: 0xebe2ce, startLen: 148, skill: 0.81, diver: true },
+  { name: 'Zara',   tint: 0x7c5d42, startLen: 138, skill: 0.79, diver: true },
+  { name: 'Drax',   tint: 0xdfb06e, startLen: 128, skill: 0.77, diver: true },
+  { name: 'Onyx',   tint: 0xc46948, startLen: 120, skill: 0.75, diver: true },
+  { name: 'Kael',   tint: 0xebe2ce, startLen: 114, skill: 0.73, diver: false },
+  { name: 'Miro',   tint: 0x7c5d42, startLen: 110, skill: 0.72, diver: true },
+  { name: 'Lyra',   tint: 0xdfb06e, startLen: 106, skill: 0.70, diver: true },
+  { name: 'Cinder', tint: 0xc46948, startLen: 102, skill: 0.69, diver: false },
+  { name: 'Orin',   tint: 0xebe2ce, startLen: 98,  skill: 0.67, diver: false },
 ];
 
 const RAY_ANGLES = [0, -0.34, 0.34, -0.72, 0.72, -1.15, 1.15, -1.62, 1.62];

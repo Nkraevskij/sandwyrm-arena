@@ -281,9 +281,9 @@ function createSolidCoreTube(coreSegs = 56, radialSegs = 10) {
   geo.setIndex(indices);
 
   const mat = new THREE.MeshStandardMaterial({
-    color: 0x6b5138,
-    roughness: 0.94,
-    metalness: 0.0,
+    color: 0x1c1e24,
+    roughness: 0.88,
+    metalness: 0.12,
     side: THREE.DoubleSide,
   });
 
