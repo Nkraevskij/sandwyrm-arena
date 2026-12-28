@@ -1863,7 +1863,7 @@ function createHorizonSandstorm(sunDir) {
   return { mesh, uniforms: mat.uniforms };
 }
 
-export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets = null, rippleTex = null, isMobile = false) {
+export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets = null, rippleTex = null) {
   // Real PBR Image-Based Lighting from our procedural desert sky + sun + warm sand bounce!
   if (renderer) {
     scene.environment = createDesertIBL(renderer, SUN_DIR);
@@ -1875,8 +1875,8 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
   scene.background = fogColor;
   scene.fog = new THREE.Fog(fogColor.getHex(), 280, 1280);
 
-  // Crisp 2048x2048 shadow frustum on desktop; 1024x1024 on mobile (4x faster fillrate, identical crispness on phone screens!)
-  const shadowMapSize = isMobile ? 1024 : 2048;
+  // Full 2048x2048 shadow frustum on every device (zero quality downgrade!)
+  const shadowMapSize = 2048;
   const sunLight = new THREE.DirectionalLight(0xffdfb2, 3.10);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
