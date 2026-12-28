@@ -149,11 +149,11 @@ function createSkyDome(sunDir, rippleTex = null) {
         float s = max(dot(v, uSunDir), 0.0);
         float az = vAz;
 
-        // Cinematic desert sky: luminous golden-apricot horizon -> warm bronze mid-sky -> deep sun-baked desert slate zenith!
-        vec3 hzBase = mix(vec3(0.32, 0.205, 0.132), vec3(0.58, 0.375, 0.220), smoothstep(-0.7, 0.8, -v.z));
-        vec3 hz = hzBase * (0.90 + 0.28 * exp(-max(elev, 0.0) * 8.5));
-        hz += vec3(0.92, 0.58, 0.27) * pow(s, 4.5) * 0.42 + vec3(1.0, 0.76, 0.44) * pow(s, 32.0) * 0.24;
-        hz = mix(hz, vec3(0.125, 0.052, 0.020) * (0.8 + 1.3 * s), uStorm * 0.93);
+        // Cinematic desert sky: warm bronze-amber horizon (NEVER bleached white!) -> deep sun-baked desert slate zenith!
+        vec3 hzBase = mix(vec3(0.22, 0.135, 0.082), vec3(0.40, 0.245, 0.140), smoothstep(-0.7, 0.8, -v.z));
+        vec3 hz = hzBase * (0.88 + 0.18 * exp(-max(elev, 0.0) * 8.5));
+        hz += vec3(0.48, 0.28, 0.13) * pow(s, 5.0) * 0.26 + vec3(0.65, 0.42, 0.20) * pow(s, 28.0) * 0.14;
+        hz = mix(hz, vec3(0.15, 0.082, 0.042) * (0.85 + 0.65 * s), uStorm * 0.90);
 
         // Warm ochre mid-sky transitioning smoothly into a rich, deep cinematic desert zenith (never flat muddy beige!)
         vec3 midSky = mix(vec3(0.28, 0.21, 0.175), vec3(0.46, 0.33, 0.23), smoothstep(-0.6, 0.8, -v.z))

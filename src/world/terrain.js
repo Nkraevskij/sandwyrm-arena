@@ -662,13 +662,13 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     return vec4(maxH, maxGrad.x, maxGrad.y, clamp(mask, 0.0, 1.0));
   }
 
-  // Rich, luminous warm bronze-amber desert haze matching the redesigned sky dome horizon 1:1!
+  // Rich, warm bronze-amber desert haze (NEVER bleached white!) matching sky dome & storm base 1:1
   vec3 refHaze(vec3 v, vec3 sunD, float stormAmt) {
     float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), sunD), 0.0);
-    vec3 c = mix(vec3(0.32, 0.205, 0.132), vec3(0.58, 0.375, 0.220), smoothstep(-0.7, 0.8, -v.z));
-    c *= 0.90 + 0.28 * exp(-max(v.y, 0.0) * 8.5);
-    c += vec3(0.92, 0.58, 0.27) * pow(s, 4.5) * 0.42 + vec3(1.0, 0.76, 0.44) * pow(s, 32.0) * 0.24;
-    return mix(c, vec3(0.125, 0.052, 0.020) * (0.8 + 1.3 * s), stormAmt * 0.93);
+    vec3 c = mix(vec3(0.22, 0.135, 0.082), vec3(0.40, 0.245, 0.140), smoothstep(-0.7, 0.8, -v.z));
+    c *= 0.88 + 0.18 * exp(-max(v.y, 0.0) * 8.5);
+    c += vec3(0.48, 0.28, 0.13) * pow(s, 5.0) * 0.26 + vec3(0.65, 0.42, 0.20) * pow(s, 28.0) * 0.14;
+    return mix(c, vec3(0.15, 0.082, 0.042) * (0.85 + 0.65 * s), stormAmt * 0.90);
   }
 
   // Seamless volumetric haboob dust ground merge matching the 3D raymarched storm palette
@@ -987,11 +987,13 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           col = mix(col, dirHaze * vec3(1.12, 0.96, 0.80), fineSalt * sBoost * 0.26);
         }
 
-        // Physical exponential atmospheric fog (smoothly swallows distant dunes into warm storm air without muddy ground blobs!)
+        // Physical exponential atmospheric fog: blends seamlessly into warm bronze storm air (ZERO white snow-band!)
         float low = exp(-max(vSandWorldPos.y - 2.0, 0.0) * 0.075);
-        float stormFogBoost = 1.0 + uStorm * 4.8 + stormZone * 1.35;
-        float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.46, 1.18, low) * stormFogBoost, 1.48));
-        col = mix(col, dirHaze, clamp(fogAmt, 0.0, 0.95));
+        float stormFogBoost = 1.0 + uStorm * 3.8 + stormZone * 0.85;
+        float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.46, 1.15, low) * stormFogBoost, 1.48));
+        vec3 stormAirCol = vec3(0.24, 0.142, 0.078) * (0.85 + 0.45 * toSun);
+        vec3 fogTarget = mix(dirHaze, stormAirCol, clamp(stormZone * 0.85 + uStorm * 0.65, 0.0, 0.95));
+        col = mix(col, fogTarget, clamp(fogAmt, 0.0, 0.94));
 
         gl_FragColor = vec4(col, 1.0);
         `
