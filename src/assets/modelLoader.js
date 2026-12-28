@@ -83,65 +83,65 @@ export const PLAYER_SKINS = [
   {
     id: 'obsidian',
     name: 'Obsidian',
-    swatchBg: 'linear-gradient(135deg, #2b2f38 0%, #121418 100%)',
-    swatchGlow: '#2ef0e4',
-    flank: 0x16181c,
-    ridge: 0x282b33,
-    bevel: 0x424754,
-    glow: [0.22, 1.55, 1.48],
-    core: 0x181a20,
+    swatchBg: 'linear-gradient(135deg, #272523 0%, #11100f 100%)',
+    swatchGlow: '#d97a26',
+    flank: 0x141312,
+    ridge: 0x201e1c,
+    bevel: 0x33302c,
+    glow: [0.95, 0.46, 0.10],
+    core: 0x100f0e,
   },
   {
     id: 'dune_gold',
     name: 'Sun Gold',
     swatchBg: 'linear-gradient(135deg, #b8833c 0%, #593916 100%)',
-    swatchGlow: '#ffbe42',
+    swatchGlow: '#e8a838',
     flank: 0x5c3c18,
     ridge: 0x9c6d2e,
     bevel: 0xd9a85c,
-    glow: [1.75, 1.10, 0.22],
+    glow: [1.05, 0.65, 0.16],
     core: 0x452d14,
   },
   {
     id: 'crimson',
     name: 'Iron Ember',
     swatchBg: 'linear-gradient(135deg, #8c3424 0%, #2e110d 100%)',
-    swatchGlow: '#ff5e2b',
+    swatchGlow: '#e05224',
     flank: 0x3b1510,
     ridge: 0x6e261a,
     bevel: 0xa64432,
-    glow: [1.95, 0.52, 0.14],
+    glow: [1.15, 0.34, 0.08],
     core: 0x2b100c,
   },
   {
     id: 'ivory',
     name: 'Pale Bone',
     swatchBg: 'linear-gradient(135deg, #e5dac2 0%, #8f7f65 100%)',
-    swatchGlow: '#6beeff',
+    swatchGlow: '#e0b978',
     flank: 0x7a6c56,
     ridge: 0xb8a88e,
     bevel: 0xe6dbc4,
-    glow: [0.35, 1.45, 1.80],
+    glow: [0.92, 0.68, 0.32],
     core: 0x5c5140,
   },
   {
     id: 'emerald',
     name: 'Oasis Jade',
     swatchBg: 'linear-gradient(135deg, #244a3c 0%, #0e1f19 100%)',
-    swatchGlow: '#32f59a',
+    swatchGlow: '#6bb88a',
     flank: 0x11241d,
     ridge: 0x1e4033,
     bevel: 0x346652,
-    glow: [0.20, 1.70, 0.92],
+    glow: [0.36, 0.82, 0.54],
     core: 0x0e1d17,
   },
 ];
 
 function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer = false) {
   if (!mat || !mat.isMeshStandardMaterial) return mat;
-  mat.roughness = isPlayer ? 0.76 : 0.88;
-  mat.metalness = isPlayer ? 0.14 : 0.02;
-  mat.envMapIntensity = isPlayer ? 0.56 : 0.42;
+  mat.roughness = isPlayer ? 0.86 : 0.88;
+  mat.metalness = isPlayer ? 0.08 : 0.02;
+  mat.envMapIntensity = isPlayer ? 0.36 : 0.42;
 
   const defSkin = PLAYER_SKINS[0];
   const dissolveUniform = { value: 0.0 };
@@ -260,13 +260,12 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         float dustNoise = smoothstep(0.30, 0.76, sTop.b * 0.65 + sGrain.r * 0.35);
         hide = mix(hide, sandDust, shelfDust * dustNoise * mix(0.36, 0.20, uIsPlayer));
 
-        // Subtle luminous turquoise-cyan accent vein along the player's obsidian dorsal ridge!
-        float playerSpineGlow = 0.0;
+        // Restrained, thin warm-amber glint ONLY inside deep inter-segment joints (NO fat neon dorsal stripe!)
+        float playerSeamGlint = 0.0;
         if (uIsPlayer > 0.5) {
-          float centerStripe = smoothstep(0.16, 0.015, abs(vWormLocalPos.x));
-          float topMask = smoothstep(0.68, 0.95, wn.y);
-          float seamPulse = 0.45 + 0.55 * (1.0 - grooveAO);
-          playerSpineGlow = centerStripe * topMask * seamPulse;
+          float deepJoint = 1.0 - smoothstep(0.012, 0.052, origLum);
+          float upperArc = smoothstep(0.15, 0.72, wn.y);
+          playerSeamGlint = deepJoint * upperArc;
         }
 
         // Warm dusty-rose fleshy inner maw rim, pale bone teeth & deep dark throat on worm head!
@@ -311,8 +310,8 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         '#include <emissivemap_fragment>',
         /* glsl */ `
         #include <emissivemap_fragment>
-        if (playerSpineGlow > 0.005) {
-          totalEmissiveRadiance += uSkinGlow * playerSpineGlow * 0.85;
+        if (playerSeamGlint > 0.005) {
+          totalEmissiveRadiance += uSkinGlow * playerSeamGlint * 0.24;
         }
         if (deathEmberMask > 0.001) {
           totalEmissiveRadiance += mix(vec3(1.45, 0.72, 0.14), vec3(3.2, 1.95, 0.52), deathHotEdge * deathHotEdge) * deathEmberMask;
@@ -320,7 +319,7 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         `
       );
   };
-  mat.customProgramCacheKey = () => `worm-sandstone-${isPlayer ? 'player' : 'bot'}-${isHead ? 'head' : 'body'}-v7`;
+  mat.customProgramCacheKey = () => `worm-sandstone-${isPlayer ? 'player' : 'bot'}-${isHead ? 'head' : 'body'}-v8`;
   mat.needsUpdate = true;
   return mat;
 }

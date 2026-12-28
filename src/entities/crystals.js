@@ -20,14 +20,14 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
   oct.dispose();
   geo.computeVertexNormals();
 
-  // High-contrast luminous turquoise/cyan desert crystals (pops sharply against warm ochre sand!)
+  // Rich warm desert amber / molten gold crystals (#FF8C1A body, #FFF2CC bright core, moderate warm glow)
   const mat = new THREE.MeshStandardMaterial({
-    color: new THREE.Color(0x32f0e4),
-    emissive: new THREE.Color(0x16e2d8),
-    emissiveIntensity: 1.75,
-    roughness: 0.14,
-    metalness: 0.30,
-    envMapIntensity: 1.35,
+    color: new THREE.Color(0xff8c1a),
+    emissive: new THREE.Color(0xff8c1a),
+    emissiveIntensity: 1.38,
+    roughness: 0.18,
+    metalness: 0.22,
+    envMapIntensity: 1.15,
     flatShading: true,
     toneMapped: true,
   });
@@ -38,9 +38,13 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
       #include <emissivemap_fragment>
       vec3 cN = normalize(normal);
       vec3 cV = normalize(vViewPosition);
-      float fresnel = pow(1.0 - clamp(abs(dot(cN, cV)), 0.0, 1.0), 1.8);
+      float ndv = clamp(abs(dot(cN, cV)), 0.0, 1.0);
+      float coreHot = pow(ndv, 1.7);
+      float fresnel = pow(1.0 - ndv, 2.0);
       float facetLight = clamp(dot(cN, normalize(vec3(-0.6, 0.72, 0.35))) * 0.55 + 0.45, 0.0, 1.0);
-      totalEmissiveRadiance *= (0.50 + 0.85 * facetLight + 1.95 * fresnel);
+      totalEmissiveRadiance *= (0.48 + 0.72 * facetLight + 0.85 * fresnel);
+      // Warm luminous #FFF2CC core blending smoothly into rich #FF8C1A / #FF5E00 amber facets
+      totalEmissiveRadiance = mix(totalEmissiveRadiance, vec3(1.0, 0.949, 0.80) * 1.45, coreHot * 0.58);
       #ifdef USE_INSTANCING_COLOR
         totalEmissiveRadiance *= vColor;
       #endif
@@ -55,16 +59,16 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
   mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(mesh);
 
-  // Luminous turquoise-cyan aura shimmer projected on the sand beneath every crystal
+  // Moderate warm golden-amber aura projected on the sand beneath every crystal
   const glowCanvas = document.createElement('canvas');
   glowCanvas.width = 64;
   glowCanvas.height = 64;
   const gCtx = glowCanvas.getContext('2d');
   const radG = gCtx.createRadialGradient(32, 32, 1, 32, 32, 31);
-  radG.addColorStop(0.0, 'rgba(175, 255, 250, 0.90)');
-  radG.addColorStop(0.32, 'rgba(32, 224, 218, 0.46)');
-  radG.addColorStop(0.70, 'rgba(12, 158, 178, 0.15)');
-  radG.addColorStop(1.0, 'rgba(8, 110, 140, 0.0)');
+  radG.addColorStop(0.0, 'rgba(255, 242, 204, 0.70)');
+  radG.addColorStop(0.32, 'rgba(255, 140, 26, 0.32)');
+  radG.addColorStop(0.68, 'rgba(220, 92, 10, 0.10)');
+  radG.addColorStop(1.0, 'rgba(180, 60, 0, 0.0)');
   gCtx.fillStyle = radG;
   gCtx.fillRect(0, 0, 64, 64);
   const glowTex = new THREE.CanvasTexture(glowCanvas);
@@ -116,13 +120,13 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
   let ambientCount = 0;
   let droppedCursor = AMBIENT_TARGET;
 
-  // High-contrast cyan/turquoise palette: dropped death-feast crystals glow 1.5x larger & noticeably brighter!
+  // Rich warm desert amber (#FF8C1A) & hotter molten orange-amber (#FF5E00) for defeated worm drops
   const ambientColors = [
-    new THREE.Color(0.20, 0.92, 0.90),
-    new THREE.Color(0.28, 0.98, 0.95),
-    new THREE.Color(0.14, 0.84, 0.98),
+    new THREE.Color(1.00, 0.62, 0.16),
+    new THREE.Color(1.00, 0.72, 0.24),
+    new THREE.Color(0.96, 0.52, 0.11),
   ];
-  const droppedColor = new THREE.Color(0.82, 1.55, 1.52);
+  const droppedColor = new THREE.Color(1.38, 0.52, 0.06);
 
   function isClearOfRocks(x, z, pad = 6) {
     for (let i = 0; i < rockObstacles.length; i++) {
@@ -153,8 +157,8 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     posZ[i] = z;
     posY[i] = getTerrainHeight(x, z) + (dropped ? 1.55 : 1.05);
     valueArr[i] = value;
-    // Dropped crystals from dead worms are 1.5x larger & brighter than regular desert crystals!
-    baseScale[i] = dropped ? (1.38 + Math.min(0.42, value * 0.035)) : (0.78 + Math.random() * 0.26);
+    // Dropped crystals from dead worms are noticeably larger & hotter molten amber than ambient shards
+    baseScale[i] = dropped ? (1.46 + Math.min(0.46, value * 0.038)) : (0.78 + Math.random() * 0.26);
     phase[i] = Math.random() * Math.PI * 2;
     spinSpeed[i] = (dropped ? 1.95 : 1.15) + Math.random() * 0.9;
     lifeLeft[i] = dropped ? 36.0 : 99999;
@@ -169,8 +173,8 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     quatZ[i] = slopeQuat.z;
     quatW[i] = slopeQuat.w;
 
-    // Static ground turquoise aura halo beneath every crystal (1.5x wider on death-feast crystals!)
-    const gs = baseScale[i] * (dropped ? 9.2 : 7.4);
+    // Moderate warm ground aura halo beneath every crystal (larger on defeated-worm drops)
+    const gs = baseScale[i] * (dropped ? 7.8 : 5.8);
     dummy.position.set(x + slopeNorm.x * 0.22, posY[i] - 0.85 + slopeNorm.y * 0.22, z + slopeNorm.z * 0.22);
     dummy.quaternion.copy(slopeQuat);
     dummy.scale.set(gs, 1, gs);
