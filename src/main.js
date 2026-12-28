@@ -1,0 +1,811 @@
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+
+import { onGameplayStart, onGameplayStop } from './sdk/crazygames.js';
+import { loadSandwyrmAssets } from './assets/modelLoader.js';
+import { createDesertTerrain } from './world/terrain.js';
+import { createDesertSandParticles } from './world/sandParticles.js';
+import { createEnvironment } from './world/environment.js';
+import { createArenaBoundary } from './world/arena.js';
+import { createSandwyrm } from './entities/sandwyrm.js';
+import { createCrystalsSystem } from './entities/crystals.js';
+import { createBotsSystem } from './entities/bots.js';
+import { checkCollisions } from './game/collision.js';
+import { createSoundEngine } from './audio/sound.js';
+import { createHud } from './ui/hud.js';
+import { createInputController } from './controls/input.js';
+import { createChaseCamera } from './camera/chaseCamera.js';
+
+/**
+ * Exact 1-to-1 cinema film composite & Kodak-style print LUT (runs in one unified final pass):
+ * - Radial speed-smear blur & subtle chromatic edge split during Surge/Dive
+ * - Out-of-focus sand grit specks on the lens during Drift/Dive
+ * - Cinema lens vignette -> ACES filmic tone map (* 0.90) -> umber/gold split & highlight snap
+ * - Gamma 1/2.2 -> exact adaptive film print LUT (desaturated dusty sand, luminous cream crests,
+ *   lifted warm charcoal-umber film blacks [0.050, 0.043, 0.036], alabaster whites [0.985, 0.965, 0.920])
+ * - Fine organic 35mm film grain
+ */
+const CinematicGradeShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+    uVignetteStrength: { value: 0.48 },
+    uSurgeFactor: { value: 0.0 },
+    uGrit: { value: 0.0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    uniform float uVignetteStrength;
+    uniform float uSurgeFactor;
+    uniform float uGrit;
+    varying vec2 vUv;
+
+    float grainHash(vec2 p) {
+      vec3 q = fract(vec3(p.xyx) * 0.1031);
+      q += dot(q, q.yzx + 33.33);
+      return fract((q.x + q.y) * q.z);
+    }
+
+    vec3 acesFilm(vec3 x) {
+      return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0);
+    }
+
+    // Exact cinema film print curve: turns raw linear desert renders into dusty, photographic film stock!
+    vec3 applyFilmPrint(vec3 e) {
+      float t = dot(e, vec3(0.2126, 0.7152, 0.0722));
+      float n = max(e.r, max(e.g, e.b)) - min(e.r, min(e.g, e.b));
+      float r = smoothstep(0.02, 0.14, e.b - e.r);
+      float sat = mix(mix(0.60, 0.88, smoothstep(0.55, 0.80, n)), 1.0, r)
+                * mix(1.0, 0.50, smoothstep(0.60, 0.98, t));
+      vec3 a = vec3(t) + (e - vec3(t)) * sat;
+      vec3 sc = a * a * (3.0 - 2.0 * clamp(a, 0.0, 1.0));
+      a = pow(max(mix(a, sc, 0.16), vec3(0.0)), vec3(0.92));
+      float o = smoothstep(0.05, 0.80, t);
+      a *= mix(vec3(1.02, 1.0, 0.95), vec3(1.015, 1.0, 0.955), o);
+      a.b -= max(0.0, a.b - (a.r + a.g) * 0.5) * 0.8 * (1.0 - r);
+      vec3 lo = vec3(0.050, 0.043, 0.036);
+      vec3 hi = vec3(0.985, 0.965, 0.920);
+      return clamp(lo + a * (hi - lo), 0.0, 1.0);
+    }
+
+    void main() {
+      vec2 center = vUv - 0.5;
+      float r2 = dot(center * vec2(1.45, 1.0), center * vec2(1.45, 1.0));
+      float smearK = uSurgeFactor * r2 * 0.088;
+      float split = 0.0014 * (1.0 + uSurgeFactor * 1.4);
+      vec3 col;
+      if (smearK + split > 0.0018) {
+        vec3 sum = vec3(0.0);
+        for (int i = 0; i < 5; i++) {
+          float f = float(i) / 4.0;
+          float off = f * smearK;
+          sum.r += texture2D(tDiffuse, vUv - center * (off - split)).r;
+          sum.g += texture2D(tDiffuse, vUv - center * off).g;
+          sum.b += texture2D(tDiffuse, vUv - center * (off + split)).b;
+        }
+        col = max(sum * 0.20, vec3(0.0));
+      } else {
+        col = max(texture2D(tDiffuse, vUv).rgb, vec3(0.0));
+      }
+
+      // Subtle out-of-focus sand grit specks on the lens during Drift / Dive / Breach
+      if (uGrit > 0.02) {
+        vec2 gUv = vUv * vec2(8.0, 5.0);
+        vec2 gid = floor(gUv);
+        float age = fract(uTime * 0.55 + grainHash(gid + 3.1) * 9.0);
+        vec2 ii = gid + floor(uTime * 0.55 + grainHash(gid + 3.1) * 9.0) * 17.0;
+        if (grainHash(ii) < uGrit * 0.34) {
+          vec2 o = vec2(grainHash(ii + 1.7), grainHash(ii + 4.1)) * 0.5 + 0.25;
+          o.y -= age * 0.14;
+          float q = length(fract(gUv) - o);
+          float rad = (0.05 + 0.10 * grainHash(ii + 9.2)) * (1.0 - age * 0.35);
+          float f0 = smoothstep(0.0, 0.06, age) * smoothstep(1.0, 0.65, age);
+          float spk = smoothstep(rad * 1.5, rad * 0.3, q) * f0 * 0.55;
+          col = mix(col, vec3(0.085, 0.032, 0.011), spk);
+        }
+      }
+
+      // Cinema vignette -> ACES filmic tone map -> umber/gold split -> sRGB gamma -> exact rN film print!
+      col *= 1.0 - smoothstep(0.12, 0.95, r2) * (uVignetteStrength + uSurgeFactor * 0.14);
+      col = acesFilm(col * 0.90);
+
+      float l = dot(col, vec3(0.30, 0.59, 0.11));
+      col = mix(vec3(l), col, 0.96);
+      col *= mix(vec3(0.97, 0.95, 1.06), vec3(1.03, 1.00, 0.94), smoothstep(0.02, 0.55, l));
+      col = mix(col, col * col * (3.0 - 2.0 * col), 0.22 * smoothstep(0.10, 0.45, l));
+
+      col = pow(max(col, vec3(0.0)), vec3(1.0 / 2.2));
+      col = applyFilmPrint(col);
+
+      // Fine organic 35mm film grain
+      col += (grainHash(gl_FragCoord.xy * 0.71 + fract(uTime * 7.0) * 91.0) - 0.5) * 0.022;
+
+      gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    }
+  `,
+};
+
+async function init() {
+  const canvas = document.getElementById('game-canvas');
+  const loadingOverlay = document.getElementById('loading-overlay');
+
+  const renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: false,
+    powerPreference: 'high-performance',
+  });
+  // Crisp 1:1 native resolution capped smoothly at 1.25x DPR (<= 1920x1080) + 2x MSAA HDR RenderTarget:
+  // Keeps razor-sharp edges while cutting HDR fillrate & bandwidth by >2.5x -> 90-120+ FPS!
+  function computeRenderBufferSize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.25);
+    const maxPixels = 1920 * 1080;
+    let w = Math.max(1, Math.round(window.innerWidth * dpr));
+    let h = Math.max(1, Math.round(window.innerHeight * dpr));
+    if (w * h > maxPixels) {
+      const s = Math.sqrt(maxPixels / (w * h));
+      w = Math.round(w * s);
+      h = Math.round(h * s);
+    }
+    return { w, h };
+  }
+  const initBuf = computeRenderBufferSize();
+  renderer.setPixelRatio(1);
+  renderer.setSize(initBuf.w, initBuf.h, false);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
+  renderer.toneMapping = THREE.NoToneMapping;
+  renderer.toneMappingExposure = 1.0;
+  renderer.info.autoReset = false;
+
+  const scene = new THREE.Scene();
+
+  const camera = new THREE.PerspectiveCamera(
+    50,
+    window.innerWidth / window.innerHeight,
+    0.5,
+    3000
+  );
+
+  const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+
+  // Load compressed GLB models (worm, rider, real 3D mountains) first so terrain & world build cleanly!
+  const assets = await loadSandwyrmAssets(maxAniso);
+
+  const terrain = createDesertTerrain(undefined, maxAniso, renderer);
+  scene.add(terrain.mesh);
+
+  const sandParticles = createDesertSandParticles(scene, terrain);
+  const environment = createEnvironment(scene, renderer, maxAniso, assets.mountains, terrain.rippleNormalTex);
+  const arena = createArenaBoundary(scene);
+  const crystals = createCrystalsSystem(scene, environment.rockObstacles);
+
+  const sandwyrm = createSandwyrm(scene, environment.dustTexture, assets, sandParticles);
+  const botsSystem = createBotsSystem(scene, assets, environment.rockObstacles, arena, crystals, environment.dustTexture, sandParticles);
+  const sound = createSoundEngine();
+  const chaseCamera = createChaseCamera(camera, terrain.getHeight, environment.rockObstacles);
+
+  const input = createInputController(canvas, () => {
+    chaseCamera.toggleMode();
+  });
+
+  // Hardware 2x MSAA HDR RenderTarget (crisp edges at half the bandwidth of 4x MSAA!)
+  const msaaSamples = Math.min(2, renderer.capabilities.maxSamples || 0);
+  const composerTarget = new THREE.WebGLRenderTarget(initBuf.w, initBuf.h, {
+    type: THREE.HalfFloatType,
+    samples: msaaSamples,
+    depthBuffer: true,
+  });
+  const composer = new EffectComposer(renderer, composerTarget);
+  composer.setPixelRatio(1);
+  composer.setSize(initBuf.w, initBuf.h);
+
+  composer.addPass(new RenderPass(scene, camera));
+
+  // Quarter-res selective cinema bloom ONLY on bright golden crystal cores & sun disc (soft atmospheric glow!)
+  const bloomPass = new UnrealBloomPass(
+    new THREE.Vector2(Math.ceil(initBuf.w / 4), Math.ceil(initBuf.h / 4)),
+    0.34,
+    0.55,
+    0.96
+  );
+  composer.addPass(bloomPass);
+
+  const gradePass = new ShaderPass(CinematicGradeShader);
+  composer.addPass(gradePass);
+
+  // ---- Game State ----
+  let mode = 'start'; // 'start' | 'playing' | 'dead'
+  let playerName = 'Rider';
+  let deathOrbitAngle = 0;
+  let deathFocusPos = new THREE.Vector3();
+  let deathRevealTimer = 0;
+  let pendingDeathData = null;
+  let deathOrbitDist = 42;
+  let deathOrbitHeight = 26;
+  let steerOverride = null;
+  let surgeOverride = null;
+  let diveOverride = null;
+  let driftOverride = null;
+  const popupProjVec = new THREE.Vector3();
+
+  function computePlayerRank() {
+    let rank = 1;
+    for (const b of botsSystem.bots) {
+      if (b.alive && b.length > sandwyrm.state.length) rank++;
+    }
+    return { rank, total: botsSystem.bots.length + 1 };
+  }
+
+  function startRun(name) {
+    playerName = name || 'Rider';
+    sound.unlock();
+    mode = 'playing';
+    deathRevealTimer = 0;
+    pendingDeathData = null;
+    stormExposureTime = 0;
+    stormLevel = 0;
+    sandwyrm.reset(0, 0, 0.16, 100);
+    chaseCamera.reset({
+      position: sandwyrm.state.position,
+      heading: sandwyrm.state.heading,
+      radius: sandwyrm.state.radius,
+    });
+    crystals.seedAmbient();
+    botsSystem.resetAll(sandwyrm.state.position);
+    terrain.clearCarve();
+    sandParticles.clear();
+    sandwyrm.stampToCarveMap(terrain.stampCarve, true);
+    input.setEnabled(true);
+    hud.setMode('playing');
+    onGameplayStart();
+  }
+
+  function handlePlayerDeath(cause) {
+    if (mode !== 'playing') return;
+    mode = 'dead';
+    const finalLen = sandwyrm.state.length;
+    const { rank, total } = computePlayerRank();
+
+    deathFocusPos.copy(sandwyrm.state.position);
+    deathOrbitAngle = sandwyrm.state.heading + Math.PI;
+    // Start the orbit on the open desert side facing AWAY from the nearest rock/mountain!
+    {
+      let nearest = null;
+      let nd = 1e9;
+      for (const r of environment.rockObstacles) {
+        const vr = r.visualRadius || r.radius;
+        const d = Math.hypot(r.x - deathFocusPos.x, r.z - deathFocusPos.z) - vr;
+        if (d < nd) { nd = d; nearest = r; }
+      }
+      if (nearest && nd < 95) {
+        deathOrbitAngle = Math.atan2(deathFocusPos.x - nearest.x, deathFocusPos.z - nearest.z);
+      }
+    }
+    deathOrbitDist = 36;
+    deathOrbitHeight = 22;
+
+    // 1) Head-to-tail molten golden-crack disintegration wave erupting into sand dust & glowing crystal line!
+    const dropEst = Math.min(28, Math.max(12, Math.floor(finalLen / 6)));
+    const valEach = Math.max(2.5, (finalLen * 0.6) / dropEst);
+    sandwyrm.startDeathDissolve((cx, cz) => crystals.spawnDropped(cx, cz, valEach));
+    chaseCamera.addShake(1.6);
+
+    input.setEnabled(false);
+    sound.playDeath();
+    onGameplayStop();
+
+    // 2) Let player watch the slower golden dissolve wave sweep head-to-tail (~1.88s) BEFORE showing DEFEATED card!
+    pendingDeathData = { length: finalLen, rank, total, cause };
+    deathRevealTimer = 1.95;
+  }
+
+  const hud = createHud({
+    arenaRadius: arena.ARENA_RADIUS,
+    onPlay: (name) => startRun(name),
+    onPlayAgain: (name) => startRun(name),
+    onToggleMute: () => sound.toggleMute(),
+    onToggleCamera: () => chaseCamera.toggleMode(),
+    onGetAudioState: () => sound.getAudioState(),
+    onSetMusicVolume: (v) => sound.setMusicVolume(v),
+    onSetSfxVolume: (v) => sound.setSfxVolume(v),
+    onToggleMusicMute: () => sound.toggleMusicMute(),
+    onToggleSfxMute: () => sound.toggleSfxMute(),
+    onMobileSurge: (held) => input.setMobileSurge(held),
+    onMobileDive: (held) => input.setMobileDive(held),
+    onMobileDrift: (dir) => input.setMobileDrift(dir),
+    onMobileSteer: (val, active) => input.setMobileSteer(val, active),
+  });
+  hud.setMode('start');
+
+  // Unlock WebAudio & start looping soundtrack seamlessly on the user's very first interaction
+  const unlockOnce = () => {
+    sound.unlock();
+  };
+  window.addEventListener('pointerdown', unlockOnce, { once: true });
+  window.addEventListener('keydown', unlockOnce, { once: true });
+
+  // Responsive resizing with setPixelRatio(1) + manual internal resolution buffer (exact reference J_()!)
+  function onResize() {
+    const cssW = window.innerWidth;
+    const cssH = window.innerHeight;
+    const { w, h } = computeRenderBufferSize();
+    camera.aspect = cssW / Math.max(1, cssH);
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(1);
+    renderer.setSize(w, h, false);
+    composer.setPixelRatio(1);
+    composer.setSize(w, h);
+    bloomPass.resolution.set(Math.ceil(w / 4), Math.ceil(h / 4));
+  }
+  window.addEventListener('resize', onResize);
+
+  let fpsAccum = 0;
+  let fpsFrames = 0;
+  let currentFps = 60;
+  let lastTriangles = 0;
+  let lastCalls = 0;
+  let lastHudUpdateTime = 0;
+  let elapsed = 0;
+  let stormLevel = 0;
+  let stormExposureTime = 0;
+  const STORM_SURVIVAL_SEC = 7.5;
+
+  function stampAllWormsToCarveMap(dt = 0.016) {
+    sandwyrm.stampToCarveMap(terrain.stampCarve, false, dt);
+    for (let i = 0; i < botsSystem.bots.length; i++) {
+      const b = botsSystem.bots[i];
+      if (!b.alive) continue;
+      // Carve deep, visible sand trenches & underground dive mounds for all nearby bots!
+      if (Math.hypot(b.x - sandwyrm.state.x, b.z - sandwyrm.state.z) > 460) continue;
+      if (b.isAirborne || (b.lift || 0) > 1.2) continue;
+      const halfLen = Math.max(b.speed * dt * 2.8, 4.4);
+      const diveT = Math.max(0, Math.min(1, ((b.diveDepth || 0) - 1.0) / 3.2));
+      const diveMix = diveT * diveT * (3 - 2 * diveT);
+      const strength = Math.min(1.02, 0.80 + b.radius * 0.04 + (b.wantDrift ? 0.20 : 0) + diveMix * 0.20);
+      terrain.stampCarve(
+        b.x,
+        b.z,
+        b.radius * (1.85 + diveMix * 0.28),
+        strength,
+        diveMix,
+        b.heading,
+        b.wantDrift ? -Math.sign(b.wantSteer || 0) * 0.72 : 0,
+        halfLen * (1.0 + diveMix * 0.22)
+      );
+    }
+  }
+  // Pre-stamp starter worm trail so frame 1 already shows a carved desert trench!
+  sandwyrm.stampToCarveMap(terrain.stampCarve, true);
+
+  function renderFrame() {
+    renderer.info.reset();
+    composer.render();
+    lastTriangles = renderer.info.render.triangles;
+    lastCalls = renderer.info.render.calls;
+  }
+
+  function stepSimulation(dt, nowMs = performance.now()) {
+    elapsed += dt;
+
+    let steer = 0;
+    let surging = false;
+    let boundaryInfo = { warning: false, outside: false, fatal: false, turnBias: 0, stormIntensity: 0 };
+
+    if (mode === 'start') {
+      // Live scenic preview: hero worm sweeps gracefully across sunlit dunes & starter crystals
+      steer = 0.34 + Math.sin(elapsed * 0.45) * 0.16;
+      const bnd = arena.evaluateBoundary(sandwyrm.state.x, sandwyrm.state.z, sandwyrm.state.heading);
+      if (Math.hypot(sandwyrm.state.x, sandwyrm.state.z) > 260) {
+        const toCenter = Math.atan2(-sandwyrm.state.x, sandwyrm.state.z);
+        let diff = toCenter - sandwyrm.state.heading;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        steer = Math.max(-0.8, Math.min(0.8, diff * 1.4));
+      }
+      sandwyrm.update(dt, elapsed, steer, false, {
+        disableSurgeDrain: true,
+        turnBias: bnd.turnBias,
+        cameraPos: camera.position,
+      });
+      chaseCamera.update(dt, {
+        position: sandwyrm.state.position,
+        heading: sandwyrm.state.heading,
+        steer,
+        surgeFactor: 0,
+        radius: sandwyrm.state.radius,
+        sampleTrail: sandwyrm.sampleTrail,
+        bank: sandwyrm.state.bank,
+        driftFactor: 0,
+        diveActive: false,
+      });
+      crystals.update(dt, elapsed);
+      botsSystem.update(dt, elapsed, sandwyrm, camera);
+      arena.update(elapsed);
+      stormLevel += (0 - stormLevel) * (1 - Math.exp(-2.5 * dt));
+      stampAllWormsToCarveMap(dt);
+      terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, 0.00195, stormLevel);
+      sandParticles.update(dt, elapsed, camera.position, 0.00195, stormLevel);
+      environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
+      sound.update(0.3, 0, 0, false, 0, false, 'start', 0);
+    } else if (mode === 'playing') {
+      let targetHeadingOpt = undefined;
+      if (steerOverride !== null) {
+        steer = steerOverride;
+      } else {
+        const cmd = input.getSteerCommand();
+        if (cmd.mode === 'targetOffset') {
+          // Screen-center mouse steering: desired heading relative to camera forward (NEVER flips 180 deg!)
+          targetHeadingOpt = chaseCamera.getCamHeading() + cmd.value * 1.35;
+          steer = cmd.value;
+        } else {
+          steer = cmd.value;
+        }
+      }
+      surging = surgeOverride !== null ? surgeOverride : input.isSurging();
+
+      boundaryInfo = arena.evaluateBoundary(sandwyrm.state.x, sandwyrm.state.z, sandwyrm.state.heading);
+      if (boundaryInfo.outside) {
+        stormExposureTime += dt;
+        // Mild length drain in the raging storm, while the primary lethal danger is the 7.5s exposure timer!
+        sandwyrm.addLength(-4.5 * dt);
+      } else {
+        stormExposureTime = Math.max(0, stormExposureTime - dt * 2.5);
+      }
+      boundaryInfo.stormRemain = Math.max(0, STORM_SURVIVAL_SEC - stormExposureTime);
+      boundaryInfo.stormExposure = Math.min(1, stormExposureTime / STORM_SURVIVAL_SEC);
+
+      sandwyrm.update(dt, elapsed, steer, surging, {
+        targetHeading: targetHeadingOpt,
+        turnBias: boundaryInfo.turnBias,
+        diving: diveOverride !== null ? diveOverride : input.isDiving(),
+        drifting: driftOverride !== null ? driftOverride : input.isDrifting(),
+        cameraPos: camera.position,
+        stormLevel,
+        onImpact: (power) => chaseCamera.addShake(power),
+        onSurgeDrop: (dx, dz, val) => crystals.spawnDropped(dx, dz, val),
+      });
+
+      const stormFatal = boundaryInfo.fatal || stormExposureTime >= STORM_SURVIVAL_SEC;
+      if (stormFatal || sandwyrm.state.length <= 40) {
+        handlePlayerDeath(stormFatal ? 'Consumed by the Sandstorm' : 'Exhausted outside the arena');
+      } else {
+        // Player collects crystals with generous head pickup radius + floating "+1" / "+N" popup!
+        const picked = crystals.collectNear(sandwyrm.state.x, sandwyrm.state.z, sandwyrm.state.radius + 7.5);
+        if (picked.gained > 0) {
+          sandwyrm.addLength(picked.gained);
+          sound.playPickup();
+          popupProjVec.set(picked.x, (picked.y || sandwyrm.state.y) + 2.5, picked.z).project(camera);
+          if (popupProjVec.z >= -1 && popupProjVec.z <= 1) {
+            const sx = (popupProjVec.x * 0.5 + 0.5) * window.innerWidth;
+            const sy = (-popupProjVec.y * 0.5 + 0.5) * window.innerHeight;
+            hud.spawnPickupPopup(sx, sy, `+${picked.count > 1 ? picked.count : 1}`);
+          }
+        }
+      }
+
+      crystals.update(dt, elapsed);
+      botsSystem.update(dt, elapsed, sandwyrm, camera);
+
+      if (mode === 'playing') {
+        checkCollisions({
+          playerWorm: sandwyrm,
+          botsSystem,
+          rockObstacles: environment.rockObstacles,
+          onPlayerDeath: handlePlayerDeath,
+          onBotDeath: (bot, killedByPlayer) => {
+            const botName = bot.name;
+            const botLen = bot.length;
+            botsSystem.killBot(bot);
+            if (killedByPlayer) {
+              hud.showKillBanner(botName, botLen);
+              sound.playKill();
+              chaseCamera.addShake(0.95);
+            }
+          },
+        });
+      }
+
+      arena.update(elapsed);
+      if (mode === 'playing') {
+        chaseCamera.update(dt, {
+          position: sandwyrm.state.position,
+          heading: sandwyrm.state.heading,
+          steer,
+          surgeFactor: sandwyrm.state.surgeFactor,
+          radius: sandwyrm.state.radius,
+          sampleTrail: sandwyrm.sampleTrail,
+          bank: sandwyrm.state.bank,
+          driftFactor: sandwyrm.state.driftFactor,
+          diveActive: sandwyrm.state.diveActive,
+        });
+      }
+
+      const targetStorm = Math.min(1, Math.max(boundaryInfo.stormIntensity, boundaryInfo.stormExposure * 0.95));
+      stormLevel += (targetStorm - stormLevel) * (1 - Math.exp(-2.8 * dt));
+      if (stormLevel > 0.12) {
+        chaseCamera.addShake((stormLevel * 0.20 + boundaryInfo.stormExposure * 0.25) * dt * 30);
+      }
+
+      stampAllWormsToCarveMap(dt);
+      const diveNodes = new Array(12).fill(null);
+      const playerDive = sandwyrm.getDiveWaveNodes();
+      for (let i = 0; i < Math.min(4, playerDive.length); i++) diveNodes[i] = playerDive[i];
+      const botDive = botsSystem.getDiveWaveNodes(camera.position, 2);
+      for (let i = 0; i < Math.min(8, botDive.length); i++) diveNodes[4 + i] = botDive[i];
+      terrain.setDiveWave(diveNodes);
+      const camFog = chaseCamera.getMode() === 'close' ? 0.0038 : 0.0029;
+      terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, camFog, stormLevel);
+      sandParticles.update(dt, elapsed, camera.position, camFog, stormLevel);
+      environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
+
+      const speedRatio = Math.min(1, sandwyrm.state.speed / 72);
+      const diveDepthNorm = Math.max(0, Math.min(1, (sandwyrm.state.diveDepth || 0) / 8.5));
+      sound.update(
+        speedRatio,
+        sandwyrm.state.surgeFactor,
+        boundaryInfo.stormIntensity,
+        true,
+        sandwyrm.state.driftFactor,
+        sandwyrm.state.diveActive,
+        sandwyrm.state.diveActive || diveDepthNorm > 0.25 ? 'dive' : 'playing',
+        diveDepthNorm
+      );
+      // Speed-smear engages on both Surge AND high-speed underground Dive (00:48!)
+      const smearAmt = Math.min(1.0, sandwyrm.state.surgeFactor + (sandwyrm.state.diveDepth > 2.0 ? 0.58 : 0));
+      gradePass.uniforms.uSurgeFactor.value = smearAmt;
+      gradePass.uniforms.uGrit.value = Math.min(1.0, sandwyrm.state.driftFactor * 0.88 + (sandwyrm.state.diveDepth > 1.5 ? 0.55 : 0));
+    } else {
+      // Dramatic death camera: smooth sweeping pullback + high orbit over sand explosion & glowing crystal line!
+      if (pendingDeathData) {
+        deathRevealTimer -= dt;
+        if (deathRevealTimer <= 0) {
+          hud.showDeath(pendingDeathData);
+          pendingDeathData = null;
+        }
+      }
+      deathOrbitAngle += dt * 0.24;
+      deathOrbitDist += (86 - deathOrbitDist) * (1 - Math.exp(-1.8 * dt));
+      deathOrbitHeight += (48 - deathOrbitHeight) * (1 - Math.exp(-1.8 * dt));
+      let cx = deathFocusPos.x + Math.sin(deathOrbitAngle) * deathOrbitDist;
+      let cz = deathFocusPos.z + Math.cos(deathOrbitAngle) * deathOrbitDist;
+      let cy = Math.max(deathFocusPos.y + deathOrbitHeight, terrain.getHeight(cx, cz) + 28);
+      // Keep the death orbit camera strictly OUTSIDE every mountain/rock visual mesh!
+      const rocks = environment.rockObstacles;
+      for (let ri = 0; ri < rocks.length; ri++) {
+        const r = rocks[ri];
+        const keep = (r.visualRadius || r.radius * 1.4) + 20;
+        const dx = cx - r.x;
+        const dz = cz - r.z;
+        const d = Math.hypot(dx, dz);
+        if (d < keep) {
+          const k = keep / Math.max(0.001, d);
+          cx = r.x + dx * k;
+          cz = r.z + dz * k;
+          cy = Math.max(cy, terrain.getHeight(r.x, r.z) + (r.height || r.radius * 1.5) * 0.85 + 22);
+        }
+      }
+      camera.position.lerp(new THREE.Vector3(cx, cy, cz), 1 - Math.exp(-4.5 * dt));
+      // Hard clamp final camera position outside any visual mountain shell too
+      for (let ri = 0; ri < rocks.length; ri++) {
+        const r = rocks[ri];
+        const keep = (r.visualRadius || r.radius * 1.4) + 14;
+        const dx = camera.position.x - r.x;
+        const dz = camera.position.z - r.z;
+        const d = Math.hypot(dx, dz);
+        if (d < keep) {
+          const k = keep / Math.max(0.001, d);
+          camera.position.x = r.x + dx * k;
+          camera.position.z = r.z + dz * k;
+          camera.position.y = Math.max(camera.position.y, terrain.getHeight(r.x, r.z) + (r.height || r.radius * 1.5) * 0.78 + 18);
+        }
+      }
+      camera.lookAt(deathFocusPos.x, deathFocusPos.y + 2, deathFocusPos.z);
+
+      sandwyrm.update(dt, elapsed, 0, false);
+      crystals.update(dt, elapsed);
+      botsSystem.update(dt, elapsed, sandwyrm, camera);
+      stormLevel += (0 - stormLevel) * (1 - Math.exp(-1.5 * dt));
+      arena.update(elapsed);
+      terrain.update(elapsed, deathFocusPos.x, deathFocusPos.z, camera.position, dt, 0.00195, stormLevel);
+      sandParticles.update(dt, elapsed, camera.position, 0.00195, stormLevel);
+      environment.update(dt, elapsed, deathFocusPos, camera.position, stormLevel);
+      sound.update(0.1, 0, 0, false, 0, false, 'dead', 0);
+      gradePass.uniforms.uSurgeFactor.value *= 0.9;
+    }
+
+    gradePass.uniforms.uTime.value = elapsed;
+    renderFrame();
+
+    // Update HUD at ~10 Hz (or always immediately when stepped manually in tests)
+    if (nowMs - lastHudUpdateTime >= 100 || nowMs === 0) {
+      lastHudUpdateTime = nowMs;
+      if (mode === 'playing') {
+        const labels = botsSystem.getHeadScreenLabels(camera, window.innerWidth, window.innerHeight);
+        hud.updateHud({
+          playerState: sandwyrm.state,
+          bots: botsSystem.bots,
+          rocks: environment.rockObstacles,
+          playerName,
+          boundaryInfo,
+          labels,
+          fps: currentFps,
+          triangles: lastTriangles,
+          calls: lastCalls,
+        });
+      } else {
+        hud.updateStatsOnly(currentFps, lastTriangles, lastCalls);
+      }
+    }
+  }
+
+  // Expose minimal debug / verification handle
+  window.__SANDWYRM_DEBUG__ = {
+    startGame: (name = 'Rider') => startRun(name),
+    setPlayerLength: (len) => sandwyrm.setLength(len),
+    teleportPlayer: (x, z, heading) => {
+      sandwyrm.reset(x, z, heading, sandwyrm.state.length);
+      chaseCamera.reset(sandwyrm.state);
+    },
+    getBotsSummary: () => botsSystem.bots.map((b) => ({
+      name: b.name,
+      alive: b.alive,
+      length: Math.round(b.length),
+      radius: Math.round(b.radius * 100) / 100,
+      segments: b.segmentCount,
+      mode: b.mode,
+      skill: b.skill,
+    })),
+    toggleCamera: () => chaseCamera.toggleMode(),
+    setSteerOverride: (v) => { steerOverride = v; },
+    setSurgeOverride: (v) => { surgeOverride = v; },
+    setMouseNdc: (x, y) => { input.setMouseNdc(x, y); },
+    clearMouse: () => { input.clearMouse(); },
+    getHeadVectors: () => {
+      const h = sandwyrm.getHeadForwardWorld();
+      const r = sandwyrm.getRiderForwardWorld();
+      return {
+        heading: sandwyrm.state.heading,
+        camHeading: chaseCamera.getCamHeading(),
+        velDir: [Math.sin(sandwyrm.state.heading), 0, -Math.cos(sandwyrm.state.heading)],
+        headFwd: [h.x, h.y, h.z],
+        riderFwd: [r.x, r.y, r.z],
+      };
+    },
+    getGameState: () => ({
+      mode,
+      elapsed: Math.round(elapsed * 100) / 100,
+      length: Math.round(sandwyrm.state.length),
+      segments: sandwyrm.state.segmentCount,
+      alive: sandwyrm.state.alive,
+      x: Math.round(sandwyrm.state.x * 10) / 10,
+      z: Math.round(sandwyrm.state.z * 10) / 10,
+      heading: sandwyrm.state.heading,
+      speed: sandwyrm.state.speed,
+      activeCrystals: crystals.getActiveCount(),
+      aliveBots: botsSystem.bots.filter((b) => b.alive).length,
+      visibleBotSegments: botsSystem.getVisibleSegmentCount(),
+    }),
+    getNearestRock: () => {
+      let best = null;
+      let bestD2 = Infinity;
+      for (const r of environment.rockObstacles) {
+        const dx = r.x - sandwyrm.state.x;
+        const dz = r.z - sandwyrm.state.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = { ...r, dist: Math.sqrt(d2) };
+        }
+      }
+      return best;
+    },
+    getNearestBot: () => {
+      let best = null;
+      let bestD2 = Infinity;
+      for (const b of botsSystem.bots) {
+        if (!b.alive) continue;
+        const dx = b.x - sandwyrm.state.x;
+        const dz = b.z - sandwyrm.state.z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          best = { name: b.name, x: b.x, z: b.z, dist: Math.sqrt(d2) };
+        }
+      }
+      return best;
+    },
+    getStats: () => ({
+      fps: Math.round(currentFps * 10) / 10,
+      triangles: lastTriangles,
+      calls: lastCalls,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      heroSegments: sandwyrm.state.segmentCount,
+      visibleBotSegments: botsSystem.getVisibleSegmentCount(),
+      arenaRadius: arena.ARENA_RADIUS,
+      modelMeta: assets.meta,
+    }),
+    renderFromCamera: (pos, lookAt, fov = 46) => {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+      camera.position.set(pos[0], pos[1], pos[2]);
+      camera.lookAt(lookAt[0], lookAt[1], lookAt[2]);
+      terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position);
+      environment.update(0.016, elapsed, sandwyrm.state.position, camera.position);
+      gradePass.uniforms.uTime.value = elapsed;
+      renderFrame();
+    },
+    setDiveOverride: (val) => { diveOverride = val; },
+    setDriftOverride: (val) => { driftOverride = val; },
+    toggleCameraMode: () => chaseCamera.toggleMode(),
+    getWormAirState: () => ({
+      isAirborne: sandwyrm.state.isAirborne,
+      vy: Math.round(sandwyrm.state.vy * 10) / 10,
+      heightRel: Math.round((sandwyrm.state.heightRel || 0) * 10) / 10,
+      diveDepth: Math.round((sandwyrm.state.diveDepth || 0) * 10) / 10,
+    }),
+    getAudioState: () => sound.getAudioState(),
+    getRiderPose: () => sandwyrm.getRiderPose(),
+    teleportPlayer: (x, z, heading = 0) => {
+      sandwyrm.reset(x, z, heading, sandwyrm.state.length);
+      chaseCamera.reset({
+        position: sandwyrm.state.position,
+        heading: sandwyrm.state.heading,
+        radius: sandwyrm.state.radius,
+      });
+    },
+    stepAndRender: (dtSec = 1 / 30) => {
+      stepSimulation(dtSec, 0);
+    },
+  };
+
+  let lastTime = performance.now();
+  let smoothDt = 1 / 60;
+  if (loadingOverlay) loadingOverlay.classList.add('hidden');
+
+  function animate(now) {
+    requestAnimationFrame(animate);
+    const rawDt = Math.min(Math.max((now - lastTime) / 1000, 0.002), 0.045);
+    lastTime = now;
+
+    // Exponential dt smoothing eliminates OS/vsync jitter so worm physics & chase camera feel 100% locked!
+    smoothDt += (rawDt - smoothDt) * 0.28;
+    const dt = Math.min(Math.max(smoothDt, 0.004), 0.033);
+
+    fpsAccum += rawDt;
+    fpsFrames++;
+    if (fpsAccum >= 0.45) {
+      currentFps = fpsFrames / fpsAccum;
+      fpsAccum = 0;
+      fpsFrames = 0;
+    }
+
+    stepSimulation(dt, now);
+  }
+
+  // First scenic frame
+  stepSimulation(0.016, 0);
+  requestAnimationFrame(animate);
+
+  window.addEventListener('beforeunload', () => {
+    onGameplayStop();
+    input.dispose();
+  });
+}
+
+init().catch((err) => {
+  console.error('Sandwyrm Arena init failed:', err);
+  const el = document.getElementById('loading-overlay');
+  if (el) el.textContent = 'Failed to load 3D models: ' + err.message;
+});

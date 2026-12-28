@@ -1,0 +1,13 @@
+.git
+.gitignore
+scripts/
+*.fbx
+*.blend
+*.blend1
+*.mp4
+assets/*.glb
+assets/*.fbx
+assets/*.png
+assets/*.jpg
+node_modules/
+!node_modules/three/

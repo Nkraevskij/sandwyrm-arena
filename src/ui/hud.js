@@ -1,0 +1,649 @@
+/**
+ * Clean English HUD & Screens for Sandwyrm Arena:
+ * - Start screen: title, name input (localStorage), one-click PLAY
+ * - In-game HUD: Length + Surge bar, Top-10 Leaderboard, circular Minimap,
+ *   floating bot nameplates, sandstorm warning & edge vignette, control hint,
+ *   mobile SURGE button, mute toggle, live FPS/tris/calls badge
+ * - Death screen: length, rank, cause, one-click PLAY AGAIN
+ */
+const STORAGE_KEY = 'sandwyrm_arena_player_name';
+
+export function createHud({
+  onPlay,
+  onPlayAgain,
+  onToggleMute,
+  onToggleCamera,
+  onGetAudioState,
+  onSetMusicVolume,
+  onSetSfxVolume,
+  onToggleMusicMute,
+  onToggleSfxMute,
+  onMobileSurge,
+  onMobileDive,
+  onMobileDrift,
+  onMobileSteer,
+  arenaRadius,
+}) {
+  const startScreen = document.getElementById('start-screen');
+  const deathScreen = document.getElementById('death-screen');
+  const hudLayer = document.getElementById('hud-layer');
+  const nameInput = document.getElementById('player-name-input');
+  const playBtn = document.getElementById('play-btn');
+  const playAgainBtn = document.getElementById('play-again-btn');
+
+  const lengthValEl = document.getElementById('hud-length-value');
+  const surgeFillEl = document.getElementById('hud-surge-fill');
+  const leaderboardBody = document.getElementById('leaderboard-list');
+  const controlHint = document.getElementById('control-hint');
+  const stormWarning = document.getElementById('storm-warning');
+  const stormEdge = document.getElementById('storm-edge');
+  const nameplatesLayer = document.getElementById('nameplates-layer');
+  const popupsLayer = document.getElementById('popups-layer');
+  const killBanner = document.getElementById('kill-banner');
+  const mobileSurgeBtn = document.getElementById('mobile-surge-btn');
+  const mobileDiveBtn = document.getElementById('mobile-dive-btn');
+  const mobileDriftPill = document.getElementById('mobile-drift-pill');
+  const touchSteerPill = document.getElementById('touch-steer-pill');
+  const touchSteerKnob = document.getElementById('touch-steer-knob');
+  const quickAudioBtn = document.getElementById('quick-audio-btn');
+  const quickCamBtn = document.getElementById('quick-cam-btn');
+  const quickFsBtn = document.getElementById('quick-fs-btn');
+  const startFsBtn = document.getElementById('start-fs-btn');
+  const fsToast = document.getElementById('fs-toast');
+  const muteBtn = document.getElementById('mute-btn');
+  const audioMenuBtn = document.getElementById('audio-menu-btn');
+  const audioMenuPanel = document.getElementById('audio-menu-panel');
+  const audioCloseBtn = document.getElementById('audio-close-btn');
+  const musicVolSlider = document.getElementById('music-vol-slider');
+  const musicVolPct = document.getElementById('music-vol-pct');
+  const musicToggleBtn = document.getElementById('music-toggle-btn');
+  const sfxVolSlider = document.getElementById('sfx-vol-slider');
+  const sfxVolPct = document.getElementById('sfx-vol-pct');
+  const sfxToggleBtn = document.getElementById('sfx-toggle-btn');
+  const statsBadge = document.getElementById('view-badge');
+  const abDive = document.getElementById('ab-dive');
+  const abDrift = document.getElementById('ab-drift');
+  const abSurge = document.getElementById('ab-surge');
+  const abDiveFill = abDive?.querySelector('.ability-fill');
+  const abDriftFill = abDrift?.querySelector('.ability-fill');
+  const abSurgeFill = abSurge?.querySelector('.ability-fill');
+
+  const deathLengthEl = document.getElementById('death-length');
+  const deathRankEl = document.getElementById('death-rank');
+  const deathCauseEl = document.getElementById('death-cause');
+
+  const minimapCanvas = document.getElementById('minimap-canvas');
+  const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+
+  // Restore saved name
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved && nameInput) nameInput.value = saved;
+  } catch {}
+
+  function getPlayerName() {
+    const raw = (nameInput?.value || '').trim().slice(0, 16);
+    return raw || 'Rider';
+  }
+
+  function savePlayerName(name) {
+    try {
+      localStorage.setItem(STORAGE_KEY, name);
+    } catch {}
+  }
+
+  playBtn?.addEventListener('click', () => {
+    const name = getPlayerName();
+    savePlayerName(name);
+    onPlay?.(name);
+  });
+
+  nameInput?.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Enter') {
+      const name = getPlayerName();
+      savePlayerName(name);
+      onPlay?.(name);
+    }
+  });
+
+  playAgainBtn?.addEventListener('click', () => {
+    const name = getPlayerName();
+    savePlayerName(name);
+    onPlayAgain?.(name);
+  });
+
+  function syncAudioUi(st) {
+    if (!st) return;
+    const mPct = Math.round(st.musicVolume * 100);
+    const sPct = Math.round(st.sfxVolume * 100);
+    if (musicVolSlider) musicVolSlider.value = String(mPct);
+    if (musicVolPct) musicVolPct.textContent = st.musicMuted ? 'OFF' : `${mPct}%`;
+    if (musicToggleBtn) {
+      musicToggleBtn.textContent = st.musicMuted ? 'OFF' : 'ON';
+      musicToggleBtn.classList.toggle('muted', st.musicMuted);
+    }
+    if (sfxVolSlider) sfxVolSlider.value = String(sPct);
+    if (sfxVolPct) sfxVolPct.textContent = st.sfxMuted ? 'OFF' : `${sPct}%`;
+    if (sfxToggleBtn) {
+      sfxToggleBtn.textContent = st.sfxMuted ? 'OFF' : 'ON';
+      sfxToggleBtn.classList.toggle('muted', st.sfxMuted);
+    }
+    if (muteBtn) muteBtn.textContent = st.allMuted ? 'SOUND OFF' : 'SOUND ON';
+  }
+
+  function setAudioMenuOpen(open) {
+    if (!audioMenuPanel || !audioMenuBtn) return;
+    audioMenuPanel.classList.toggle('hidden', !open);
+    audioMenuBtn.classList.toggle('open', open);
+    if (open) syncAudioUi(onGetAudioState?.());
+  }
+
+  muteBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onToggleMute?.();
+    syncAudioUi(onGetAudioState?.());
+  });
+
+  audioMenuBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isHidden = audioMenuPanel?.classList.contains('hidden');
+    setAudioMenuOpen(Boolean(isHidden));
+  });
+
+  quickAudioBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isHidden = audioMenuPanel?.classList.contains('hidden');
+    setAudioMenuOpen(Boolean(isHidden));
+  });
+
+  quickCamBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const mode = onToggleCamera?.();
+    quickCamBtn.classList.toggle('active', mode === 'close');
+  });
+
+  // Cross-browser mobile & desktop Fullscreen toggle (Android Chrome/Edge + landscape lock + iOS guidance)
+  let fsToastTimer = null;
+  function showFsToast(msg) {
+    if (!fsToast) return;
+    fsToast.textContent = msg;
+    fsToast.classList.add('show');
+    if (fsToastTimer) clearTimeout(fsToastTimer);
+    fsToastTimer = setTimeout(() => fsToast.classList.remove('show'), 3600);
+  }
+
+  function isFullscreenActive() {
+    return Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+  }
+
+  function syncFsUi() {
+    const active = isFullscreenActive();
+    quickFsBtn?.classList.toggle('active', active);
+    if (startFsBtn) startFsBtn.textContent = active ? 'Exit Fullscreen' : 'Fullscreen';
+  }
+
+  async function toggleFullscreen(e) {
+    if (e) e.stopPropagation();
+    const root = document.documentElement;
+    try {
+      if (isFullscreenActive()) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      } else if (root.requestFullscreen) {
+        await root.requestFullscreen({ navigationUI: 'hide' });
+        if (screen.orientation?.lock) {
+          screen.orientation.lock('landscape').catch(() => {});
+        }
+      } else if (root.webkitRequestFullscreen) {
+        root.webkitRequestFullscreen();
+      } else {
+        window.scrollTo(0, 1);
+        showFsToast('iOS Safari: tap Share → Add to Home Screen for fullscreen');
+      }
+    } catch {
+      showFsToast('Tap Share → Add to Home Screen for fullscreen on iPhone');
+    }
+    syncFsUi();
+  }
+
+  quickFsBtn?.addEventListener('click', toggleFullscreen);
+  startFsBtn?.addEventListener('click', toggleFullscreen);
+  document.addEventListener('fullscreenchange', syncFsUi);
+  document.addEventListener('webkitfullscreenchange', syncFsUi);
+  syncFsUi();
+
+  audioCloseBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setAudioMenuOpen(false);
+  });
+
+  if (audioMenuPanel) {
+    const stopProp = (e) => e.stopPropagation();
+    audioMenuPanel.addEventListener('pointerdown', stopProp);
+    audioMenuPanel.addEventListener('mousedown', stopProp);
+    audioMenuPanel.addEventListener('touchstart', stopProp, { passive: true });
+    audioMenuPanel.addEventListener('click', stopProp);
+  }
+
+  musicVolSlider?.addEventListener('input', (e) => {
+    e.stopPropagation();
+    const v = Number(e.target.value) / 100;
+    syncAudioUi(onSetMusicVolume?.(v));
+  });
+
+  sfxVolSlider?.addEventListener('input', (e) => {
+    e.stopPropagation();
+    const v = Number(e.target.value) / 100;
+    syncAudioUi(onSetSfxVolume?.(v));
+  });
+
+  musicToggleBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    syncAudioUi(onToggleMusicMute?.());
+  });
+
+  sfxToggleBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    syncAudioUi(onToggleSfxMute?.());
+  });
+
+  window.addEventListener('pointerdown', (e) => {
+    if (!audioMenuPanel || audioMenuPanel.classList.contains('hidden')) return;
+    if (audioMenuPanel.contains(e.target) || audioMenuBtn?.contains(e.target) || quickAudioBtn?.contains(e.target)) return;
+    setAudioMenuOpen(false);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && audioMenuPanel && !audioMenuPanel.classList.contains('hidden')) {
+      setAudioMenuOpen(false);
+    }
+  });
+
+  syncAudioUi(onGetAudioState?.());
+
+  // Prevent mobile long-press text selection, blue highlight & context menu on ALL touch controls
+  function preventTouchCallout(el) {
+    if (!el) return;
+    const block = (e) => e.preventDefault();
+    el.addEventListener('contextmenu', block);
+    el.addEventListener('selectstart', block);
+    el.addEventListener('dragstart', block);
+    el.addEventListener('touchstart', block, { passive: false });
+  }
+  preventTouchCallout(mobileSurgeBtn);
+  preventTouchCallout(mobileDiveBtn);
+  preventTouchCallout(mobileDriftPill);
+  preventTouchCallout(touchSteerPill);
+
+  // Multi-touch ergonomic mobile controls (independent pointerId per control so Steer + Surge/Dive/Drift work simultaneously!)
+  function bindHoldButton(btn, onHold) {
+    if (!btn) return;
+    let activePtr = null;
+    btn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      activePtr = e.pointerId;
+      btn.setPointerCapture?.(e.pointerId);
+      btn.classList.add('active');
+      onHold?.(true);
+    });
+    const end = (e) => {
+      if (activePtr !== null && e.pointerId !== activePtr) return;
+      activePtr = null;
+      btn.classList.remove('active');
+      onHold?.(false);
+    };
+    btn.addEventListener('pointerup', end);
+    btn.addEventListener('pointercancel', end);
+    btn.addEventListener('lostpointercapture', end);
+  }
+
+  bindHoldButton(mobileSurgeBtn, onMobileSurge);
+  bindHoldButton(mobileDiveBtn, onMobileDive);
+
+  // Split [↶ Drift | ↷ Drift] pill: tap OR slide thumb smoothly between left & right carve!
+  if (mobileDriftPill) {
+    let driftPtr = null;
+    const applyDriftAt = (clientX) => {
+      const rect = mobileDriftPill.getBoundingClientRect();
+      const dir = clientX < rect.left + rect.width * 0.5 ? -1 : 1;
+      mobileDriftPill.classList.toggle('drift-left', dir < 0);
+      mobileDriftPill.classList.toggle('drift-right', dir > 0);
+      onMobileDrift?.(dir);
+    };
+    mobileDriftPill.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      driftPtr = e.pointerId;
+      mobileDriftPill.setPointerCapture?.(e.pointerId);
+      applyDriftAt(e.clientX);
+    });
+    mobileDriftPill.addEventListener('pointermove', (e) => {
+      if (driftPtr === null || e.pointerId !== driftPtr) return;
+      e.preventDefault();
+      applyDriftAt(e.clientX);
+    });
+    const endDrift = (e) => {
+      if (driftPtr !== null && e.pointerId !== driftPtr) return;
+      driftPtr = null;
+      mobileDriftPill.classList.remove('drift-left', 'drift-right');
+      onMobileDrift?.(0);
+    };
+    mobileDriftPill.addEventListener('pointerup', endDrift);
+    mobileDriftPill.addEventListener('pointercancel', endDrift);
+    mobileDriftPill.addEventListener('lostpointercapture', endDrift);
+  }
+
+  // Left Horizontal Steering Slider Pill (< O >) with proportional precision curve
+  if (touchSteerPill && touchSteerKnob) {
+    let steerPtr = null;
+    const setKnob = (norm) => {
+      const maxPx = Math.max(36, touchSteerPill.clientWidth * 0.5 - 32);
+      touchSteerKnob.style.transform = `translate(calc(-50% + ${(norm * maxPx).toFixed(1)}px), -50%)`;
+      touchSteerPill.classList.toggle('steer-left', norm < -0.14);
+      touchSteerPill.classList.toggle('steer-right', norm > 0.14);
+    };
+    const updateSteerAt = (clientX) => {
+      const rect = touchSteerPill.getBoundingClientRect();
+      const half = Math.max(36, rect.width * 0.5 - 26);
+      const raw = Math.max(-1, Math.min(1, (clientX - (rect.left + rect.width * 0.5)) / half));
+      const curved = Math.sign(raw) * Math.pow(Math.abs(raw), 1.15);
+      setKnob(raw);
+      onMobileSteer?.(curved, true);
+    };
+    touchSteerPill.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      steerPtr = e.pointerId;
+      touchSteerPill.setPointerCapture?.(e.pointerId);
+      touchSteerPill.classList.add('active');
+      updateSteerAt(e.clientX);
+    });
+    touchSteerPill.addEventListener('pointermove', (e) => {
+      if (steerPtr === null || e.pointerId !== steerPtr) return;
+      e.preventDefault();
+      updateSteerAt(e.clientX);
+    });
+    const endSteer = (e) => {
+      if (steerPtr !== null && e.pointerId !== steerPtr) return;
+      steerPtr = null;
+      touchSteerPill.classList.remove('active', 'steer-left', 'steer-right');
+      setKnob(0);
+      onMobileSteer?.(0, false);
+    };
+    touchSteerPill.addEventListener('pointerup', endSteer);
+    touchSteerPill.addEventListener('pointercancel', endSteer);
+    touchSteerPill.addEventListener('lostpointercapture', endSteer);
+  }
+
+  // Reusable floating nameplate pool + floating +1 crystal pickup popups & kill banner
+  const nameplatePool = new Map();
+  let hintTimer = null;
+  let killBannerTimer = null;
+
+  function spawnPickupPopup(screenX, screenY, text = '+1') {
+    if (!popupsLayer) return;
+    const el = document.createElement('div');
+    el.className = 'pickup-popup';
+    el.textContent = text;
+    const jx = (Math.random() - 0.5) * 26;
+    el.style.left = `${(screenX + jx).toFixed(0)}px`;
+    el.style.top = `${screenY.toFixed(0)}px`;
+    popupsLayer.appendChild(el);
+    setTimeout(() => {
+      if (el.parentNode) el.parentNode.removeChild(el);
+    }, 880);
+  }
+
+  function showKillBanner(botName, botLength) {
+    if (!killBanner) return;
+    killBanner.textContent = `Eliminated ${botName} · ${Math.round(botLength)} m`;
+    killBanner.classList.remove('hidden-fade');
+    if (killBannerTimer) clearTimeout(killBannerTimer);
+    killBannerTimer = setTimeout(() => {
+      killBanner.classList.add('hidden-fade');
+    }, 2400);
+  }
+
+  function setMode(mode) {
+    if (startScreen) startScreen.classList.toggle('hidden', mode !== 'start');
+    if (hudLayer) hudLayer.classList.toggle('hidden', mode !== 'playing');
+    if (deathScreen) deathScreen.classList.toggle('hidden', mode !== 'dead');
+
+    if (mode === 'playing' && controlHint) {
+      controlHint.classList.remove('fade-out');
+      if (hintTimer) clearTimeout(hintTimer);
+      hintTimer = setTimeout(() => {
+        controlHint.classList.add('fade-out');
+      }, 7000);
+    }
+
+    if (mode !== 'playing') {
+      if (stormWarning) stormWarning.classList.add('hidden');
+      if (stormEdge) stormEdge.style.opacity = '0';
+      clearNameplates();
+    }
+  }
+
+  function clearNameplates() {
+    for (const el of nameplatePool.values()) {
+      el.style.display = 'none';
+    }
+  }
+
+  function showDeath({ length, rank, total, cause }) {
+    if (deathLengthEl) deathLengthEl.textContent = `${Math.round(length)} m`;
+    if (deathRankEl) deathRankEl.textContent = `#${rank} / ${total}`;
+    if (deathCauseEl) deathCauseEl.textContent = cause || 'Eliminated';
+    setMode('dead');
+  }
+
+  function updateLeaderboard(entries, playerName) {
+    if (!leaderboardBody) return;
+    const sorted = [...entries].sort((a, b) => b.length - a.length);
+    const top10 = sorted.slice(0, 10);
+    const playerIdx = sorted.findIndex((e) => e.isPlayer);
+
+    let html = '';
+    for (let i = 0; i < top10.length; i++) {
+      const e = top10[i];
+      const cls = e.isPlayer ? 'lb-row player' : 'lb-row';
+      const displayName = e.isPlayer ? playerName : e.name;
+      html += `<div class="${cls}"><span class="lb-rank">${i + 1}</span><span class="lb-name">${escapeHtml(displayName)}</span><span class="lb-len">${Math.round(e.length)}</span></div>`;
+    }
+    if (playerIdx >= 10) {
+      const p = sorted[playerIdx];
+      html += `<div class="lb-row player lb-sep"><span class="lb-rank">${playerIdx + 1}</span><span class="lb-name">${escapeHtml(playerName)}</span><span class="lb-len">${Math.round(p.length)}</span></div>`;
+    }
+    leaderboardBody.innerHTML = html;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  }
+
+  function updateNameplates(labels) {
+    if (!nameplatesLayer) return;
+    const seen = new Set();
+    for (const lb of labels) {
+      seen.add(lb.id);
+      let el = nameplatePool.get(lb.id);
+      if (!el) {
+        el = document.createElement('div');
+        el.className = 'bot-nameplate';
+        nameplatesLayer.appendChild(el);
+        nameplatePool.set(lb.id, el);
+      }
+      el.style.display = 'block';
+      el.style.transform = `translate3d(${lb.x.toFixed(1)}px, ${lb.y.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      el.style.opacity = lb.alpha.toFixed(2);
+      el.textContent = `${lb.name} · ${lb.length}m`;
+    }
+    for (const [id, el] of nameplatePool.entries()) {
+      if (!seen.has(id)) el.style.display = 'none';
+    }
+  }
+
+  function drawMinimap(playerState, bots, rocks) {
+    if (!minimapCtx || !minimapCanvas) return;
+    const w = minimapCanvas.width;
+    const h = minimapCanvas.height;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const rMap = cx - 8;
+    const scale = rMap / arenaRadius;
+
+    minimapCtx.clearRect(0, 0, w, h);
+
+    // Circular radar background
+    minimapCtx.save();
+    minimapCtx.beginPath();
+    minimapCtx.arc(cx, cy, rMap + 2, 0, Math.PI * 2);
+    minimapCtx.fillStyle = 'rgba(26, 18, 12, 0.56)';
+    minimapCtx.fill();
+    minimapCtx.lineWidth = 1.5;
+    minimapCtx.strokeStyle = 'rgba(235, 190, 120, 0.45)';
+    minimapCtx.stroke();
+    minimapCtx.clip();
+
+    // Inner grid ring
+    minimapCtx.beginPath();
+    minimapCtx.arc(cx, cy, rMap * 0.5, 0, Math.PI * 2);
+    minimapCtx.strokeStyle = 'rgba(255, 224, 175, 0.12)';
+    minimapCtx.lineWidth = 1;
+    minimapCtx.stroke();
+
+    // Rocks
+    minimapCtx.fillStyle = 'rgba(190, 160, 125, 0.35)';
+    for (let i = 0; i < rocks.length; i++) {
+      const rock = rocks[i];
+      const rx = cx + rock.x * scale;
+      const rz = cy + rock.z * scale;
+      const rr = Math.max(1.8, rock.radius * scale);
+      minimapCtx.beginPath();
+      minimapCtx.arc(rx, rz, rr, 0, Math.PI * 2);
+      minimapCtx.fill();
+    }
+
+    // Bots
+    for (let i = 0; i < bots.length; i++) {
+      const b = bots[i];
+      if (!b.alive) continue;
+      const bx = cx + b.x * scale;
+      const bz = cy + b.z * scale;
+      const br = Math.min(4.2, 2.0 + (b.length - 80) / 180);
+      minimapCtx.beginPath();
+      minimapCtx.arc(bx, bz, br, 0, Math.PI * 2);
+      minimapCtx.fillStyle = 'rgba(235, 145, 72, 0.85)';
+      minimapCtx.fill();
+    }
+
+    // Player chevron
+    if (playerState.alive) {
+      const px = cx + playerState.x * scale;
+      const pz = cy + playerState.z * scale;
+      minimapCtx.save();
+      minimapCtx.translate(px, pz);
+      minimapCtx.rotate(playerState.heading);
+      minimapCtx.beginPath();
+      minimapCtx.moveTo(0, -5.5);
+      minimapCtx.lineTo(4.0, 4.2);
+      minimapCtx.lineTo(0, 1.8);
+      minimapCtx.lineTo(-4.0, 4.2);
+      minimapCtx.closePath();
+      minimapCtx.fillStyle = '#ffe39a';
+      minimapCtx.fill();
+      minimapCtx.strokeStyle = '#38220d';
+      minimapCtx.lineWidth = 1;
+      minimapCtx.stroke();
+      minimapCtx.restore();
+    }
+
+    minimapCtx.restore();
+  }
+
+  function updateHud({ playerState, bots, rocks, playerName, boundaryInfo, labels, fps, triangles, calls }) {
+    if (lengthValEl) lengthValEl.textContent = Math.round(playerState.length);
+    if (surgeFillEl) {
+      const canRatio = Math.max(0, Math.min(1, (playerState.length - 55) / 45));
+      surgeFillEl.style.width = `${(playerState.isSurgingActive ? canRatio * 100 : canRatio * 100).toFixed(1)}%`;
+      const surgePct = Math.max(0, Math.min(1, playerState.surgeCharge ?? canRatio));
+      surgeFillEl.style.width = `${(surgePct * 100).toFixed(0)}%`;
+      surgeFillEl.classList.toggle('surging', playerState.isSurgingActive);
+      surgeFillEl.classList.toggle('low', Boolean(playerState.surgeLocked) || playerState.length <= 58);
+      if (abSurge && abSurgeFill) {
+        abSurgeFill.style.height = `${(surgePct * 100).toFixed(0)}%`;
+        abSurge.classList.toggle('active', Boolean(playerState.isSurgingActive));
+        abSurge.classList.toggle('locked', Boolean(playerState.surgeLocked) || playerState.length <= 54);
+      }
+      if (mobileSurgeBtn) {
+        mobileSurgeBtn.style.setProperty('--charge', `${Math.round(surgePct * 100)}%`);
+        mobileSurgeBtn.classList.toggle('locked', Boolean(playerState.surgeLocked) || playerState.length <= 54);
+      }
+    }
+    if (abDive && abDiveFill) {
+      abDiveFill.style.height = `${Math.round((playerState.diveEnergy ?? 1) * 100)}%`;
+      abDive.classList.toggle('active', Boolean(playerState.diveActive));
+      abDive.classList.toggle('locked', Boolean(playerState.diveLocked));
+    }
+    if (mobileDiveBtn) {
+      mobileDiveBtn.style.setProperty('--charge', `${Math.round((playerState.diveEnergy ?? 1) * 100)}%`);
+      mobileDiveBtn.classList.toggle('locked', Boolean(playerState.diveLocked));
+    }
+    if (abDrift && abDriftFill) {
+      abDriftFill.style.height = `${Math.round((playerState.driftEnergy ?? 1) * 100)}%`;
+      abDrift.classList.toggle('active', Boolean(playerState.driftActive));
+      abDrift.classList.toggle('locked', Boolean(playerState.driftLocked));
+    }
+    if (mobileDriftPill) {
+      mobileDriftPill.style.setProperty('--charge', `${Math.round((playerState.driftEnergy ?? 1) * 100)}%`);
+      mobileDriftPill.classList.toggle('locked', Boolean(playerState.driftLocked));
+    }
+
+    if (stormWarning) {
+      stormWarning.classList.toggle('hidden', !boundaryInfo.warning);
+      if (boundaryInfo.warning) {
+        const distLeft = Math.max(0, Math.round(arenaRadius - boundaryInfo.dist));
+        if (boundaryInfo.outside) {
+          const secLeft = Math.max(0, boundaryInfo.stormRemain ?? 7.5).toFixed(1);
+          stormWarning.textContent = `SANDSTORM — TURN BACK (${secLeft}s)`;
+        } else {
+          stormWarning.textContent = `SANDSTORM AHEAD (${distLeft}m) — TURN BACK`;
+        }
+      }
+    }
+    if (stormEdge) stormEdge.style.opacity = (boundaryInfo.stormIntensity * 0.88).toFixed(2);
+
+    const lbEntries = [{ name: playerName, length: playerState.length, isPlayer: true }];
+    for (const b of bots) {
+      if (b.alive) lbEntries.push({ name: b.name, length: b.length, isPlayer: false });
+    }
+    updateLeaderboard(lbEntries, playerName);
+    updateNameplates(labels);
+    drawMinimap(playerState, bots, rocks);
+
+    if (statsBadge) {
+      statsBadge.textContent = `${Math.round(fps)} FPS · ${(triangles / 1000).toFixed(0)}k tris · ${calls} calls`;
+    }
+  }
+
+  function updateStatsOnly(fps, triangles, calls) {
+    if (statsBadge) {
+      statsBadge.textContent = `${Math.round(fps)} FPS · ${(triangles / 1000).toFixed(0)}k tris · ${calls} calls`;
+    }
+  }
+
+  return {
+    setMode,
+    showDeath,
+    spawnPickupPopup,
+    showKillBanner,
+    updateHud,
+    updateStatsOnly,
+    getPlayerName,
+  };
+}

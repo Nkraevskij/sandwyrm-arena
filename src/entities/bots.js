@@ -1,0 +1,1580 @@
+import * as THREE from 'three';
+import { getTerrainHeight, getTerrainNormal, SUN_DIR } from '../world/terrain.js';
+import { ARENA_RADIUS } from '../world/arena.js';
+import { computeWormRadius, createNormalPuffTexture } from './sandwyrm.js';
+
+/**
+ * 11 intelligent, growing AI bot sandwyrms sharing TWO InstancedMesh draw calls
+ * (worm_head_lod.glb + worm_segment_lod.glb):
+ * - Dynamic colossal girth & length scaling matching the player (computeWormRadius)
+ * - 3 tactical AI modes: feed (hunts crystal clusters & death trails), pace (flanks rivals),
+ *   hunt (surges ahead and cuts across rival noses to kill & feast!)
+ * - 9-ray look-ahead clearance fan avoiding rocks, arena border, and rival bodies,
+ *   using temporary Drift on sharp dodges and emergency Dive when boxed in!
+ * - Individual skill [0.68..0.96] so apex bots grow into 300-600m+ Leviathans while
+ *   weaker bots still die in dogfights and drop massive crystal feasts!
+ */
+// Distinct, bright weathered desert armor hues (sandstone, pale ivory, bronze, copper, slate, terracotta)
+// so every rival worm reads clearly like the player's worm (NEVER dark black caterpillars!)
+const BOT_DEFS = [
+  { name: 'Nyx',    tint: 0xdce6f2, startLen: 310, skill: 0.96, diver: true },
+  { name: 'Sable',  tint: 0xf4e4d0, startLen: 265, skill: 0.93, diver: true },
+  { name: 'Riven',  tint: 0xd8eadc, startLen: 225, skill: 0.90, diver: true },
+  { name: 'Vex',    tint: 0xffecd6, startLen: 195, skill: 0.87, diver: true },
+  { name: 'Taro',   tint: 0xf2dfc2, startLen: 175, skill: 0.85, diver: true },
+  { name: 'Valk',   tint: 0xf6d8c0, startLen: 160, skill: 0.83, diver: true },
+  { name: 'Kora',   tint: 0xd4e2f4, startLen: 148, skill: 0.81, diver: true },
+  { name: 'Zara',   tint: 0xf8dcd0, startLen: 138, skill: 0.79, diver: true },
+  { name: 'Drax',   tint: 0xf4d4b0, startLen: 128, skill: 0.77, diver: true },
+  { name: 'Onyx',   tint: 0xd8d2cc, startLen: 120, skill: 0.75, diver: true },
+  { name: 'Kael',   tint: 0xeedcc8, startLen: 114, skill: 0.73, diver: false },
+  { name: 'Miro',   tint: 0xe6d6c2, startLen: 110, skill: 0.72, diver: true },
+  { name: 'Lyra',   tint: 0xf0e2ce, startLen: 106, skill: 0.70, diver: true },
+  { name: 'Cinder', tint: 0xf2ccb0, startLen: 102, skill: 0.69, diver: false },
+  { name: 'Orin',   tint: 0xdce0d6, startLen: 98,  skill: 0.67, diver: false },
+];
+
+const RAY_ANGLES = [0, -0.34, 0.34, -0.72, 0.72, -1.15, 1.15, -1.62, 1.62];
+const TWO_PI = Math.PI * 2;
+
+function normalizeAngle(a) {
+  return ((((a + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI) - Math.PI;
+}
+
+export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, dustTexture = null, sandParticles = null) {
+  const { headLodGeometry, headLodMaterial, segmentLodGeometry, segmentLodMaterial, riderGeometry, riderMaterial } = assets;
+
+  // Give bots crisp sunlit readability matching the player's worm (no dark muddy silhouettes!)
+  if (headLodMaterial) {
+    headLodMaterial.envMapIntensity = 0.52;
+    headLodMaterial.needsUpdate = true;
+  }
+  if (segmentLodMaterial) {
+    segmentLodMaterial.envMapIntensity = 0.52;
+    segmentLodMaterial.needsUpdate = true;
+  }
+  const segTopLocalY = segmentLodGeometry.boundingBox ? segmentLodGeometry.boundingBox.max.y : 0.47;
+
+  const BOT_COUNT = BOT_DEFS.length;
+  const MAX_SEG_PER_BOT = 110;
+  // 520-slot instanced LOD pool (1 draw call!) guarantees ALL 15 bots ALWAYS have reserved slots
+  // across the entire 1080m arena with ZERO popping in/out or starvation!
+  const TOTAL_SEG_SLOTS = 520;
+
+  const botHeadGeo = headLodGeometry.clone();
+  const botHeadDissolveArr = new Float32Array(BOT_COUNT);
+  const botHeadDissolveAttr = new THREE.InstancedBufferAttribute(botHeadDissolveArr, 1).setUsage(THREE.DynamicDrawUsage);
+  botHeadGeo.setAttribute('aDissolve', botHeadDissolveAttr);
+
+  const headInstanced = new THREE.InstancedMesh(botHeadGeo, headLodMaterial, BOT_COUNT);
+  // Player head/rider/core cast crisp shadows; skipping 11 distant bot head shadow passes saves ~53K shadow tris/frame!
+  headInstanced.castShadow = false;
+  headInstanced.receiveShadow = true;
+  headInstanced.frustumCulled = false;
+  headInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(headInstanced);
+
+  // Every nearby bot also carries its hooded rider in ONE InstancedMesh draw call!
+  const riderInstanced = new THREE.InstancedMesh(riderGeometry, riderMaterial, BOT_COUNT);
+  riderInstanced.castShadow = false;
+  riderInstanced.receiveShadow = true;
+  riderInstanced.frustumCulled = false;
+  riderInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(riderInstanced);
+
+  const botSegGeo = segmentLodGeometry.clone();
+  const botSegDissolveArr = new Float32Array(TOTAL_SEG_SLOTS);
+  const botSegDissolveAttr = new THREE.InstancedBufferAttribute(botSegDissolveArr, 1).setUsage(THREE.DynamicDrawUsage);
+  botSegGeo.setAttribute('aDissolve', botSegDissolveAttr);
+
+  const segInstanced = new THREE.InstancedMesh(botSegGeo, segmentLodMaterial, TOTAL_SEG_SLOTS);
+  segInstanced.castShadow = false;
+  segInstanced.receiveShadow = true;
+  segInstanced.frustumCulled = false;
+  segInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(segInstanced);
+
+  // Warm weathered sandstone-umber inner core closes every gap without ever turning tails black!
+  const botCoreGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.32, 8);
+  botCoreGeo.rotateX(Math.PI / 2);
+  const botCoreMat = new THREE.MeshStandardMaterial({
+    color: 0x6b5138,
+    roughness: 0.94,
+    metalness: 0.0,
+  });
+  const botCoreInstanced = new THREE.InstancedMesh(botCoreGeo, botCoreMat, TOTAL_SEG_SLOTS);
+  botCoreInstanced.castShadow = false;
+  botCoreInstanced.receiveShadow = false;
+  botCoreInstanced.frustumCulled = false;
+  botCoreInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(botCoreInstanced);
+
+  const ZERO_MAT = new THREE.Matrix4().makeScale(0, 0, 0);
+
+  // ---- Shared volumetric 3D normal-lit 4-tile fractal dust wisps for nearby bots (1 draw call) ----
+  const MAX_BOT_DUST = 160;
+  const puffTex = createNormalPuffTexture();
+  const qGeo = new THREE.PlaneGeometry(1, 1);
+  const dOffsets = new Float32Array(MAX_BOT_DUST * 3);
+  const dScales = new Float32Array(MAX_BOT_DUST);
+  const dAlphas = new Float32Array(MAX_BOT_DUST);
+  const dRots = new Float32Array(MAX_BOT_DUST);
+  const dAges = new Float32Array(MAX_BOT_DUST);
+  const dSeeds = new Float32Array(MAX_BOT_DUST);
+  const dOffsetAttr = new THREE.InstancedBufferAttribute(dOffsets, 3).setUsage(THREE.DynamicDrawUsage);
+  const dScaleAttr = new THREE.InstancedBufferAttribute(dScales, 1).setUsage(THREE.DynamicDrawUsage);
+  const dAlphaAttr = new THREE.InstancedBufferAttribute(dAlphas, 1).setUsage(THREE.DynamicDrawUsage);
+  const dRotAttr = new THREE.InstancedBufferAttribute(dRots, 1).setUsage(THREE.DynamicDrawUsage);
+  const dAgeAttr = new THREE.InstancedBufferAttribute(dAges, 1).setUsage(THREE.DynamicDrawUsage);
+  const dSeedAttr = new THREE.InstancedBufferAttribute(dSeeds, 1).setUsage(THREE.DynamicDrawUsage);
+
+  const dInstGeo = new THREE.InstancedBufferGeometry();
+  dInstGeo.index = qGeo.index;
+  dInstGeo.attributes.position = qGeo.attributes.position;
+  dInstGeo.attributes.uv = qGeo.attributes.uv;
+  dInstGeo.setAttribute('aOffset', dOffsetAttr);
+  dInstGeo.setAttribute('aScale', dScaleAttr);
+  dInstGeo.setAttribute('aAlpha', dAlphaAttr);
+  dInstGeo.setAttribute('aRot', dRotAttr);
+  dInstGeo.setAttribute('aAge', dAgeAttr);
+  dInstGeo.setAttribute('aSeed', dSeedAttr);
+  dInstGeo.instanceCount = MAX_BOT_DUST;
+
+  const dMat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: {
+      uPuff: { value: puffTex },
+      uSunDir: { value: SUN_DIR.clone().normalize() },
+      uFogColor: { value: new THREE.Color(0xcfa878) },
+      uFogNear: { value: 360.0 },
+      uFogFar: { value: 1620.0 },
+      uTime: { value: 0.0 },
+    },
+    vertexShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      attribute vec3 aOffset;
+      attribute float aScale;
+      attribute float aAlpha;
+      attribute float aRot;
+      attribute float aAge;
+      attribute float aSeed;
+      varying vec2 vUv;
+      varying float vAlpha;
+      varying float vAge;
+      varying float vSeed;
+      varying float vFogDepth;
+      varying vec3 vSunView;
+      void main() {
+        float tileId = floor(fract(aSeed * 13.73) * 4.0);
+        vUv = (uv + vec2(mod(tileId, 2.0), floor(tileId * 0.5))) * 0.5;
+        vAlpha = aAlpha;
+        vAge = aAge;
+        vSeed = aSeed;
+        float c = cos(aRot);
+        float s = sin(aRot);
+        vec2 stretched = vec2(position.x * 1.15, position.y * 0.96);
+        vec2 localPos = vec2(stretched.x * c - stretched.y * s, stretched.x * s + stretched.y * c) * aScale;
+        vec3 camRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+        vec3 camUp    = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+        vec3 worldPos = aOffset + camRight * localPos.x + camUp * localPos.y;
+        vec3 sLocal = vec3(dot(uSunDir, camRight), dot(uSunDir, camUp), 0.55);
+        vSunView = normalize(vec3(sLocal.x * c + sLocal.y * s, -sLocal.x * s + sLocal.y * c, sLocal.z));
+        vec4 mvPos = viewMatrix * vec4(worldPos, 1.0);
+        vFogDepth = -mvPos.z;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uPuff;
+      uniform vec3 uFogColor;
+      uniform float uFogNear;
+      uniform float uFogFar;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying float vAlpha;
+      varying float vAge;
+      varying float vSeed;
+      varying float vFogDepth;
+      varying vec3 vSunView;
+      void main() {
+        vec4 t = texture2D(uPuff, vUv);
+        vec2 localUv = fract(vUv * 2.0);
+        float n = texture2D(uPuff, fract(localUv * 0.82 + vec2(vSeed * 0.71, vSeed * 0.43 - uTime * 0.04)) * 0.5 + 0.5).r;
+        float body = t.r * smoothstep(-0.14, 0.56, t.r + 0.18 - vAge * 0.92 * (1.35 - n) - (0.62 - n) * 0.54);
+        float a = body * smoothstep(0.0, 0.28, localUv.y) * vAlpha;
+        if (a < 0.004) discard;
+        vec3 N = vec3(t.ba * 2.0 - 1.0, 0.0);
+        N.z = sqrt(max(1.0 - dot(N.xy, N.xy), 0.06));
+        float wrap = clamp(dot(normalize(N), vSunView) * 0.5 + 0.5, 0.0, 1.0);
+        float lit = mix(0.18, 1.0, wrap * wrap) * (0.45 + 0.55 * t.g);
+        // Warm natural Saharan sand-ochre dust (ZERO pale/cream cotton balls in bot shadows!)
+        vec3 col = mix(vec3(0.24, 0.125, 0.062), vec3(0.80, 0.48, 0.23), lit);
+        col = mix(col, uFogColor, smoothstep(uFogNear, uFogFar, vFogDepth));
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  });
+
+  const dMesh = new THREE.Mesh(dInstGeo, dMat);
+  dMesh.frustumCulled = false;
+  if (!sandParticles) scene.add(dMesh);
+
+  const dVelX = new Float32Array(MAX_BOT_DUST);
+  const dVelY = new Float32Array(MAX_BOT_DUST);
+  const dVelZ = new Float32Array(MAX_BOT_DUST);
+  const dAge = new Float32Array(MAX_BOT_DUST);
+  const dLife = new Float32Array(MAX_BOT_DUST);
+  const dBaseSz = new Float32Array(MAX_BOT_DUST);
+  dAge.fill(999);
+  dLife.fill(1);
+  dAges.fill(1);
+  let dCursor = 0;
+
+  const botDustSys = {
+    spawn(x, y, z, vx, vy, vz, sz, lifeSec, initAge = 0) {
+      const i = dCursor;
+      dCursor = (dCursor + 1) % MAX_BOT_DUST;
+      dOffsets[i * 3] = x;
+      dOffsets[i * 3 + 1] = y;
+      dOffsets[i * 3 + 2] = z;
+      dVelX[i] = vx;
+      dVelY[i] = vy;
+      dVelZ[i] = vz;
+      dAge[i] = initAge;
+      dLife[i] = lifeSec;
+      dBaseSz[i] = sz;
+      dRots[i] = Math.random() * Math.PI * 2;
+      dSeeds[i] = Math.random();
+      dAges[i] = Math.min(1, initAge / Math.max(0.01, lifeSec));
+    },
+    step(dt, time) {
+      dMat.uniforms.uTime.value = time;
+      for (let i = 0; i < MAX_BOT_DUST; i++) {
+        if (dAge[i] >= dLife[i]) { dAlphas[i] = 0; dAges[i] = 1; continue; }
+        dAge[i] += dt;
+        const t = Math.min(1, dAge[i] / dLife[i]);
+        dOffsets[i * 3] += dVelX[i] * dt;
+        dOffsets[i * 3 + 1] += dVelY[i] * dt;
+        dOffsets[i * 3 + 2] += dVelZ[i] * dt;
+        dVelX[i] *= 0.985;
+        dVelZ[i] *= 0.985;
+        dVelY[i] *= 0.98;
+        dScales[i] = dBaseSz[i] * (0.88 + t * 1.90);
+        dAges[i] = t;
+        dAlphas[i] = Math.sin(Math.min(1, t * 4.5) * Math.PI * 0.5) * Math.pow(1 - t, 1.55) * 0.25;
+      }
+      dOffsetAttr.needsUpdate = true;
+      dScaleAttr.needsUpdate = true;
+      dAlphaAttr.needsUpdate = true;
+      dRotAttr.needsUpdate = true;
+      dAgeAttr.needsUpdate = true;
+      dSeedAttr.needsUpdate = true;
+    },
+  };
+  let botDustAccum = 0;
+
+  function computeBotSegCount(len, segSpacing) {
+    // True 1-to-1 visual length matching the player (~74% of reported length in visible curving body!)
+    const targetBodyMeters = Math.max(44, len * 0.74);
+    return Math.max(22, Math.min(MAX_SEG_PER_BOT, Math.round(targetBodyMeters / Math.max(0.85, segSpacing))));
+  }
+
+  // Exact 1.000m-spaced 3D Ring-Buffer Trail helpers for all 15 bots (512m capacity so 500-750m giants never clip!)
+  const BOT_TRAIL_CAP = 512;
+  const BOT_TRAIL_MASK = BOT_TRAIL_CAP - 1;
+
+  function sampleBotRideHeight(x, z, heading, radius) {
+    // Tight local sand contour sampling (70% directly underfoot, ±0.65r smoothing) — NEVER bridges valleys in mid-air!
+    const r = radius * 0.65;
+    const dx = Math.sin(heading) * r;
+    const dz = -Math.cos(heading) * r;
+    return (
+      getTerrainHeight(x, z) * 0.70 +
+      (getTerrainHeight(x + dx, z + dz) + getTerrainHeight(x - dx, z - dz)) * 0.15
+    );
+  }
+
+  function createBotTrail() {
+    return {
+      x: new Float32Array(BOT_TRAIL_CAP),
+      y: new Float32Array(BOT_TRAIL_CAP),
+      z: new Float32Array(BOT_TRAIL_CAP),
+      head: 0,
+      count: 0,
+      acc: 0,
+      curX: 0,
+      curY: 0,
+      curZ: 0,
+    };
+  }
+
+  function pushBotExactPoint(tr, x, y, z) {
+    const next = tr.count === 0 ? 0 : (tr.head + 1) & BOT_TRAIL_MASK;
+    tr.x[next] = x;
+    tr.y[next] = y;
+    tr.z[next] = z;
+    tr.head = next;
+    if (tr.count < BOT_TRAIL_CAP) tr.count++;
+  }
+
+  function sampleTrail(tr, dist, outVec) {
+    if (tr.count === 0) return outVec.set(tr.curX, tr.curY, tr.curZ);
+    if (dist <= 0) return outVec.set(tr.curX, tr.curY, tr.curZ);
+    if (dist <= tr.acc && tr.acc > 1e-6) {
+      const f = dist / tr.acc;
+      return outVec.set(
+        tr.curX + (tr.x[tr.head] - tr.curX) * f,
+        tr.curY + (tr.y[tr.head] - tr.curY) * f,
+        tr.curZ + (tr.z[tr.head] - tr.curZ) * f
+      );
+    }
+    const u = dist - tr.acc;
+    const maxK = tr.count - 1;
+    if (u >= maxK) {
+      const oldIdx = (tr.head - maxK) & BOT_TRAIL_MASK;
+      return outVec.set(tr.x[oldIdx], tr.y[oldIdx], tr.z[oldIdx]);
+    }
+    const k = Math.floor(u);
+    const f = u - k;
+    const iA = (tr.head - k) & BOT_TRAIL_MASK;
+    const iB = (tr.head - k - 1) & BOT_TRAIL_MASK;
+    return outVec.set(
+      tr.x[iA] + (tr.x[iB] - tr.x[iA]) * f,
+      tr.y[iA] + (tr.y[iB] - tr.y[iA]) * f,
+      tr.z[iA] + (tr.z[iB] - tr.z[iA]) * f
+    );
+  }
+
+  function findSpawnPos(index, avoidX = 0, avoidZ = 0) {
+    for (let attempt = 0; attempt < 24; attempt++) {
+      // Spawn 2 majestic rivals visibly flanking left/right so the arena immediately feels alive!
+      const isNear = index < 2 && attempt < 10;
+      const ang = isNear ? (index === 0 ? -0.95 : 1.05) + (Math.random() - 0.5) * 0.25 : Math.random() * Math.PI * 2;
+      const dist = isNear ? (135 + Math.random() * 55) : (165 + Math.random() * (ARENA_RADIUS - 245));
+      const x = isNear ? avoidX + Math.sin(ang) * dist : Math.cos(ang) * dist;
+      const z = isNear ? avoidZ - Math.cos(ang) * dist : Math.sin(ang) * dist;
+      if (Math.hypot(x, z) > ARENA_RADIUS - 95) continue;
+      if (Math.hypot(x - avoidX, z - avoidZ) < 120) continue;
+      if (z < avoidZ && Math.abs(x - avoidX) < 110 && Math.abs(z - avoidZ) < 250) continue;
+
+      let blocked = false;
+      for (const r of rockObstacles) {
+        if (Math.hypot(x - r.x, z - r.z) < r.radius + 36) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) return { x, z };
+    }
+    const fallbackAng = (index / BOT_COUNT) * Math.PI * 2;
+    return { x: Math.cos(fallbackAng) * 280, z: Math.sin(fallbackAng) * 280 };
+  }
+
+  function seedBotTrail(bot) {
+    const tr = bot.trail;
+    const neededLen = Math.ceil(bot.segmentCount * bot.segSpacing + 36);
+    const count = Math.min(BOT_TRAIL_CAP - 2, Math.max(150, neededLen));
+    const xs = new Float32Array(count);
+    const ys = new Float32Array(count);
+    const zs = new Float32Array(count);
+    let sx = bot.x;
+    let sz = bot.z;
+    let sh = bot.heading;
+    const curveSign = (bot.id % 2 === 0 ? 1 : -1);
+    const curveFreq = 0.032 + (bot.id % 4) * 0.007;
+    for (let i = 0; i < count; i++) {
+      xs[i] = sx;
+      ys[i] = sampleBotRideHeight(sx, sz, sh, bot.radius);
+      zs[i] = sz;
+      sh += Math.sin(i * curveFreq + bot.wanderPhase) * 0.032 * curveSign;
+      sx -= Math.sin(sh) * 1.0;
+      sz += Math.cos(sh) * 1.0;
+    }
+    bot.surfaceY = ys[0];
+    bot.vy = 0;
+    bot.lift = 0;
+    bot.liftTime = 0;
+    bot.isAirborne = false;
+    bot.turnRate = 0;
+    bot.bank = 0;
+    tr.head = 0;
+    tr.count = 0;
+    tr.acc = 0;
+    tr.curX = bot.x;
+    tr.curY = bot.surfaceY;
+    tr.curZ = bot.z;
+    for (let i = count - 1; i >= 0; i--) {
+      pushBotExactPoint(tr, xs[i], ys[i], zs[i]);
+    }
+  }
+
+  function syncBotScale(bot) {
+    bot.radius = computeWormRadius(bot.length);
+    bot.wormScale = bot.radius * 2.0;
+    bot.segSpacing = bot.wormScale * 0.198;
+    bot.segmentCount = computeBotSegCount(bot.length, bot.segSpacing);
+  }
+
+  const bots = BOT_DEFS.map((def, idx) => {
+    const sp = findSpawnPos(idx, 0, 0);
+    const heading = Math.random() * Math.PI * 2;
+    const initR = computeWormRadius(def.startLen);
+    const initScale = initR * 2.0;
+    const initSpacing = initScale * 0.198;
+    const initSurfY = sampleBotRideHeight(sp.x, sp.z, heading, initR);
+    const bot = {
+      id: idx,
+      name: def.name,
+      tint: new THREE.Color(def.tint),
+      x: sp.x,
+      z: sp.z,
+      surfaceY: initSurfY,
+      y: initSurfY + initScale * 0.28,
+      vy: 0,
+      lift: 0,
+      liftTime: 0,
+      isAirborne: false,
+      heading,
+      turnRate: 0,
+      bank: 0,
+      speed: 42,
+      length: def.startLen,
+      radius: initR,
+      wormScale: initScale,
+      segSpacing: initSpacing,
+      segmentCount: computeBotSegCount(def.startLen, initSpacing),
+      alive: true,
+      dying: false,
+      deathTime: 0,
+      deathWaveIdx: 0,
+      deathCrystalVal: 3.0,
+      feastTimer: 0,
+      feastX: 0,
+      feastZ: 0,
+      respawnTimer: 0,
+      skill: def.skill,
+      diver: def.diver,
+      mode: idx % 3 === 0 ? 'hunt' : (idx % 3 === 1 ? 'pace' : 'feed'),
+      modeTimer: 3.5 + Math.random() * 5.5,
+      thinkTimer: Math.random() * 0.09,
+      wantSteer: 0,
+      wantDrift: false,
+      wantSurge: false,
+      wantDive: false,
+      flankSide: idx % 2 === 0 ? 1 : -1,
+      flankGap: 24 + Math.random() * 18,
+      wanderPhase: Math.random() * Math.PI * 2,
+      wanderRate: 0.4 + Math.random() * 0.45,
+      surgeEnergy: 1.0,
+      isSurging: false,
+      surgeDropAccum: 0,
+      diveSink: 0,
+      diveDepth: 0,
+      diveTimer: 0,
+      diveCooldown: 2 + Math.random() * 5,
+      isPlayer: false,
+      trail: createBotTrail(),
+      bodySamples: [],
+    };
+    seedBotTrail(bot);
+    return bot;
+  });
+
+  function respawnBot(bot, playerPos) {
+    const sp = findSpawnPos(bot.id, playerPos?.x ?? 0, playerPos?.z ?? 0);
+    bot.x = sp.x;
+    bot.z = sp.z;
+    bot.heading = Math.random() * Math.PI * 2;
+    // Respawn scaled dynamically so top-skill bots still bounce back strong while arena keeps varied sizes
+    const baseStart = 105 + Math.random() * 95 + (bot.skill > 0.88 ? 45 : 0);
+    bot.length = baseStart;
+    syncBotScale(bot);
+    bot.alive = true;
+    bot.dying = false;
+    bot.deathTime = 0;
+    bot.deathWaveIdx = 0;
+    bot.respawnTimer = 0;
+    bot.isSurging = false;
+    bot.surgeEnergy = 1.0;
+    bot.surgeDropAccum = 0;
+    bot.diveSink = 0;
+    bot.diveDepth = 0;
+    bot.diveTimer = 0;
+    bot.diveCooldown = 3 + Math.random() * 4;
+    bot.mode = 'feed';
+    bot.modeTimer = 3.0 + Math.random() * 4.5;
+    bot.wantSteer = 0;
+    bot.wantDrift = false;
+    bot.wantSurge = false;
+    bot.wantDive = false;
+    seedBotTrail(bot);
+  }
+
+  function killBot(bot) {
+    if (!bot.alive) return;
+    bot.alive = false;
+    bot.dying = true;
+    bot.deathTime = 0;
+    bot.deathWaveIdx = 0;
+    bot.respawnTimer = 4.8;
+    bot.isSurging = false;
+    bot.diveDepth = 0;
+
+    // Balanced feast value per progressive crystal spawned along the dissolving wave!
+    const dropEst = Math.min(34, Math.max(12, Math.floor(bot.segmentCount / 2)));
+    bot.deathCrystalVal = Math.max(2.5, (bot.length * 0.6) / dropEst);
+
+    // Alert nearby bots to the fresh kill site so the killer & nearby rivals immediately circle back to feast
+    // on the dissolving golden crystal ribbon as it spawns!
+    const midPt = new THREE.Vector3();
+    sampleTrail(Math.min(48, bot.segmentCount * bot.segSpacing * 0.35), midPt);
+    for (let oi = 0; oi < BOT_COUNT; oi++) {
+      const other = bots[oi];
+      if (!other.alive || other.id === bot.id) continue;
+      const distToKill = Math.hypot(other.x - midPt.x, other.z - midPt.z);
+      if (distToKill < 200) {
+        other.feastX = midPt.x;
+        other.feastZ = midPt.z;
+        other.feastTimer = 6.2;
+      }
+    }
+
+    // Dramatic initial head-impact sand explosion!
+    const hg = getTerrainHeight(bot.x, bot.z);
+    if (sandParticles) {
+      const rs = Math.max(0.95, bot.radius / 3.6);
+      sandParticles.spawnBurst(bot.x, hg, bot.z, 1.45, rs, 34);
+    } else {
+      for (let k = 0; k < 24; k++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 8.0 + Math.random() * 18.0;
+        botDustSys.spawn(
+          bot.x + Math.cos(ang) * (2.5 + Math.random() * 4.0),
+          hg + 1.8 + Math.random() * 2.5,
+          bot.z + Math.sin(ang) * (2.5 + Math.random() * 4.0),
+          Math.cos(ang) * spd,
+          4.5 + Math.random() * 8.5,
+          Math.sin(ang) * spd,
+          6.5 + Math.random() * 5.0,
+          1.5 + Math.random() * 0.9
+        );
+      }
+    }
+  }
+
+  // Initialize tint colors on head
+  for (let i = 0; i < BOT_COUNT; i++) {
+    headInstanced.setColorAt(i, bots[i].tint);
+  }
+  if (headInstanced.instanceColor) headInstanced.instanceColor.needsUpdate = true;
+
+  /**
+   * Casts a fast 2D clearance ray from (bx, bz) along heading `angle` up to `maxDist`.
+   * Returns distance to the closest blocking rock, arena storm boundary, or rival worm body!
+   */
+  function rayClearance(bot, angle, maxDist, playerWorm, playerBody) {
+    const dx = Math.sin(angle);
+    const dz = -Math.cos(angle);
+    let best = maxDist;
+    const pad = bot.radius + 3.2;
+
+    // 1) Arena circular boundary check
+    const bx = bot.x;
+    const bz = bot.z;
+    const endX = bx + dx * maxDist;
+    const endZ = bz + dz * maxDist;
+    const rLimit = ARENA_RADIUS - 28;
+    const endR = Math.hypot(endX, endZ);
+    if (endR > rLimit) {
+      const curR = Math.hypot(bx, bz);
+      const frac = Math.max(0.05, (rLimit - curR) / Math.max(1, endR - curR));
+      best = Math.min(best, maxDist * frac);
+    }
+
+    // 2) Sandstone rock outcrops
+    for (let i = 0; i < rockObstacles.length; i++) {
+      const r = rockObstacles[i];
+      const ox = r.x - bx;
+      const oz = r.z - bz;
+      const proj = ox * dx + oz * dz;
+      if (proj <= 0 || proj >= best) continue;
+      const perp2 = ox * ox + oz * oz - proj * proj;
+      const hitR = r.radius + pad + 4.5;
+      if (perp2 < hitR * hitR) {
+        const hitDist = Math.max(0, proj - Math.sqrt(hitR * hitR - perp2));
+        if (hitDist < best) best = hitDist;
+      }
+    }
+
+    // 3) Rival worm bodies (player + all other alive non-diving bots)
+    const testBody = (samples) => {
+      for (let k = 0; k < samples.length; k++) {
+        const s = samples[k];
+        const ox = s.x - bx;
+        const oz = s.z - bz;
+        const proj = ox * dx + oz * dz;
+        if (proj <= 0 || proj >= best) continue;
+        const perp2 = ox * ox + oz * oz - proj * proj;
+        const hitR = s.radius + pad;
+        if (perp2 < hitR * hitR) {
+          const hitDist = Math.max(0, proj - Math.sqrt(hitR * hitR - perp2));
+          if (hitDist < best) best = hitDist;
+        }
+      }
+    };
+
+    if (playerWorm.state.alive && (playerWorm.state.diveDepth || 0) < 3.2) {
+      testBody(playerBody);
+    }
+    for (let oi = 0; oi < BOT_COUNT; oi++) {
+      const other = bots[oi];
+      if (other.id === bot.id || !other.alive || other.diveDepth > 3.2) continue;
+      // Fast bounding check before checking body samples
+      const headDist = Math.hypot(other.x - bx, other.z - bz);
+      if (headDist > maxDist + other.segmentCount * other.segSpacing + 18) continue;
+      testBody(other.bodySamples);
+    }
+
+    return best;
+  }
+
+  /**
+   * Picks the most interesting nearby rival worm (player or another bot) for pace/hunt tactics.
+   * Respects `allowPlayer` so at most 1-2 bots actively hunt the player at once (never a 10-worm dogpile!).
+   */
+  function findNearestRival(bot, playerWorm, allowPlayer = true) {
+    let best = null;
+    let bestD = 270;
+
+    if (allowPlayer && playerWorm.state.alive && (playerWorm.state.diveDepth || 0) < 3.0) {
+      const d = Math.hypot(playerWorm.state.x - bot.x, playerWorm.state.z - bot.z);
+      if (d < bestD) {
+        bestD = d;
+        best = {
+          x: playerWorm.state.x,
+          z: playerWorm.state.z,
+          heading: playerWorm.state.heading,
+          speed: playerWorm.state.speed || 36,
+          length: playerWorm.state.length,
+          d,
+          isPlayer: true,
+        };
+      }
+    }
+
+    for (let oi = 0; oi < BOT_COUNT; oi++) {
+      const other = bots[oi];
+      if (other.id === bot.id || !other.alive || other.diveDepth > 3.0) continue;
+      const d = Math.hypot(other.x - bot.x, other.z - bot.z);
+      if (d < bestD) {
+        bestD = d;
+        best = {
+          x: other.x,
+          z: other.z,
+          heading: other.heading,
+          speed: other.speed || 36,
+          length: other.length,
+          d,
+          isPlayer: false,
+        };
+      }
+    }
+    return best;
+  }
+
+  const tmpPos = new THREE.Vector3();
+  const tmpPrev = new THREE.Vector3();
+  const tmpNext = new THREE.Vector3();
+  const tmpNormal = new THREE.Vector3();
+  const tmpFwd = new THREE.Vector3();
+  const tmpSide = new THREE.Vector3();
+  const tmpUp = new THREE.Vector3();
+  const tmpLookMat = new THREE.Matrix4();
+  const tmpQuat = new THREE.Quaternion();
+  const tmpScale = new THREE.Vector3();
+  const tmpMat = new THREE.Matrix4();
+  const botRollQuat = new THREE.Quaternion();
+  const zAxis = new THREE.Vector3(0, 0, 1);
+  const upVec = new THREE.Vector3(0, 1, 0);
+  const frustum = new THREE.Frustum();
+  const projScreenMat = new THREE.Matrix4();
+  const cullSphere = new THREE.Sphere();
+  const screenVec = new THREE.Vector3();
+
+  function update(dt, time, playerWorm, camera) {
+    const playerPos = playerWorm.state.position;
+    const playerBody = playerWorm.getBodySamples();
+
+    // Update bot body collision samples first so ray-fan avoidance & collisions ONLY see above-ground segments!
+    for (const bot of bots) {
+      bot.bodySamples.length = 0;
+      if (!bot.alive) continue;
+      const stride = bot.segmentCount > 40 ? 3 : 2;
+      for (let i = 2; i < bot.segmentCount - 1; i += stride) {
+        const t = i / Math.max(1, bot.segmentCount - 1);
+        const tailScale = t > 0.56 ? 1 - ((t - 0.56) / 0.44) ** 2 * 0.82 : 1;
+        sampleTrail(bot.trail, (i + 0.45) * bot.segSpacing + bot.wormScale * 0.06, tmpPos);
+        // Physically buried underground segments NEVER collide with surface worms!
+        if (tmpPos.y < getTerrainHeight(tmpPos.x, tmpPos.z) - 1.6) continue;
+        bot.bodySamples.push({ x: tmpPos.x, z: tmpPos.z, radius: bot.radius * tailScale * 0.90 });
+      }
+    }
+
+    // Update camera frustum for smart distance/view culling
+    let useFrustum = false;
+    if (camera) {
+      camera.updateMatrixWorld();
+      projScreenMat.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+      frustum.setFromProjectionMatrix(projScreenMat);
+      useFrustum = true;
+    }
+
+    // ---- Step 1: Intelligent AI & Physics for all 11 bots ----
+    let activePlayerHunters = 0;
+    for (let bi = 0; bi < BOT_COUNT; bi++) {
+      if (bots[bi].alive && bots[bi].huntingPlayer) activePlayerHunters++;
+    }
+
+    for (let bi = 0; bi < BOT_COUNT; bi++) {
+      const bot = bots[bi];
+
+      if (!bot.alive) {
+        bot.huntingPlayer = false;
+        if (bot.dying) {
+          bot.deathTime += dt;
+          if (bot.deathTime >= 1.88) {
+            bot.dying = false;
+            headInstanced.setMatrixAt(bi, ZERO_MAT);
+            botHeadDissolveArr[bi] = 0.0;
+          }
+        } else {
+          headInstanced.setMatrixAt(bi, ZERO_MAT);
+          botHeadDissolveArr[bi] = 0.0;
+        }
+        bot.respawnTimer -= dt;
+        if (bot.respawnTimer <= 0) {
+          respawnBot(bot, playerPos);
+        }
+        continue;
+      }
+
+      // Decay remembered kill-feast site timer
+      if (bot.feastTimer > 0) {
+        bot.feastTimer = Math.max(0, bot.feastTimer - dt);
+      }
+
+      // Switch tactical mode periodically: feed to grow -> hunt rivals -> pace/flank!
+      bot.modeTimer -= dt;
+      if (bot.modeTimer <= 0) {
+        const r = Math.random();
+        // Smaller bots prioritize feeding to grow quickly; larger bots actively hunt & cut off rivals!
+        const huntBias = bot.length > 180 ? 0.44 : (bot.length > 130 ? 0.30 : 0.16);
+        const paceBias = 0.16;
+        bot.mode = r < huntBias ? 'hunt' : (r < huntBias + paceBias ? 'pace' : 'feed');
+        bot.modeTimer = 3.5 + Math.random() * 4.5;
+        bot.flankSide = Math.random() < 0.5 ? -1 : 1;
+        bot.flankGap = 18 + Math.random() * 14;
+      }
+
+      // Think at ~12-16 Hz (razor-sharp reflexes for crystal chains, head-on dodges & cut-offs!)
+      bot.thinkTimer -= dt;
+      if (bot.thinkTimer <= 0) {
+        bot.thinkTimer = 0.06 + Math.random() * 0.03;
+
+        let targetX = bot.x + Math.sin(bot.heading + 0.25) * 65;
+        let targetZ = bot.z - Math.cos(bot.heading + 0.25) * 65;
+        let wantSurge = false;
+        let wantCutDrift = false;
+        let lockedOnGoal = false;
+        let headOnDanger = false;
+
+        const targetCrystal = crystals.findNearestForBot(bot.x, bot.z, 300, bot.heading);
+        const allowPlayerHunt = bot.huntingPlayer || activePlayerHunters < 2;
+        const rival = findNearestRival(bot, playerWorm, allowPlayerHunt);
+
+        // Head-on chicken detection: if a rival is charging straight toward our nose within 46m, whip aside cleanly!
+        if (rival && rival.d < 46) {
+          const toBotX = (bot.x - rival.x) / Math.max(1, rival.d);
+          const toBotZ = (bot.z - rival.z) / Math.max(1, rival.d);
+          const rivalFacingUs = Math.sin(rival.heading) * toBotX + (-Math.cos(rival.heading)) * toBotZ;
+          const weFacingRival = Math.sin(bot.heading) * (-toBotX) + (-Math.cos(bot.heading)) * (-toBotZ);
+          if (rivalFacingUs > 0.72 && weFacingRival > 0.65) {
+            headOnDanger = true;
+          }
+        }
+
+        // 1) ALWAYS prioritize rich dropped death-crystal feasts (OR a remembered fresh kill site while its crystals spawn!)
+        if (targetCrystal && targetCrystal.dropped && targetCrystal.d < 195) {
+          targetX = targetCrystal.x;
+          targetZ = targetCrystal.z;
+          wantSurge = targetCrystal.d > 16 && targetCrystal.d < 145 && bot.length > 82;
+          lockedOnGoal = true;
+          // Refresh feast anchor while actively eating a death ribbon!
+          bot.feastX = targetCrystal.x;
+          bot.feastZ = targetCrystal.z;
+          if (bot.feastTimer < 1.5) bot.feastTimer = 1.5;
+          if (bot.huntingPlayer) { bot.huntingPlayer = false; activePlayerHunters = Math.max(0, activePlayerHunters - 1); }
+        } else if (bot.feastTimer > 0 && Math.hypot(bot.x - bot.feastX, bot.z - bot.feastZ) < 210) {
+          // Circle right back to the freshly killed worm so we vacuum its crystal ribbon as it dissolves!
+          targetX = bot.feastX;
+          targetZ = bot.feastZ;
+          const dFeast = Math.hypot(bot.x - bot.feastX, bot.z - bot.feastZ);
+          wantSurge = dFeast > 32 && dFeast < 150 && bot.length > 85;
+          lockedOnGoal = true;
+          if (dFeast < 18) bot.feastTimer = Math.min(bot.feastTimer, 1.2);
+          if (bot.huntingPlayer) { bot.huntingPlayer = false; activePlayerHunters = Math.max(0, activePlayerHunters - 1); }
+        } else {
+          // Opportunistic predatory snap: if a rival is right beside us and we are already ahead of its nose, cut it off!
+          let opportunisticCut = false;
+          if (rival && rival.d < 92 && bot.length > 105) {
+            const orfx = Math.sin(rival.heading);
+            const orfz = -Math.cos(rival.heading);
+            const ou = (bot.x - rival.x) * orfx + (bot.z - rival.z) * orfz;
+            if (ou > 8 && ou < 46) opportunisticCut = true;
+          }
+
+          if ((!opportunisticCut && bot.mode === 'feed') || !rival || (!opportunisticCut && targetCrystal && targetCrystal.d < 46 && rival.d > 65)) {
+            // 2) Active crystal seam feeding: steer cleanly straight through crystals (zero wobble miss!)
+            if (bot.huntingPlayer) { bot.huntingPlayer = false; activePlayerHunters = Math.max(0, activePlayerHunters - 1); }
+            if (targetCrystal) {
+              targetX = targetCrystal.x;
+              targetZ = targetCrystal.z;
+              lockedOnGoal = targetCrystal.d < 105;
+              wantSurge = targetCrystal.dropped && targetCrystal.d < 120 && bot.length > 85;
+            } else {
+              const wanderAng = bot.heading + Math.sin(time * bot.wanderRate + bot.wanderPhase) * 0.55;
+              targetX = bot.x + Math.sin(wanderAng) * 70;
+              targetZ = bot.z - Math.cos(wanderAng) * 70;
+            }
+          } else {
+            // 3) Predictive intercept & deliberate nose cut-off attack (targets player up to max 2 hunters, or other bots!)
+            if (rival.isPlayer && !bot.huntingPlayer) {
+              bot.huntingPlayer = true;
+              activePlayerHunters++;
+            } else if (!rival.isPlayer && bot.huntingPlayer) {
+              bot.huntingPlayer = false;
+              activePlayerHunters = Math.max(0, activePlayerHunters - 1);
+            }
+
+            const rfx = Math.sin(rival.heading);
+            const rfz = -Math.cos(rival.heading);
+            const rrx = -rfz;
+            const rrz = rfx;
+            const leadT = Math.max(0.35, Math.min(1.15, rival.d / 95));
+            const predX = rival.x + rfx * rival.speed * leadT;
+            const predZ = rival.z + rfz * rival.speed * leadT;
+
+            const relX = bot.x - rival.x;
+            const relZ = bot.z - rival.z;
+            const u = relX * rfx + relZ * rfz; // ahead (+) or behind (-) rival head
+            const d = relX * rrx + relZ * rrz; // right (+) or left (-) of rival spine
+            lockedOnGoal = true;
+
+            if (rival.d > 155) {
+              targetX = predX;
+              targetZ = predZ;
+              wantSurge = bot.length > 110 && bot.surgeEnergy > 0.45;
+            } else if (bot.mode === 'pace' && !opportunisticCut) {
+              const side = Math.sign(d) || bot.flankSide;
+              targetX = predX + rrx * side * bot.flankGap;
+              targetZ = predZ + rrz * side * bot.flankGap;
+              wantSurge = u < -4 && bot.length > 100;
+            } else {
+              // 'hunt': Surge parallel to pull ahead of the rival's nose, then slash sharply across its path with Drift!
+              if (u >= 12 && u < 62 && Math.abs(d) < 55) {
+                const ahead = Math.max(16, Math.min(48, u * 0.85 + 14));
+                const cutSide = Math.sign(d) || 1;
+                // Aim cleanly across the opposite side of the rival's nose to trap them!
+                targetX = rival.x + rfx * ahead - rrx * cutSide * 22;
+                targetZ = rival.z + rfz * ahead - rrz * cutSide * 22;
+                wantSurge = u < 36 && bot.length > 90;
+                wantCutDrift = Math.abs(d) < 34;
+              } else {
+                // Overtake race: run tight alongside the rival and Surge past their head!
+                const side = Math.sign(d) || bot.flankSide;
+                targetX = predX + rrx * side * 16 + rfx * 28;
+                targetZ = predZ + rrz * side * 16 + rfz * 28;
+                wantSurge = bot.length > 92 && bot.surgeEnergy > 0.28;
+              }
+            }
+          }
+        }
+
+        // Pull back smoothly well before the sandstorm arena edge
+        if (Math.hypot(bot.x, bot.z) > ARENA_RADIUS - 80) {
+          targetX = bot.x * 0.20;
+          targetZ = bot.z * 0.20;
+          wantSurge = false;
+        }
+
+        let desiredDiff = normalizeAngle(Math.atan2(targetX - bot.x, -(targetZ - bot.z)) - bot.heading);
+        let boxedIn = false;
+        let avoiding = false;
+
+        // 9-ray look-ahead obstacle & rival-body avoidance (smart survival + instant head-on dodge!)
+        const effSkill = Math.min(0.985, bot.skill + 0.09);
+        if (Math.random() < effSkill) {
+          const range = 48 + bot.radius * 4.5;
+          const clampedDesired = Math.max(-0.55, Math.min(0.55, desiredDiff));
+          const cDesired = rayClearance(bot, bot.heading + clampedDesired * 0.65, range, playerWorm, playerBody);
+          const cStraight = rayClearance(bot, bot.heading, range * 0.74, playerWorm, playerBody) + range * 0.26;
+
+          if (headOnDanger || Math.min(cDesired, cStraight) < range) {
+            let bestScore = -1e9;
+            let bestAngle = 0;
+            let bestClear = 0;
+            for (let k = 0; k < RAY_ANGLES.length; k++) {
+              const a = RAY_ANGLES[k];
+              if (headOnDanger && Math.abs(a) < 0.30) continue;
+              const clr = rayClearance(bot, bot.heading + a, range, playerWorm, playerBody);
+              const score = clr - Math.abs(a) * 4.2 - Math.abs(normalizeAngle(a - desiredDiff)) * 2.6;
+              if (score > bestScore) {
+                bestScore = score;
+                bestAngle = a;
+                bestClear = clr;
+              }
+            }
+            boxedIn = bestClear < range * 0.44;
+            desiredDiff = bestAngle * 1.75;
+            avoiding = true;
+            wantCutDrift = headOnDanger || bestClear < range * 0.62;
+            wantSurge = false;
+          }
+        }
+
+        // Subtle organic S-curve ONLY when casually roaming (ZERO weave when eating crystals or cutting off a rival!)
+        if (!avoiding && !lockedOnGoal) {
+          const weave = Math.sin(time * (0.75 + (bi % 4) * 0.12) + bot.wanderPhase) * 0.16;
+          desiredDiff = normalizeAngle(desiredDiff + weave);
+        }
+
+        bot.wantSteer = Math.max(-1, Math.min(1, desiredDiff * 2.05));
+        bot.wantDrift = wantCutDrift || Math.abs(desiredDiff) > 0.62;
+        bot.wantSurge = wantSurge && bot.surgeEnergy > 0.26 && bot.length > 82;
+        // Bots organically Dive both defensively (boxed in!) AND occasionally for desert ambush maneuvers
+        const ambushDive = !avoiding && rival && rival.d > 48 && rival.d < 130 && Math.random() < 0.032;
+        const roamDive = !avoiding && !lockedOnGoal && !bot.isSurging && Math.random() < 0.008;
+        bot.wantDive = bot.diver && !bot.isAirborne && bot.diveCooldown <= 0 && (boxedIn || ambushDive || roamDive);
+      }
+
+      // Dive & explosive Breach execution for bots (matches player underground plunge + breach fountain!)
+      bot.diveCooldown = Math.max(0, bot.diveCooldown - dt);
+      if (bot.wantDive && bot.diveTimer <= 0) {
+        bot.diveTimer = 1.65 + Math.random() * 0.95;
+        bot.diveCooldown = 9.0 + Math.random() * 7.0;
+        bot.wantDive = false;
+        if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 280) {
+          sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 1.10, Math.max(1.0, bot.radius / 3.8), 20);
+        }
+      }
+      const divingNow = bot.diveTimer > 0;
+      if (divingNow) bot.diveTimer -= dt;
+      bot.diveSink = Math.max(0, Math.min(1, bot.diveSink + (divingNow ? dt / 0.42 : -dt / 0.48)));
+      const smoothSink = bot.diveSink * bot.diveSink * (3 - 2 * bot.diveSink);
+      bot.diveDepth = smoothSink * (bot.radius + 9.5);
+
+      // Surge energy + crystal drop trail while surging
+      if (bot.wantSurge && bot.length > 72 && bot.surgeEnergy > 0.05) {
+        bot.isSurging = true;
+        bot.surgeEnergy = Math.max(0, bot.surgeEnergy - dt * 0.38);
+        bot.length = Math.max(68, bot.length - 7.0 * dt);
+        bot.surgeDropAccum += dt;
+        if (bot.surgeDropAccum >= 0.34) {
+          bot.surgeDropAccum = 0;
+          sampleTrail(bot.trail, bot.segmentCount * bot.segSpacing + 2.0, tmpPos);
+          crystals.spawnDropped(tmpPos.x, tmpPos.z, 3.8);
+        }
+      } else {
+        bot.isSurging = false;
+        bot.surgeEnergy = Math.min(1, bot.surgeEnergy + dt * (0.08 + (bot.wantDrift ? 0.28 : 0)));
+        bot.surgeDropAccum = 0;
+      }
+
+      // Unified 1-to-1 Ep physics for every bot: damped turn/speed inertia, critically-damped 2nd-order vertical spring,
+      // dune-crest jumping, banking, and exact 1.000m-spaced 3D spine!
+      const bnd = arena.evaluateBoundary(bot.x, bot.z, bot.heading);
+      // Identical turn physics to the player (1.48 rad/s normal, 11.5 damp, 2.25x Drift carve!)
+      const sizeTurnScale = 1.0 - 0.14 * Math.max(0, Math.min(1, (bot.radius - 4.0) / 4.0));
+      const maxTurnRate = (1.48 - (bot.isSurging ? 0.18 : 0)) * (bot.wantDrift ? 2.25 : 1.0) * sizeTurnScale;
+      const desiredTurn = bot.wantSteer * maxTurnRate;
+      const turnDamp = bot.wantDrift ? 9.0 : 11.5;
+      bot.turnRate += (desiredTurn - bot.turnRate) * (1 - Math.exp(-turnDamp * dt));
+      if (bot.isAirborne) {
+        bot.turnRate *= Math.pow(0.92, Math.min(1, dt * 20));
+      }
+      bot.heading = normalizeAngle(bot.heading + bot.turnRate * dt + (bnd.outside ? bnd.turnBias * dt : 0));
+      const normTurn = Math.max(-1, Math.min(1, bot.turnRate / Math.max(0.5, maxTurnRate)));
+      bot.bank += (normTurn - bot.bank) * (1 - Math.exp(-8.5 * dt));
+
+      const targetSpeed = (bot.isSurging ? 60 : 36) + (divingNow ? 7.5 : 0) - (bot.wantDrift ? 3.5 : 0);
+      bot.speed += (targetSpeed - bot.speed) * (1 - Math.exp(-2.6 * dt));
+
+      const fx = Math.sin(bot.heading);
+      const fz = -Math.cos(bot.heading);
+
+      // Fast self-climb + lateral self-push for bots (skip scan when cruising straight with no lift!)
+      let botTargetLift = 0;
+      let botPushX = 0;
+      let botPushZ = 0;
+      if (!bot.isAirborne && bot.diveSink <= 0.04 && (Math.abs(bot.turnRate) > 0.35 || bot.lift > 0.05)) {
+        const probeX = bot.x + fx * bot.radius;
+        const probeZ = bot.z + fz * bot.radius;
+        const minSelfDist = bot.radius * 5.2;
+        const activeBodyLen = bot.segmentCount * bot.segSpacing;
+        const maxCheckGap = bot.radius * 1.45;
+        let minGap = maxCheckGap;
+        let foundSelf = false;
+        let bestCrossCos = 1.0;
+        let maxPen = 0;
+        let penNx = 0;
+        let penNz = 0;
+
+        for (let s = minSelfDist; s <= activeBodyLen; s += 4.0) {
+          sampleTrail(bot.trail, s, tmpPos);
+          const segGround = getTerrainHeight(tmpPos.x, tmpPos.z);
+          if (tmpPos.y < segGround - 1.5) continue;
+          const tSeg = s / Math.max(1, activeBodyLen);
+          const tailScale = tSeg > 0.64 ? 1.0 - ((tSeg - 0.64) / 0.36) ** 2 * 0.76 : 1.0;
+          const segR = bot.radius * tailScale;
+
+          sampleTrail(bot.trail, Math.max(0, s - 2.0), tmpPrev);
+          sampleTrail(bot.trail, s + 2.0, tmpNext);
+          const tx = tmpPrev.x - tmpNext.x;
+          const tz = tmpPrev.z - tmpNext.z;
+          const tLen = Math.hypot(tx, tz) || 1;
+          const cosCross = Math.abs((fx * tx + fz * tz) / tLen);
+
+          if (s >= bot.radius * 6.5 && tmpPos.y <= segGround + bot.radius * 0.70) {
+            const gap = Math.hypot(probeX - tmpPos.x, probeZ - tmpPos.z) - segR;
+            if (gap < minGap) {
+              bestCrossCos = cosCross;
+              minGap = gap;
+              foundSelf = true;
+            }
+          }
+
+          const minSep = segR + bot.radius * 1.02;
+          const dxH = bot.x - tmpPos.x;
+          const dzH = bot.z - tmpPos.z;
+          const distH = Math.hypot(dxH, dzH);
+          const dyH = Math.abs(bot.surfaceY - tmpPos.y);
+          if (distH < minSep && dyH < bot.radius * 1.25 && (cosCross >= 0.55 || bot.liftTime > 0.90)) {
+            const pen = minSep - distH;
+            if (pen > maxPen) {
+              maxPen = pen;
+              if (distH > 0.05) {
+                penNx = dxH / distH;
+                penNz = dzH / distH;
+              } else {
+                penNx = Math.cos(bot.heading);
+                penNz = Math.sin(bot.heading);
+              }
+            }
+          }
+        }
+        if (foundSelf && minGap < maxCheckGap) {
+          const cT = Math.max(0, Math.min(1, (bestCrossCos - 0.56) / 0.28));
+          const crossMask = 1.0 - cT * cT * (3 - 2 * cT);
+          if (crossMask > 0.05) {
+            const gFrac = Math.max(0, Math.min(1, minGap / maxCheckGap));
+            const gSmooth = gFrac * gFrac * (3 - 2 * gFrac);
+            const hT = Math.max(0, Math.min(1, (bot.liftTime - 0.95) / 0.50));
+            const holdFade = 1.0 - hT * hT * (3 - 2 * hT);
+            botTargetLift = 1.75 * bot.radius * (1.0 - gSmooth) * crossMask * holdFade;
+          }
+        }
+        if (maxPen > 0.01 && botTargetLift < bot.radius * 0.65) {
+          const stepPush = Math.min(maxPen * 0.85, 32.0 * dt);
+          botPushX = penNx * stepPush;
+          botPushZ = penNz * stepPush;
+        }
+      }
+      if (botPushX !== 0 || botPushZ !== 0) {
+        bot.x += botPushX;
+        bot.z += botPushZ;
+      }
+      if (botTargetLift > 0.4) {
+        bot.liftTime += dt;
+      } else if (bot.lift < 0.35) {
+        bot.liftTime = Math.max(0, bot.liftTime - dt * 2.5);
+      }
+      const bLiftRate = botTargetLift > bot.lift ? 9.0 : 4.5;
+      bot.lift += (botTargetLift - bot.lift) * (1 - Math.exp(-bLiftRate * dt));
+
+      // Heavy, grounded dune-crest hop when surging over a sharp ridge (max ~1.2m lift — NEVER launches into the sky!)
+      if (!bot.isAirborne && bot.diveSink <= 0.04 && bot.lift <= 0.2 && bot.isSurging && bot.vy >= 2.2) {
+        const aheadRide = sampleBotRideHeight(bot.x + fx * bot.speed * 0.22, bot.z + fz * bot.speed * 0.22, bot.heading, bot.radius);
+        if (bot.surfaceY + bot.vy * 0.22 >= aheadRide + 0.65) {
+          bot.isAirborne = true;
+          bot.vy = Math.max(7.5, Math.min(9.5, bot.vy + 4.5));
+          if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 280) {
+            sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 1.15, Math.max(1.0, bot.radius / 3.8), 20);
+          }
+        }
+      }
+
+      // Responsive ground-hugging vertical spring (s = 14.0, ZERO valley-bridging look-ahead!)
+      const totalMove = bot.speed * dt;
+      const subSteps = Math.max(1, Math.min(12, Math.ceil(totalMove / 0.35)));
+      const subDt = dt / subSteps;
+      const stepDist = totalMove / subSteps;
+      const stepX = fx * stepDist;
+      const stepZ = fz * stepDist;
+      const springK = 14.0;
+      const tr = bot.trail;
+
+      for (let st = 0; st < subSteps; st++) {
+        bot.x += stepX;
+        bot.z += stepZ;
+        tr.acc += stepDist;
+        const prevY = bot.surfaceY;
+        const curRide = sampleBotRideHeight(bot.x, bot.z, bot.heading, bot.radius);
+
+        if (bot.isAirborne) {
+          bot.vy -= 42.0 * subDt;
+          bot.surfaceY += bot.vy * subDt;
+          // Hard physical ceiling: a massive 100-ton desert worm NEVER flies high in the sky!
+          const maxAirY = curRide + bot.radius * 0.90;
+          if (bot.surfaceY > maxAirY) {
+            bot.surfaceY = maxAirY;
+            if (bot.vy > 0) bot.vy *= 0.25;
+          }
+          if (bot.vy <= 0 && bot.surfaceY <= curRide) {
+            const impactPow = Math.min(1.2, Math.abs(bot.vy) / 12.0);
+            bot.surfaceY = curRide;
+            bot.isAirborne = false;
+            bot.vy = Math.max(bot.vy, -6.0);
+            if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 280) {
+              sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 0.90 + impactPow * 0.35, Math.max(1.0, bot.radius / 3.8), 20);
+            }
+          }
+        } else {
+          const targetY = curRide + Math.min(bot.lift, bot.radius * 1.15) - bot.diveDepth;
+          bot.vy += ((targetY - bot.surfaceY) * springK * springK - 2.0 * springK * bot.vy) * subDt;
+          bot.surfaceY += bot.vy * subDt;
+          // Keep non-diving, non-climbing bots tightly seated on the sand contour
+          const maxGroundY = curRide + Math.min(bot.lift, bot.radius * 1.15) + 0.55;
+          if (bot.surfaceY > maxGroundY) {
+            bot.surfaceY = maxGroundY;
+            if (bot.vy > 0) bot.vy = 0;
+          }
+        }
+
+        if (tr.acc >= 1.0) {
+          const rem = tr.acc - 1.0;
+          const frac = stepDist > 1e-6 ? rem / stepDist : 0;
+          tr.acc = rem;
+          pushBotExactPoint(
+            tr,
+            bot.x - stepX * frac,
+            bot.surfaceY + (prevY - bot.surfaceY) * frac,
+            bot.z - stepZ * frac
+          );
+        }
+      }
+      tr.curX = bot.x;
+      tr.curY = bot.surfaceY;
+      tr.curZ = bot.z;
+
+      // Heavy, grounded sand breach when a bot resurfaces from an underground Dive (max ~1.6m arc + sand fountain!)
+      const bHeightRel = bot.surfaceY - sampleBotRideHeight(bot.x, bot.z, bot.heading, bot.radius);
+      if (bHeightRel < -3.0) {
+        bot.belowSand = true;
+      } else if (bot.belowSand && bHeightRel > -1.4) {
+        bot.belowSand = false;
+        bot.isAirborne = true;
+        bot.vy = Math.max(bot.vy, 11.0);
+        if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 320) {
+          sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 1.45, Math.max(1.0, bot.radius / 3.8), 28);
+        }
+      }
+
+      if (bnd.fatal) {
+        killBot(bot);
+        headInstanced.setMatrixAt(bi, ZERO_MAT);
+        continue;
+      }
+
+      // Collect crystals with generous radius-scaled pickup so bots vacuum up crystal seams and visibly grow!
+      const picked = crystals.collectNear(bot.x, bot.z, bot.radius + 8.8);
+      if (picked.gained > 0) {
+        bot.length = Math.min(750, bot.length + picked.gained);
+      }
+      syncBotScale(bot);
+
+      // Seat head lower into the sand so bots plow through dunes instead of hovering like a floating train!
+      bot.y = bot.surfaceY + bot.wormScale * 0.16 + Math.sin(time * 2.4 + bi) * 0.16;
+    }
+
+    // ---- Step 2: Distance-prioritized rendering so closest giant bots (and dying bots!) get full colossal length ----
+    const renderOrder = [];
+    for (let bi = 0; bi < BOT_COUNT; bi++) {
+      const bot = bots[bi];
+      if (!bot.alive && !bot.dying) continue;
+      const camDist = camera ? Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) : 0;
+      renderOrder.push({ bot, bi, camDist });
+    }
+    renderOrder.sort((a, b) => a.camDist - b.camDist);
+
+    let segCursor = 0;
+    let riderCursor = 0;
+    botDustAccum += dt;
+    const emitBotDust = botDustAccum >= 0.04;
+    if (emitBotDust) botDustAccum = 0;
+
+    for (let rIdx = 0; rIdx < renderOrder.length; rIdx++) {
+      const { bot, bi, camDist } = renderOrder[rIdx];
+      if (camDist > 1200) {
+        headInstanced.setMatrixAt(bi, ZERO_MAT);
+        continue;
+      }
+
+      // Generous frustum sphere centered at mid-body so distant bots NEVER pop in/out along the horizon!
+      const bodyLen = bot.segmentCount * bot.segSpacing;
+      sampleTrail(bot.trail, bodyLen * 0.45, tmpPos);
+      cullSphere.center.copy(tmpPos);
+      cullSphere.radius = Math.max(180, bodyLen * 0.85 + 90);
+      const inView = !useFrustum || frustum.intersectsSphere(cullSphere);
+      if (!inView && camDist > 260) {
+        headInstanced.setMatrixAt(bi, ZERO_MAT);
+        continue;
+      }
+
+      const bvx = Math.sin(bot.heading);
+      const bvz = -Math.cos(bot.heading);
+      const hg = getTerrainHeight(bot.x, bot.z);
+      const bAheadG = getTerrainHeight(bot.x + bvx * 3.8, bot.z + bvz * 3.8);
+      const bSlope = (bAheadG - hg) / 3.8;
+      const bPitch = bot.isAirborne
+        ? Math.max(-0.85, Math.min(0.85, bot.vy / Math.max(20, bot.speed)))
+        : (bot.diveDepth > 1.5
+            ? -0.58
+            : (bot.lift > 0.15
+                ? Math.max(-0.68, Math.min(0.68, bot.vy / Math.max(20, bot.speed)))
+                : bSlope * 0.68));
+      tmpFwd.set(bvx, bPitch, bvz).normalize();
+
+      getTerrainNormal(bot.x, bot.z, tmpNormal);
+      tmpUp.copy(tmpNormal).lerp(upVec, bot.isAirborne ? 0.85 : 0.55).normalize();
+      tmpSide.crossVectors(tmpFwd, tmpUp).normalize();
+      tmpUp.crossVectors(tmpSide, tmpFwd).normalize();
+
+      tmpLookMat.makeBasis(tmpSide, tmpUp, tmpFwd.clone().negate());
+      tmpQuat.setFromRotationMatrix(tmpLookMat);
+      botRollQuat.setFromAxisAngle(zAxis, bot.bank * (0.22 + (bot.wantDrift ? 0.22 : 0)));
+      tmpQuat.multiply(botRollQuat);
+      const headDissolve = bot.dying ? Math.max(0, Math.min(1, bot.deathTime / 0.42)) : 0.0;
+      botHeadDissolveArr[bi] = headDissolve;
+      if (headDissolve >= 0.99) {
+        headInstanced.setMatrixAt(bi, ZERO_MAT);
+      } else {
+        tmpPos.set(bot.x, bot.y, bot.z);
+        tmpScale.set(bot.wormScale * 1.12, bot.wormScale * 1.10, bot.wormScale * 1.12);
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+        headInstanced.setMatrixAt(bi, tmpMat);
+      }
+
+      // Render hooded rider standing & leaning into turns behind the head on nearby alive non-diving bots!
+      if (bot.alive && camDist < 310 && bot.diveDepth < 2.2 && riderCursor < 10) {
+        const rDist = bot.segSpacing * 1.85;
+        sampleTrail(bot.trail, rDist, tmpPos);
+        const rFootY = tmpPos.y + bot.wormScale * 0.16 + segTopLocalY * bot.wormScale * 1.06 + 0.10;
+        tmpQuat.setFromAxisAngle(upVec, -bot.heading);
+        botRollQuat.setFromAxisAngle(zAxis, -bot.bank * (0.28 + (bot.wantDrift ? 0.28 : 0)));
+        tmpQuat.multiply(botRollQuat);
+        tmpPos.y = rFootY;
+        tmpScale.setScalar(3.25);
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+        riderInstanced.setMatrixAt(riderCursor++, tmpMat);
+      }
+
+      // Fair distance-tiered budget within 520 slots so ALL 15 bots ALWAYS render simultaneously
+      // (zero slot starvation / pop-in!), while strideRatio preserves 100% of every giant's true physical length!
+      const remainingBots = Math.max(1, renderOrder.length - rIdx);
+      const remainingSlots = Math.max(0, TOTAL_SEG_SLOTS - segCursor);
+      const fairShare = Math.max(14, Math.floor(remainingSlots / remainingBots) + 18);
+      const distCap = camDist < 190 ? 56 : (camDist < 380 ? 32 : 18);
+      const renderSegMax = Math.min(bot.segmentCount, distCap, fairShare);
+      const strideRatio = bot.segmentCount / Math.max(1, renderSegMax);
+      const effSpacing = bot.segSpacing * Math.min(3.2, strideRatio);
+
+      // C1-continuous ground-hugging height helper shared by yCur, yPrev & yNext:
+      // - Keeps diving bots smoothly submerged
+      // - Strictly hugs the dune sand contour so bots NEVER hover over valleys or fly in the sky!
+      const evalBotSpineY = (pt, tNorm, tailTVal, tailScaleVal) => {
+        const localSandH = getTerrainHeight(pt.x, pt.z);
+        const above = pt.y - localSandH;
+        let spineY;
+        if (above > 0) {
+          // Only allow modest breach/climb lift near the front; rear 65% stays firmly grounded on the sand!
+          const settleU = Math.max(0, Math.min(1, (tNorm - 0.18) / 0.42));
+          const settle = settleU * settleU * (3 - 2 * settleU);
+          const maxLift = bot.radius * 0.90 * (1.0 - settle);
+          spineY = localSandH + Math.min(above, maxLift);
+        } else {
+          spineY = pt.y;
+        }
+        // Gentle minimal settling (0.22 * radius) so the tapering tail glides smoothly ALONG the sand (NEVER bends 90 deg vertically like a pipe!)
+        const sinkExtra = tailTVal * tailTVal * bot.radius * 0.22;
+        return spineY + bot.wormScale * tailScaleVal * 0.14 - sinkExtra;
+      };
+
+      // Cumulative arc-length spacing scaled by each ring's taper so sleek tapered tail rings stay 100% interlocked!
+      let curDist = effSpacing * 0.32 + bot.wormScale * 0.04;
+      const denomSeg = Math.max(1, renderSegMax - 1);
+
+      for (let i = 0; i < renderSegMax && segCursor < TOTAL_SEG_SLOTS; i++) {
+        const t = i / denomSeg;
+        const tailT = t > 0.56 ? (t - 0.56) / 0.44 : 0;
+        const tailScale = 1.0 - tailT * tailT * 0.82;
+        const stepNow = effSpacing * (0.24 + 0.76 * tailScale);
+        if (i > 0) curDist += stepNow;
+
+        const tanSpan = Math.max(1.2, stepNow * 0.95);
+        sampleTrail(bot.trail, curDist, tmpPos);
+        sampleTrail(bot.trail, Math.max(0, curDist - tanSpan), tmpPrev);
+        sampleTrail(bot.trail, curDist + tanSpan, tmpNext);
+
+        const tPrev = Math.max(0, (i - 1) / denomSeg);
+        const tNext = Math.min(1, (i + 1) / denomSeg);
+        const tailTPrev = tPrev > 0.56 ? (tPrev - 0.56) / 0.44 : 0;
+        const tailTNext = tNext > 0.56 ? (tNext - 0.56) / 0.44 : 0;
+        const tailScalePrev = 1.0 - tailTPrev * tailTPrev * 0.82;
+        const tailScaleNext = 1.0 - tailTNext * tailTNext * 0.82;
+
+        const waveAmp = (0.24 + (bot.isSurging ? 0.16 : 0)) * (1.0 - tailT * 0.65);
+        const wave = Math.sin(time * 3.4 - i * 0.34 + bi * 1.3) * waveAmp;
+        const yCur = evalBotSpineY(tmpPos, t, tailT, tailScale) + wave;
+        const yPrev = evalBotSpineY(tmpPrev, tPrev, tailTPrev, tailScalePrev);
+        const yNext = evalBotSpineY(tmpNext, tNext, tailTNext, tailScaleNext);
+
+        tmpFwd.set(tmpPrev.x - tmpNext.x, yPrev - yNext, tmpPrev.z - tmpNext.z);
+        if (tmpFwd.lengthSq() < 1e-6) tmpFwd.set(0, 0, -1);
+        else tmpFwd.normalize();
+
+        getTerrainNormal(tmpPos.x, tmpPos.z, tmpNormal);
+        tmpUp.copy(tmpNormal).lerp(upVec, 0.58).normalize();
+        tmpSide.crossVectors(tmpFwd, tmpUp).normalize();
+        tmpUp.crossVectors(tmpSide, tmpFwd).normalize();
+
+        // Organic lateral serpentine slither (zero at i=0 and damped near tail tip so body stays cohesive!)
+        const slitherEnv = Math.min(1, i / 4.5) * (1.0 - t * 0.55);
+        const latSway = Math.sin(time * 3.1 - i * 0.32 + bi * 1.7) * (0.42 + (bot.isSurging ? 0.22 : 0)) * slitherEnv;
+        tmpPos.x += tmpSide.x * latSway;
+        tmpPos.z += tmpSide.z * latSway;
+
+        tmpLookMat.makeBasis(tmpSide, tmpUp, tmpFwd.clone().negate());
+        tmpQuat.setFromRotationMatrix(tmpLookMat);
+        botRollQuat.setFromAxisAngle(zAxis, bot.bank * (0.24 + (bot.wantDrift ? 0.18 : 0)) * Math.exp(-i * 0.06));
+        tmpQuat.multiply(botRollQuat);
+        tmpPos.y = yCur;
+        const pulse = 1.0 + Math.sin(time * 5.0 - i * 0.44 + bi) * (0.036 + (bot.isSurging ? 0.024 : 0));
+        const bs = bot.wormScale * tailScale;
+        // Generous Z overlap (1.18x) keeps adjacent armored plates seamlessly interlocked even on tight drift turns & far LOD!
+        const zStretch = Math.min(3.2, strideRatio) * 1.18;
+        tmpScale.set(bs * 1.12 * pulse, bs * 1.06 * pulse, bs * zStretch);
+        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+
+        const segDissolve = bot.dying
+          ? Math.max(0, Math.min(1, (bot.deathTime - (i / denomSeg) * 1.28) / 0.52))
+          : 0.0;
+
+        // Progressive head-to-tail dust puffs & golden crystals erupting out of the crumbling bot spine!
+        if (bot.dying && i >= bot.deathWaveIdx && segDissolve >= 0.38) {
+          bot.deathWaveIdx = i + 1;
+          if (i % 2 === 0) {
+            if (sandParticles && camDist < 320) {
+              sandParticles.spawnBurst(tmpPos.x, getTerrainHeight(tmpPos.x, tmpPos.z), tmpPos.z, 0.95, Math.max(0.85, bot.radius / 3.8), 10);
+            }
+            crystals.spawnDropped(tmpPos.x, tmpPos.z, bot.deathCrystalVal);
+          }
+        }
+
+        if (segDissolve < 0.99) {
+          segInstanced.setMatrixAt(segCursor, tmpMat);
+          segInstanced.setColorAt(segCursor, bot.tint);
+          botSegDissolveArr[segCursor] = segDissolve;
+          // Hide inner core on the tapered tail tip OR once segment starts cracking with molten gold!
+          if (i < renderSegMax - 4 && tailScale >= 0.55 && segDissolve < 0.16) {
+            tmpScale.set(bs * 0.64 * pulse, bs * 0.60 * pulse, bs * 0.90 * zStretch);
+            tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+            botCoreInstanced.setMatrixAt(segCursor, tmpMat);
+          } else {
+            botCoreInstanced.setMatrixAt(segCursor, ZERO_MAT);
+          }
+          segCursor++;
+        }
+      }
+
+      if (bot.alive && sandParticles && camera && camDist < 290) {
+        sandParticles.emitWorm(1 + bi, dt, time, camera.position, {
+          x: bot.x,
+          z: bot.z,
+          heading: bot.heading,
+          speed: bot.speed,
+          radius: bot.radius,
+          isPlayer: false,
+          surgeFactor: bot.isSurging ? 1.0 : 0.0,
+          driftFactor: bot.wantDrift ? 0.85 : 0.0,
+          bank: bot.bank,
+          isAirborne: bot.isAirborne,
+          diveDepth: bot.diveDepth,
+          lift: bot.lift || 0,
+          sampleTrail: (d, out) => sampleTrail(bot.trail, d, out),
+          activeBodyLen: bot.segmentCount * bot.segSpacing,
+        });
+      } else if (!sandParticles && camDist < 260 && emitBotDust && !bot.isAirborne && bot.diveDepth <= 1.2) {
+        const fx = Math.sin(bot.heading);
+        const fz = -Math.cos(bot.heading);
+        const scaleMul = Math.max(0.95, bot.radius / 3.6);
+        const sd = 2.5 + Math.pow(Math.random(), 1.5) * 26.0;
+        sampleTrail(bot.trail, sd, tmpPos);
+        const sideSign = Math.random() < 0.5 ? -1 : 1;
+        const lat = sideSign * (bot.radius * 1.05 + Math.random() * 2.2 * scaleMul);
+        const bx = tmpPos.x + Math.cos(bot.heading) * lat;
+        const bz = tmpPos.z + Math.sin(bot.heading) * lat;
+        const puffSz = (3.8 + Math.random() * 3.4) * scaleMul;
+        const by = getTerrainHeight(bx, bz) + puffSz * 0.22 + Math.random() * 0.4;
+        botDustSys.spawn(
+          bx, by, bz,
+          -fx * 3.6 + Math.cos(bot.heading) * sideSign * 3.0 + 1.4,
+          0.95 + Math.random() * 1.15,
+          -fz * 3.6 + Math.sin(bot.heading) * sideSign * 3.0 + 0.8,
+          puffSz,
+          1.35 + Math.random() * 0.70
+        );
+      }
+    }
+
+    segInstanced.count = segCursor;
+    botCoreInstanced.count = segCursor;
+    riderInstanced.count = riderCursor;
+    headInstanced.instanceMatrix.needsUpdate = true;
+    segInstanced.instanceMatrix.needsUpdate = true;
+    botCoreInstanced.instanceMatrix.needsUpdate = true;
+    riderInstanced.instanceMatrix.needsUpdate = true;
+    botHeadDissolveAttr.needsUpdate = true;
+    botSegDissolveAttr.needsUpdate = true;
+    if (segInstanced.instanceColor) segInstanced.instanceColor.needsUpdate = true;
+    if (!sandParticles) botDustSys.step(dt, time);
+  }
+
+  function getHeadScreenLabels(camera, width, height) {
+    const labels = [];
+    for (const bot of bots) {
+      if (!bot.alive || bot.diveDepth > 3.0) continue;
+      const dist = Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z);
+      if (dist > 310) continue;
+      screenVec.set(bot.x, bot.y + bot.radius * 1.75 + 2.0, bot.z);
+      screenVec.project(camera);
+      if (screenVec.z < -1 || screenVec.z > 1) continue;
+      const sx = (screenVec.x * 0.5 + 0.5) * width;
+      const sy = (-screenVec.y * 0.5 + 0.5) * height;
+      if (sx < -40 || sx > width + 40 || sy < -20 || sy > height + 20) continue;
+      labels.push({
+        id: bot.id,
+        name: bot.name,
+        length: Math.round(bot.length),
+        x: sx,
+        y: sy,
+        alpha: Math.max(0.25, Math.min(1.0, 1.0 - (dist - 90) / 220)),
+      });
+    }
+    return labels;
+  }
+
+  function resetAll(playerPos) {
+    for (let i = 0; i < bots.length; i++) {
+      const bot = bots[i];
+      const def = BOT_DEFS[i];
+      const sp = findSpawnPos(bot.id, playerPos?.x ?? 0, playerPos?.z ?? 0);
+      bot.x = sp.x;
+      bot.z = sp.z;
+      bot.heading = Math.random() * Math.PI * 2;
+      bot.length = def.startLen;
+      syncBotScale(bot);
+      bot.alive = true;
+      bot.dying = false;
+      bot.deathTime = 0;
+      bot.deathWaveIdx = 0;
+      bot.respawnTimer = 0;
+      bot.isSurging = false;
+      bot.surgeEnergy = 1.0;
+      bot.surgeDropAccum = 0;
+      bot.diveSink = 0;
+      bot.diveDepth = 0;
+      bot.diveTimer = 0;
+      bot.diveCooldown = 2 + Math.random() * 4;
+      seedBotTrail(bot);
+    }
+  }
+
+  function appendCarvePoints(outArr, focusPos, maxPoints = 20) {
+    if (!focusPos) return;
+    const near = [];
+    for (let i = 0; i < bots.length; i++) {
+      const b = bots[i];
+      if (!b.alive) continue;
+      const d2 = (b.x - focusPos.x) ** 2 + (b.z - focusPos.z) ** 2;
+      if (d2 < 260 * 260) near.push({ b, d2 });
+    }
+    near.sort((a, b) => a.d2 - b.d2);
+    const perBot = Math.floor(maxPoints / 2);
+    const p = new THREE.Vector3();
+    for (let k = 0; k < Math.min(2, near.length); k++) {
+      const bot = near[k].b;
+      for (let j = 0; j < perBot; j++) {
+        const s = 3.5 + j * 6.2;
+        sampleTrail(bot.trail, s, p);
+        const tailFade = j > 5 ? Math.max(0, 1.0 - (j - 5) / (perBot - 5)) : 1.0;
+        const depth = 2.05 * tailFade;
+        if (depth > 0.1) outArr.push({ x: p.x, z: p.z, r: bot.radius * 1.18, depth });
+      }
+    }
+  }
+
+  function getDiveWaveNodes(focusPos, maxWorms = 2) {
+    const out = [];
+    if (!focusPos) return out;
+    const diving = [];
+    for (let i = 0; i < bots.length; i++) {
+      const b = bots[i];
+      if (!b.alive) continue;
+      const d = b.diveDepth || 0;
+      if (d <= 0.65) continue;
+      const d2 = (b.x - focusPos.x) ** 2 + (b.z - focusPos.z) ** 2;
+      if (d2 < 280 * 280) diving.push({ b, d2 });
+    }
+    diving.sort((a, b) => a.d2 - b.d2);
+    const p = new THREE.Vector3();
+    for (let k = 0; k < Math.min(maxWorms, diving.length); k++) {
+      const bot = diving[k].b;
+      const t = Math.max(0, Math.min(1, ((bot.diveDepth || 0) - 0.6) / 3.0));
+      const strength = t * t * (3 - 2 * t);
+      const step = bot.radius * 1.55;
+      for (let j = 0; j < 4; j++) {
+        sampleTrail(bot.trail, j * step, p);
+        out.push({
+          x: p.x,
+          z: p.z,
+          r: bot.radius * (2.35 - j * 0.12),
+          s: strength * (1.0 - j * 0.16),
+        });
+      }
+    }
+    return out;
+  }
+
+  return {
+    bots,
+    update,
+    killBot,
+    resetAll,
+    getHeadScreenLabels,
+    appendCarvePoints,
+    getDiveWaveNodes,
+    getVisibleSegmentCount: () => segInstanced.count,
+  };
+}

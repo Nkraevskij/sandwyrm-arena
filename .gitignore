@@ -1,0 +1,17 @@
+# Dependencies
+node_modules/
+
+# Large unoptimized raw source assets (>220 MB, not used at runtime)
+assets/mountain1.glb
+assets/mountain2.glb
+assets/rider.glb
+assets/worm.glb
+assets/rider-animated.fbx
+
+# Dev / OS / temp files
+*.log
+*.blend
+*.blend1
+*.mp4
+.DS_Store
+Thumbs.db

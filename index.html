@@ -1,0 +1,1289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#2a1c11" />
+  <title>Sandwyrm Arena</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      -webkit-touch-callout: none;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+
+    input {
+      -webkit-user-select: text;
+      user-select: text;
+      -webkit-touch-callout: default;
+    }
+
+    button {
+      outline: none;
+      touch-action: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #c8ad86;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+      -webkit-touch-callout: none;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    #game-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+      cursor: crosshair;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    #loading-overlay {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: linear-gradient(180deg, #ede2cf 0%, #d4b890 100%);
+      color: #3a2a1a;
+      font-size: 13px;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      z-index: 40;
+      transition: opacity 0.4s ease;
+    }
+
+    #loading-overlay.hidden {
+      display: flex !important;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* ---- Start & Death Overlays ---- */
+    .overlay-screen {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 25;
+      pointer-events: auto;
+      background: radial-gradient(circle at center, rgba(24, 16, 10, 0.08) 0%, rgba(20, 13, 8, 0.34) 100%);
+    }
+
+    #start-screen {
+      align-items: flex-start;
+      padding-top: 6vh;
+      background: linear-gradient(180deg, rgba(24, 16, 10, 0.28) 0%, rgba(24, 16, 10, 0.04) 55%, rgba(20, 13, 8, 0.22) 100%);
+    }
+
+    .overlay-card {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+      padding: 28px 42px;
+      border-radius: 12px;
+      background: rgba(28, 20, 13, 0.56);
+      border: 1px solid rgba(255, 214, 146, 0.30);
+      backdrop-filter: blur(7px);
+      box-shadow: 0 20px 52px rgba(0, 0, 0, 0.34);
+      min-width: 310px;
+      max-width: 90vw;
+      color: #fff3dc;
+      text-align: center;
+    }
+
+    .game-title {
+      font-size: 40px;
+      font-weight: 800;
+      letter-spacing: 0.11em;
+      text-transform: uppercase;
+      color: #ffe3aa;
+      text-shadow: 0 2px 18px rgba(255, 160, 48, 0.35);
+      line-height: 1.05;
+    }
+
+    .game-subtitle {
+      font-size: 12px;
+      letter-spacing: 0.26em;
+      text-transform: uppercase;
+      color: rgba(255, 232, 195, 0.72);
+      margin-top: -8px;
+    }
+
+    #player-name-input {
+      width: 240px;
+      padding: 12px 16px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 214, 146, 0.42);
+      background: rgba(18, 12, 8, 0.58);
+      color: #fff5e2;
+      font-size: 16px;
+      text-align: center;
+      letter-spacing: 0.04em;
+      outline: none;
+      user-select: text;
+    }
+
+    #player-name-input::placeholder {
+      color: rgba(255, 224, 178, 0.48);
+    }
+
+    #player-name-input:focus {
+      border-color: #ffbe5c;
+      box-shadow: 0 0 0 2px rgba(255, 178, 64, 0.25);
+    }
+
+    .primary-btn {
+      width: 240px;
+      padding: 14px 28px;
+      border: none;
+      border-radius: 7px;
+      background: linear-gradient(180deg, #ffbe55 0%, #e08924 100%);
+      color: #261606;
+      font-size: 17px;
+      font-weight: 800;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      cursor: pointer;
+      box-shadow: 0 8px 24px rgba(224, 137, 36, 0.36);
+      transition: transform 0.12s ease, filter 0.12s ease;
+    }
+
+    .primary-btn:hover {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+    }
+
+    .primary-btn:active {
+      transform: translateY(1px);
+    }
+
+    .death-title {
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #ffcf82;
+    }
+
+    .death-cause {
+      font-size: 13px;
+      color: rgba(255, 226, 185, 0.78);
+      margin-top: -8px;
+    }
+
+    .death-stats {
+      display: flex;
+      gap: 28px;
+      margin: 4px 0 8px;
+    }
+
+    .death-stat {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .death-stat-label {
+      font-size: 11px;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: rgba(255, 226, 185, 0.6);
+    }
+
+    .death-stat-value {
+      font-size: 26px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: #fff2d6;
+    }
+
+    /* ---- In-game HUD ---- */
+    #hud-layer {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+
+    #nameplates-layer {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .bot-nameplate {
+      position: absolute;
+      top: 0;
+      left: 0;
+      padding: 2px 7px;
+      border-radius: 4px;
+      background: rgba(28, 19, 12, 0.56);
+      border: 1px solid rgba(255, 212, 148, 0.28);
+      color: rgba(255, 238, 206, 0.94);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      white-space: nowrap;
+      will-change: transform;
+    }
+
+    /* Floating +1 crystal pickup popups & elimination banner */
+    #popups-layer {
+      position: fixed;
+      inset: 0;
+      overflow: hidden;
+      pointer-events: none;
+      z-index: 15;
+    }
+
+    .pickup-popup {
+      position: absolute;
+      left: 0;
+      top: 0;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      color: #ffe388;
+      text-shadow: 0 2px 10px rgba(255, 145, 24, 0.85), 0 1px 2px rgba(20, 10, 4, 0.9);
+      pointer-events: none;
+      white-space: nowrap;
+      will-change: transform, opacity;
+      animation: floatPickup 0.85s cubic-bezier(0.22, 0.84, 0.36, 1) forwards;
+    }
+
+    @keyframes floatPickup {
+      0% { opacity: 0; transform: translate(-50%, 0) scale(0.75); }
+      18% { opacity: 1; transform: translate(-50%, -14px) scale(1.14); }
+      100% { opacity: 0; transform: translate(-50%, -56px) scale(0.95); }
+    }
+
+    #kill-banner {
+      position: fixed;
+      top: 76px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 20px;
+      border-radius: 7px;
+      background: rgba(34, 21, 10, 0.72);
+      border: 1px solid rgba(255, 200, 92, 0.65);
+      color: #ffe399;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      text-shadow: 0 2px 10px rgba(255, 140, 20, 0.55);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+      backdrop-filter: blur(5px);
+      transition: opacity 0.35s ease, transform 0.35s ease;
+    }
+
+    #kill-banner.hidden-fade {
+      opacity: 0;
+      transform: translateX(-50%) translateY(-8px);
+    }
+
+    /* Dramatic death screen fade-in after explosion orbit */
+    #death-screen {
+      transition: opacity 0.45s ease;
+    }
+
+    /* Top-left Length & Surge */
+    #hud-top-left {
+      position: fixed;
+      top: 16px;
+      left: 16px;
+      padding: 10px 16px;
+      border-radius: 8px;
+      background: rgba(28, 19, 12, 0.52);
+      border: 1px solid rgba(255, 214, 146, 0.26);
+      backdrop-filter: blur(5px);
+      min-width: 148px;
+    }
+
+    .hud-label {
+      font-size: 10px;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: rgba(255, 224, 178, 0.68);
+    }
+
+    #hud-length-value-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 4px;
+      margin-top: 2px;
+    }
+
+    #hud-length-value {
+      font-size: 30px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      color: #ffe3aa;
+      line-height: 1.05;
+    }
+
+    .hud-unit {
+      font-size: 13px;
+      font-weight: 600;
+      color: rgba(255, 224, 178, 0.72);
+    }
+
+    #hud-surge-track {
+      margin-top: 8px;
+      width: 100%;
+      height: 5px;
+      border-radius: 99px;
+      background: rgba(255, 220, 165, 0.16);
+      overflow: hidden;
+    }
+
+    #hud-surge-fill {
+      height: 100%;
+      width: 100%;
+      background: linear-gradient(90deg, #e08d28, #ffcf72);
+      transition: width 0.08s linear;
+    }
+
+    #hud-surge-fill.surging {
+      filter: brightness(1.3);
+      box-shadow: 0 0 10px rgba(255, 190, 80, 0.85);
+    }
+
+    #hud-surge-fill.low {
+      background: #9d5e38;
+    }
+
+    /* Top-right Leaderboard Top-10 */
+    #leaderboard-panel {
+      position: fixed;
+      top: 16px;
+      right: 16px;
+      width: 204px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: rgba(28, 19, 12, 0.54);
+      border: 1px solid rgba(255, 214, 146, 0.26);
+      backdrop-filter: blur(5px);
+      color: #fff0d4;
+    }
+
+    .lb-header {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.18em;
+      text-transform: uppercase;
+      color: rgba(255, 224, 178, 0.72);
+      padding-bottom: 5px;
+      margin-bottom: 4px;
+      border-bottom: 1px solid rgba(255, 214, 146, 0.16);
+    }
+
+    .lb-row {
+      display: grid;
+      grid-template-columns: 22px 1fr 42px;
+      align-items: center;
+      font-size: 12px;
+      line-height: 1.55;
+      color: rgba(255, 236, 206, 0.86);
+    }
+
+    .lb-row.player {
+      color: #ffd57a;
+      font-weight: 700;
+      background: rgba(255, 184, 72, 0.14);
+      border-radius: 3px;
+      padding: 0 3px;
+      margin: 0 -3px;
+    }
+
+    .lb-row.lb-sep {
+      border-top: 1px dashed rgba(255, 214, 146, 0.25);
+      margin-top: 3px;
+      padding-top: 2px;
+    }
+
+    .lb-rank {
+      font-variant-numeric: tabular-nums;
+      opacity: 0.65;
+    }
+
+    .lb-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      padding-right: 4px;
+    }
+
+    .lb-len {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Bottom-right Abilities (Dive / Drift / Surge) */
+    #abilities-bar {
+      position: fixed;
+      right: 170px;
+      bottom: 24px;
+      display: flex;
+      gap: 10px;
+      pointer-events: none;
+    }
+
+    .ability-pill {
+      position: relative;
+      width: 56px;
+      height: 56px;
+      border-radius: 50%;
+      background: rgba(30, 20, 12, 0.56);
+      border: 2px solid rgba(255, 208, 128, 0.42);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      transition: transform 0.12s ease, border-color 0.12s ease, opacity 0.15s ease;
+    }
+
+    .ability-pill .ability-fill {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 100%;
+      background: linear-gradient(180deg, rgba(246, 168, 66, 0.36), rgba(212, 114, 28, 0.52));
+      transition: height 0.08s linear;
+    }
+
+    .ability-pill.active {
+      transform: scale(1.07);
+      border-color: #ffd37a;
+      box-shadow: 0 0 14px rgba(255, 178, 66, 0.55);
+    }
+
+    .ability-pill.locked {
+      opacity: 0.50;
+      border-color: rgba(180, 140, 100, 0.25);
+    }
+
+    .ability-name {
+      position: relative;
+      z-index: 1;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: #fff2d6;
+    }
+
+    .ability-key {
+      position: relative;
+      z-index: 1;
+      font-size: 9px;
+      color: rgba(255, 224, 172, 0.78);
+      margin-top: 2px;
+    }
+
+    /* Bottom-right Minimap */
+    #minimap-wrap {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      width: 140px;
+      height: 140px;
+      border-radius: 50%;
+      pointer-events: none;
+    }
+
+    /* Top-center Sandstorm Warning */
+    #storm-warning {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 18px;
+      border-radius: 6px;
+      background: rgba(140, 62, 16, 0.78);
+      border: 1px solid rgba(255, 198, 112, 0.65);
+      color: #fff2d6;
+      font-size: 13px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      animation: pulseWarn 1.0s ease-in-out infinite;
+    }
+
+    @keyframes pulseWarn {
+      0%, 100% { opacity: 0.85; }
+      50% { opacity: 1.0; }
+    }
+
+    #storm-edge {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      box-shadow: inset 0 0 110px 36px rgba(196, 108, 28, 0.75);
+      transition: opacity 0.12s linear;
+    }
+
+    /* Control hint */
+    #control-hint {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 7px 14px;
+      border-radius: 6px;
+      background: rgba(28, 19, 12, 0.48);
+      border: 1px solid rgba(255, 214, 146, 0.22);
+      color: rgba(255, 236, 204, 0.90);
+      font-size: 12px;
+      letter-spacing: 0.08em;
+      white-space: nowrap;
+      transition: opacity 0.8s ease;
+    }
+
+    #control-hint.fade-out {
+      opacity: 0;
+    }
+
+    /* ---- Mobile Touch Controls & Quick Utility Bar (Camera + Audio + Fullscreen) ---- */
+    #top-quick-bar {
+      position: fixed;
+      top: calc(102px + env(safe-area-inset-top, 0px));
+      left: calc(16px + env(safe-area-inset-left, 0px));
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      pointer-events: auto;
+      z-index: 22;
+    }
+
+    .quick-icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 214, 146, 0.34);
+      background: rgba(28, 19, 12, 0.58);
+      color: #ffe6b8;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+    }
+
+    .quick-icon-btn svg {
+      width: 18px;
+      height: 18px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.9;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .quick-icon-btn:hover,
+    .quick-icon-btn.active {
+      border-color: rgba(255, 192, 86, 0.88);
+      background: rgba(68, 42, 16, 0.78);
+      color: #fff3d4;
+    }
+
+    .quick-icon-btn:active {
+      transform: scale(0.94);
+    }
+
+    .secondary-btn {
+      width: 240px;
+      padding: 10px 18px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 214, 146, 0.42);
+      background: rgba(28, 19, 12, 0.56);
+      color: #ffe8bc;
+      font-size: 12px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: border-color 0.14s ease, background 0.14s ease;
+    }
+
+    .secondary-btn:hover {
+      border-color: rgba(255, 196, 92, 0.85);
+      background: rgba(52, 34, 18, 0.76);
+    }
+
+    #fs-toast {
+      position: fixed;
+      bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+      left: 50%;
+      transform: translateX(-50%);
+      padding: 8px 16px;
+      border-radius: 7px;
+      background: rgba(24, 16, 10, 0.86);
+      border: 1px solid rgba(255, 206, 122, 0.48);
+      color: #ffe8ba;
+      font-size: 12px;
+      letter-spacing: 0.04em;
+      z-index: 50;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      white-space: nowrap;
+      max-width: 92vw;
+      text-align: center;
+    }
+
+    #fs-toast.show {
+      opacity: 1;
+    }
+
+    /* Mobile Left Horizontal Steer Slider Pill */
+    #touch-steer-pill {
+      display: none;
+      position: fixed;
+      left: calc(20px + env(safe-area-inset-left, 0px));
+      bottom: calc(22px + env(safe-area-inset-bottom, 0px));
+      width: 184px;
+      height: 66px;
+      border-radius: 999px;
+      background: rgba(28, 20, 14, 0.46);
+      border: 1.5px solid rgba(255, 224, 178, 0.34);
+      backdrop-filter: blur(6px);
+      pointer-events: auto;
+      touch-action: none;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 22px;
+      z-index: 20;
+    }
+
+    .steer-arrow {
+      font-size: 20px;
+      font-weight: 700;
+      color: rgba(255, 232, 194, 0.48);
+      transition: color 0.1s ease, transform 0.1s ease;
+      pointer-events: none;
+    }
+
+    #touch-steer-pill.steer-left .steer-arrow.left,
+    #touch-steer-pill.steer-right .steer-arrow.right {
+      color: #ffcf72;
+      transform: scale(1.18);
+    }
+
+    #touch-steer-knob {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      transform: translate(-50%, -50%);
+      border: 2px solid rgba(255, 230, 186, 0.85);
+      background: radial-gradient(circle at 35% 30%, rgba(255, 228, 178, 0.28), rgba(34, 22, 12, 0.42));
+      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      pointer-events: none;
+      will-change: transform;
+    }
+
+    #touch-steer-pill.active #touch-steer-knob {
+      border-color: #ffbe52;
+      box-shadow: 0 0 18px rgba(255, 178, 56, 0.45);
+    }
+
+    /* Mobile Right Action Cluster: Dive + Surge Circles & Split [↶ Drift | ↷ Drift] Pill */
+    #mobile-actions {
+      display: none;
+      position: fixed;
+      right: calc(18px + env(safe-area-inset-right, 0px));
+      bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 11px;
+      pointer-events: none;
+      z-index: 20;
+    }
+
+    .mobile-action-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      pointer-events: none;
+    }
+
+    .touch-circle-btn {
+      --charge: 100%;
+      position: relative;
+      width: 72px;
+      height: 72px;
+      border-radius: 50%;
+      border: none;
+      padding: 3.5px;
+      background: conic-gradient(#f59638 var(--charge), rgba(255, 224, 175, 0.20) 0);
+      pointer-events: auto;
+      touch-action: none;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+      transition: transform 0.08s ease, opacity 0.15s ease;
+    }
+
+    .touch-circle-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 50%;
+      background: rgba(34, 22, 13, 0.86);
+      color: #fff2d8;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.04em;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+    }
+
+    .touch-circle-btn.active {
+      transform: scale(0.94);
+    }
+
+    .touch-circle-btn.active .touch-circle-inner {
+      background: rgba(226, 132, 32, 0.92);
+      color: #211205;
+    }
+
+    .touch-circle-btn.locked {
+      opacity: 0.52;
+    }
+
+    #mobile-drift-pill {
+      --charge: 100%;
+      position: relative;
+      width: 158px;
+      height: 58px;
+      border-radius: 999px;
+      padding: 3.5px;
+      background: linear-gradient(90deg, #f59638 var(--charge), rgba(255, 224, 175, 0.22) var(--charge));
+      pointer-events: auto;
+      touch-action: none;
+      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+      transition: opacity 0.15s ease;
+    }
+
+    #mobile-drift-pill.locked {
+      opacity: 0.52;
+    }
+
+    .drift-split-inner {
+      width: 100%;
+      height: 100%;
+      border-radius: 999px;
+      background: rgba(34, 22, 13, 0.88);
+      display: flex;
+      overflow: hidden;
+    }
+
+    .drift-half {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      color: #fff2d8;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      pointer-events: none;
+      transition: background 0.08s ease, color 0.08s ease;
+    }
+
+    .drift-half:first-child {
+      border-right: 1px solid rgba(255, 214, 146, 0.28);
+    }
+
+    .drift-half svg {
+      width: 17px;
+      height: 17px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 2.2;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    #mobile-drift-pill.drift-left .drift-half.left,
+    #mobile-drift-pill.drift-right .drift-half.right {
+      background: rgba(235, 142, 38, 0.90);
+      color: #211205;
+    }
+
+    @media (pointer: coarse), (max-width: 820px), (max-height: 500px) {
+      #touch-steer-pill {
+        display: flex;
+      }
+      #mobile-actions {
+        display: flex;
+      }
+      #abilities-bar,
+      #control-hint,
+      #minimap-wrap,
+      #bottom-left-bar {
+        display: none !important;
+      }
+      #hud-top-left {
+        top: calc(10px + env(safe-area-inset-top, 0px));
+        left: calc(12px + env(safe-area-inset-left, 0px));
+        padding: 6px 12px;
+        min-width: 108px;
+      }
+      #hud-length-value {
+        font-size: 22px;
+      }
+      #top-quick-bar {
+        top: calc(74px + env(safe-area-inset-top, 0px));
+        left: calc(12px + env(safe-area-inset-left, 0px));
+      }
+      #leaderboard-panel {
+        top: calc(10px + env(safe-area-inset-top, 0px));
+        right: calc(12px + env(safe-area-inset-right, 0px));
+        width: 146px;
+        padding: 7px 9px;
+        font-size: 10px;
+      }
+      #leaderboard-list .lb-row:nth-child(n+5):not(.player) {
+        display: none;
+      }
+      #audio-menu-panel {
+        left: calc(12px + env(safe-area-inset-left, 0px));
+        top: calc(118px + env(safe-area-inset-top, 0px));
+        bottom: auto;
+      }
+      #start-screen {
+        align-items: center;
+        padding-top: 0;
+      }
+      .overlay-card {
+        padding: 18px 26px;
+        gap: 10px;
+      }
+      .game-title {
+        font-size: 28px;
+      }
+    }
+
+    @media (max-width: 520px) and (orientation: portrait) {
+      #touch-steer-pill {
+        width: 158px;
+        height: 60px;
+      }
+      .touch-circle-btn {
+        width: 64px;
+        height: 64px;
+      }
+      #mobile-drift-pill {
+        width: 142px;
+        height: 54px;
+      }
+    }
+
+    /* Bottom-left persistent live stats badge + mute button */
+    #bottom-left-bar {
+      position: fixed;
+      left: 14px;
+      bottom: 14px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      z-index: 30;
+    }
+
+    #view-badge {
+      padding: 5px 10px;
+      font-size: 11px;
+      letter-spacing: 0.10em;
+      text-transform: uppercase;
+      color: rgba(255, 238, 208, 0.90);
+      background: rgba(28, 19, 12, 0.52);
+      border: 1px solid rgba(255, 215, 155, 0.25);
+      border-radius: 5px;
+      pointer-events: none;
+      backdrop-filter: blur(4px);
+      font-variant-numeric: tabular-nums;
+    }
+
+    #mute-btn,
+    #audio-menu-btn {
+      padding: 5px 10px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.10em;
+      text-transform: uppercase;
+      color: rgba(255, 238, 208, 0.88);
+      background: rgba(28, 19, 12, 0.56);
+      border: 1px solid rgba(255, 215, 155, 0.28);
+      border-radius: 5px;
+      cursor: pointer;
+      backdrop-filter: blur(5px);
+      transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+    }
+
+    #mute-btn:hover,
+    #audio-menu-btn:hover,
+    #audio-menu-btn.open {
+      border-color: rgba(255, 206, 120, 0.72);
+      color: #ffe8b8;
+      background: rgba(46, 30, 16, 0.72);
+    }
+
+    /* Floating Desert-Glass Audio Settings Panel */
+    #audio-menu-panel {
+      position: fixed;
+      left: 14px;
+      bottom: 50px;
+      width: 248px;
+      padding: 13px 15px 14px;
+      border-radius: 10px;
+      background: rgba(26, 18, 12, 0.80);
+      border: 1px solid rgba(255, 210, 138, 0.34);
+      backdrop-filter: blur(10px);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42);
+      color: #fff2d8;
+      z-index: 35;
+      pointer-events: auto;
+    }
+
+    .audio-panel-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 11px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid rgba(255, 214, 146, 0.16);
+    }
+
+    .audio-panel-title {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #ffd996;
+    }
+
+    #audio-close-btn {
+      width: 22px;
+      height: 22px;
+      border: none;
+      border-radius: 4px;
+      background: rgba(255, 224, 175, 0.08);
+      color: rgba(255, 232, 194, 0.80);
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #audio-close-btn:hover {
+      background: rgba(255, 206, 120, 0.22);
+      color: #fff5e0;
+    }
+
+    .audio-row {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      margin-bottom: 11px;
+    }
+
+    .audio-row:last-child {
+      margin-bottom: 0;
+    }
+
+    .audio-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .audio-label {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.10em;
+      text-transform: uppercase;
+      color: rgba(255, 236, 204, 0.90);
+    }
+
+    .audio-row-right {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .audio-pct {
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: rgba(255, 222, 168, 0.82);
+      min-width: 30px;
+      text-align: right;
+    }
+
+    .audio-mini-toggle {
+      padding: 2px 7px;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.10em;
+      text-transform: uppercase;
+      border-radius: 4px;
+      border: 1px solid rgba(255, 208, 128, 0.42);
+      background: rgba(236, 162, 54, 0.22);
+      color: #ffe3a8;
+      cursor: pointer;
+    }
+
+    .audio-mini-toggle.muted {
+      border-color: rgba(255, 215, 155, 0.20);
+      background: rgba(255, 255, 255, 0.06);
+      color: rgba(255, 226, 184, 0.48);
+    }
+
+    .audio-slider {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(255, 224, 175, 0.18);
+      outline: none;
+      cursor: pointer;
+    }
+
+    .audio-slider::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: linear-gradient(180deg, #ffe29f 0%, #e08d28 100%);
+      border: 1px solid rgba(40, 22, 8, 0.65);
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+    }
+
+    .audio-slider::-moz-range-thumb {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: linear-gradient(180deg, #ffe29f 0%, #e08d28 100%);
+      border: 1px solid rgba(40, 22, 8, 0.65);
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+      cursor: pointer;
+    }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/three.module.js",
+      "three/addons/": "./vendor/three/addons/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <div id="loading-overlay">Loading Sandwyrm Arena&hellip;</div>
+
+  <!-- Start Screen -->
+  <div id="start-screen" class="overlay-screen hidden">
+    <div class="overlay-card">
+      <div class="game-title">Sandwyrm<br/>Arena</div>
+      <div class="game-subtitle">Ride &middot; Collect &middot; Survive</div>
+      <input id="player-name-input" type="text" maxlength="16" placeholder="Your name" value="Rider" autocomplete="off" />
+      <button id="play-btn" class="primary-btn">Play</button>
+      <button id="start-fs-btn" class="secondary-btn" type="button">Fullscreen</button>
+    </div>
+  </div>
+
+  <!-- Active HUD -->
+  <div id="hud-layer" class="hidden">
+    <div id="storm-edge"></div>
+    <div id="nameplates-layer"></div>
+    <div id="popups-layer"></div>
+    <div id="kill-banner" class="hidden-fade"></div>
+
+    <div id="hud-top-left">
+      <div class="hud-label">Length</div>
+      <div id="hud-length-value-wrap">
+        <span id="hud-length-value">100</span>
+        <span class="hud-unit">m</span>
+      </div>
+      <div id="hud-surge-track">
+        <div id="hud-surge-fill"></div>
+      </div>
+    </div>
+
+    <!-- Quick Utility Bar: Audio Settings, Camera Toggle, Fullscreen -->
+    <div id="top-quick-bar">
+      <button id="quick-audio-btn" class="quick-icon-btn" type="button" title="Audio Settings" aria-label="Audio Settings">
+        <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2"/></svg>
+      </button>
+      <button id="quick-cam-btn" class="quick-icon-btn" type="button" title="Switch Camera (C)" aria-label="Switch Camera">
+        <svg viewBox="0 0 24 24"><rect x="2" y="7" width="14" height="10" rx="2"/><polygon points="16,10 22,7 22,17 16,14"/></svg>
+      </button>
+      <button id="quick-fs-btn" class="quick-icon-btn" type="button" title="Fullscreen" aria-label="Toggle Fullscreen">
+        <svg viewBox="0 0 24 24"><polyline points="4 9 4 4 9 4"/><polyline points="20 9 20 4 15 4"/><polyline points="4 15 4 20 9 20"/><polyline points="20 15 20 20 15 20"/></svg>
+      </button>
+    </div>
+
+    <div id="leaderboard-panel">
+      <div class="lb-header">Leaderboard &middot; Top 10</div>
+      <div id="leaderboard-list"></div>
+    </div>
+
+    <div id="storm-warning" class="hidden">Sandstorm Ahead &mdash; Turn Back</div>
+    <div id="control-hint">A-D / Arrows Steer &middot; Space Surge (Jump Crests) &middot; Shift Drift &middot; S Dive &middot; C Camera</div>
+
+    <div id="abilities-bar">
+      <div id="ab-dive" class="ability-pill">
+        <div class="ability-fill"></div>
+        <span class="ability-name">Dive</span>
+        <span class="ability-key">S</span>
+      </div>
+      <div id="ab-drift" class="ability-pill">
+        <div class="ability-fill"></div>
+        <span class="ability-name">Drift</span>
+        <span class="ability-key">Shift</span>
+      </div>
+      <div id="ab-surge" class="ability-pill">
+        <div class="ability-fill"></div>
+        <span class="ability-name">Surge</span>
+        <span class="ability-key">Space</span>
+      </div>
+    </div>
+
+    <!-- Mobile Touch Controls: Left Steer Slider Pill + Right Dive/Surge/Split-Drift Cluster -->
+    <div id="touch-steer-pill" aria-label="Steer Slider">
+      <span class="steer-arrow left">&lsaquo;</span>
+      <div id="touch-steer-knob"></div>
+      <span class="steer-arrow right">&rsaquo;</span>
+    </div>
+
+    <div id="mobile-actions">
+      <div class="mobile-action-row">
+        <button id="mobile-dive-btn" class="touch-circle-btn" type="button">
+          <span class="touch-circle-inner">Dive</span>
+        </button>
+        <button id="mobile-surge-btn" class="touch-circle-btn" type="button">
+          <span class="touch-circle-inner">Surge</span>
+        </button>
+      </div>
+      <div id="mobile-drift-pill" role="group" aria-label="Drift Left or Right">
+        <div class="drift-split-inner">
+          <div class="drift-half left">
+            <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+            <span>Drift</span>
+          </div>
+          <div class="drift-half right">
+            <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+            <span>Drift</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="fs-toast"></div>
+
+    <div id="minimap-wrap">
+      <canvas id="minimap-canvas" width="140" height="140"></canvas>
+    </div>
+  </div>
+
+  <!-- Death Screen -->
+  <div id="death-screen" class="overlay-screen hidden">
+    <div class="overlay-card">
+      <div class="death-title">Defeated</div>
+      <div id="death-cause" class="death-cause">Eliminated</div>
+      <div class="death-stats">
+        <div class="death-stat">
+          <span class="death-stat-label">Length</span>
+          <span id="death-length" class="death-stat-value">0 m</span>
+        </div>
+        <div class="death-stat">
+          <span class="death-stat-label">Rank</span>
+          <span id="death-rank" class="death-stat-value">#1 / 12</span>
+        </div>
+      </div>
+      <button id="play-again-btn" class="primary-btn">Play Again</button>
+    </div>
+  </div>
+
+  <!-- Floating Audio Settings Menu -->
+  <div id="audio-menu-panel" class="hidden" role="dialog" aria-label="Audio Settings">
+    <div class="audio-panel-header">
+      <span class="audio-panel-title">Audio Settings</span>
+      <button id="audio-close-btn" type="button" aria-label="Close">&times;</button>
+    </div>
+    <div class="audio-row">
+      <div class="audio-row-top">
+        <span class="audio-label">Music</span>
+        <div class="audio-row-right">
+          <button id="music-toggle-btn" class="audio-mini-toggle" type="button">ON</button>
+          <span id="music-vol-pct" class="audio-pct">55%</span>
+        </div>
+      </div>
+      <input id="music-vol-slider" class="audio-slider" type="range" min="0" max="100" value="55" />
+    </div>
+    <div class="audio-row">
+      <div class="audio-row-top">
+        <span class="audio-label">Sound FX</span>
+        <div class="audio-row-right">
+          <button id="sfx-toggle-btn" class="audio-mini-toggle" type="button">ON</button>
+          <span id="sfx-vol-pct" class="audio-pct">75%</span>
+        </div>
+      </div>
+      <input id="sfx-vol-slider" class="audio-slider" type="range" min="0" max="100" value="75" />
+    </div>
+  </div>
+
+  <!-- Persistent Corner Stats + Audio Menu & Quick Mute -->
+  <div id="bottom-left-bar">
+    <div id="view-badge">60 FPS &middot; -- tris &middot; -- calls</div>
+    <button id="audio-menu-btn" type="button">Audio</button>
+    <button id="mute-btn" type="button">Sound On</button>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

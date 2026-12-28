@@ -1,0 +1,773 @@
+import * as THREE from 'three';
+import { getTerrainHeight, SUN_DIR } from './terrain.js';
+import { createNormalPuffTexture } from '../entities/sandwyrm.js';
+
+/**
+ * Unified Cinema-Grade Desert Sand Scatter, Ballistic Spray Curtain & Windblown Crest System
+ * (1 single InstancedBufferGeometry draw call for Player + all nearby Bots + Windblown Dune Crests!):
+ * - 960 depth-sorted volumetric puffs & velocity-stretched heavy falling sand sheets (pull + gravity)
+ * - 1600 velocity-stretched razor-fine ballistic sand grains & sunlit quartz glints
+ * - Samples baked dune shadows (uHeightTex.a) so sand in dune shadows turns rich dark umber,
+ *   while sunlit spray glows warm golden-amber with forward backlit scatter!
+ * - Premultiplied alpha blending handles volumetric clouds AND additive quartz glints in 1 pass.
+ */
+export function createDesertSandParticles(scene, terrain) {
+  const MAX_PUFFS = 960;
+  const MAX_GRAINS = 1600;
+  const TOTAL = MAX_PUFFS + MAX_GRAINS;
+  const DESERT_L = terrain.tileSize || 1200.0;
+
+  const puffTex = createNormalPuffTexture();
+
+  // Base quad (-1..+1)
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.setAttribute(
+    'position',
+    new THREE.BufferAttribute(new Float32Array([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0]), 3)
+  );
+  geo.setIndex([0, 1, 2, 0, 2, 3]);
+
+  const aP = new THREE.InstancedBufferAttribute(new Float32Array(TOTAL * 4), 4).setUsage(THREE.DynamicDrawUsage);
+  const aC = new THREE.InstancedBufferAttribute(new Float32Array(TOTAL * 4), 4).setUsage(THREE.DynamicDrawUsage);
+  const aV = new THREE.InstancedBufferAttribute(new Float32Array(TOTAL * 4), 4).setUsage(THREE.DynamicDrawUsage);
+  geo.setAttribute('aP', aP);
+  geo.setAttribute('aC', aC);
+  geo.setAttribute('aV', aV);
+  geo.instanceCount = 0;
+
+  const uniforms = {
+    uPuff: { value: puffTex },
+    uHeightTex: { value: terrain.heightTex },
+    uRippleTex: { value: terrain.rippleNormalTex },
+    uSunDir: { value: SUN_DIR.clone().normalize() },
+    uCamPos: { value: new THREE.Vector3() },
+    uTime: { value: 0 },
+    uFogDensity: { value: 0.00195 },
+    uStorm: { value: 0.0 },
+  };
+
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    blending: THREE.CustomBlending,
+    blendEquation: THREE.AddEquation,
+    blendSrc: THREE.OneFactor,
+    blendDst: THREE.OneMinusSrcAlphaFactor,
+    blendSrcAlpha: THREE.OneFactor,
+    blendDstAlpha: THREE.OneMinusSrcAlphaFactor,
+    uniforms,
+    vertexShader: /* glsl */ `
+      uniform vec3 uSunDir;
+      attribute vec4 aP; // xyz = world pos, w = radius/width
+      attribute vec4 aC; // x = alpha, y = rot/seed, z = tileId + pull(fract), w = kind (0=puff, 0.15=dense sheet, 1=grain, 2=spark)
+      attribute vec4 aV; // xyz = relative velocity, w = normalized age (0..1)
+      varying vec2 vU;
+      varying vec4 vC;
+      varying vec3 vW;
+      varying vec3 vL;
+      varying float vZ;
+      varying float vAge;
+
+      void main() {
+        vec4 c = viewMatrix * vec4(aP.xyz, 1.0);
+        vec2 q = position.xy;
+        vC = aC;
+        vAge = aV.w;
+        vL = vec3(0.0, 0.5, 0.86);
+
+        vec3 fly = (viewMatrix * vec4(aV.xyz, 0.0)).xyz;
+        if (aC.w > 0.5) {
+          // Ultra-fine ballistic velocity-stretched desert sand grain or quartz glint
+          vec2 dir = fly.xy * 0.011;
+          float len = length(dir) + 1e-4;
+          float w = max(aP.w * 0.62, -c.z * 0.00062);
+          dir /= len;
+          float streak = min(len, w * 3.4);
+          c.xy += dir * q.y * (w + streak) + vec2(-dir.y, dir.x) * q.x * w;
+          vU = q;
+        } else {
+          // Volumetric puff or velocity-stretched falling sand curtain (pull = fract(aC.z))
+          float ang = aC.y;
+          float pull = fract(aC.z);
+          float sp = length(fly.xy);
+          vec2 s2 = q * aP.w;
+          if (pull > 0.01 && sp > 0.5) {
+            ang = atan(-fly.y, fly.x);
+            s2 *= vec2(1.0 + pull * min(sp * 0.075, 0.85), 1.0 - pull * 0.18);
+          }
+          float s = sin(ang);
+          float k = cos(ang);
+          mat2 m = mat2(k, -s, s, k);
+          c.xy += m * s2;
+
+          // Exact 3D view-space sun vector in sprite plane (sculptural backlit golden rims + dark undersides!)
+          vec3 sunV = (viewMatrix * vec4(uSunDir, 0.0)).xyz;
+          vL = normalize(vec3(sunV.xy * m, sunV.z));
+
+          float tile = floor(aC.z);
+          vU = (q * 0.5 + 0.5 + vec2(mod(tile, 2.0), floor(tile * 0.5))) * 0.5;
+        }
+
+        vZ = -c.z;
+        vW = aP.xyz;
+        gl_Position = projectionMatrix * c;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uPuff;
+      uniform sampler2D uHeightTex;
+      uniform sampler2D uRippleTex;
+      uniform vec3 uSunDir;
+      uniform vec3 uCamPos;
+      uniform float uTime;
+      uniform float uFogDensity;
+      uniform float uStorm;
+
+      varying vec2 vU;
+      varying vec4 vC;
+      varying vec3 vW;
+      varying vec3 vL;
+      varying float vZ;
+      varying float vAge;
+
+      const float DESERT_L = ${DESERT_L.toFixed(1)};
+
+      vec3 desertHaze(vec3 v, vec3 sunD) {
+        float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), sunD), 0.0);
+        vec3 c = mix(vec3(0.24, 0.145, 0.088), vec3(0.46, 0.285, 0.165), smoothstep(-0.7, 0.8, -v.z));
+        c *= 0.86 + 0.26 * exp(-max(v.y, 0.0) * 8.0);
+        c += vec3(0.76, 0.46, 0.22) * pow(s, 6.0) * 0.32 + vec3(0.95, 0.66, 0.36) * pow(s, 40.0) * 0.16;
+        return mix(c, vec3(0.125, 0.052, 0.020) * (0.8 + 1.3 * s), uStorm * 0.93);
+      }
+
+      vec3 applyFog(vec3 col, vec3 wPos, vec3 vDir) {
+        float d = length(wPos - uCamPos);
+        float low = exp(-max(wPos.y - 2.0, 0.0) * 0.075);
+        float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.46, 1.18, low) * (1.0 + uStorm * 7.0), 1.48));
+        return mix(col, desertHaze(vDir, uSunDir), clamp(fogAmt, 0.0, 0.94));
+      }
+
+      void main() {
+        vec3 vDir = normalize(vW - uCamPos);
+        float toSun = max(dot(vDir, uSunDir), 0.0);
+        float fs = pow(toSun, 3.0);
+        float duneSh = mix(0.34, 1.0, texture2D(uHeightTex, vW.xz / DESERT_L).a);
+
+        // ---- Ballistic Razor-Fine Sand Grains & Sunlit Quartz Sparks ----
+        if (vC.w > 0.5) {
+          float r = length(vU);
+          if (r > 1.0) discard;
+          float a = smoothstep(1.0, 0.18, r) * vC.x * smoothstep(0.25, 1.4, vZ);
+          if (a < 0.005) discard;
+          if (vC.w > 1.5) {
+            // Pure additive sunlit quartz sparkle (alpha = 0 in premultiplied blending!)
+            float twk = 0.55 + 0.45 * sin(uTime * 31.0 + vC.y * 40.0);
+            vec3 spk = vec3(4.2, 2.0, 0.55) * a * twk * duneSh * exp(-vZ * uFogDensity * 0.7);
+            gl_FragColor = vec4(spk, 0.0);
+            return;
+          }
+          // Warm sandy-amber micro-grain shaded by dune shadows (fine dust, never loud white dashes!)
+          vec3 gCol = mix(vec3(0.46, 0.25, 0.12), vec3(1.12, 0.68, 0.34), clamp(fs * 0.80 + 0.32, 0.0, 1.0)) * duneSh;
+          gCol = applyFog(gCol, vW, vDir);
+          gl_FragColor = vec4(gCol * a, a);
+          return;
+        }
+
+        // ---- Volumetric Normal-Shaded Fine Desert Sand Powder & Soft Falling Sand Sheets ----
+        vec4 t = texture2D(uPuff, vU);
+        float body = t.r;
+
+        // Higher-frequency powdery wind erosion (silky desert dust, zero coarse water-splash clumps!)
+        float n = texture2D(uRippleTex, vU * 1.15 + vec2(vC.y * 0.31, vC.y * 0.17 - uTime * 0.018)).a;
+        body *= smoothstep(-0.08, 0.48, body + 0.24 - vAge * 0.88 * (1.35 - n) - (0.62 - n) * 0.48);
+
+        // Soft bottom contact fade so clouds melt seamlessly into dune slopes
+        vec2 localUv = fract(vU * 2.0);
+        float groundFade = smoothstep(0.0, 0.20, localUv.y);
+        float a = body * groundFade * vC.x * smoothstep(1.0, 6.5, vZ);
+        if (a < 0.003) discard;
+
+        // 3D normal-wrapped sunlit volume + dune shadow integration (NEVER glowing pale in shadow!)
+        vec3 N = vec3(t.ba * 2.0 - 1.0, 0.0);
+        N.z = sqrt(max(1.0 - dot(N.xy, N.xy), 0.05));
+        float wrap = clamp(dot(normalize(N), vL) * 0.5 + 0.5, 0.0, 1.0);
+        float lit = mix(0.18, 1.0, wrap * wrap) * (0.52 + 0.48 * t.g) * duneSh;
+
+        vec3 col = mix(vec3(0.22, 0.11, 0.055), vec3(1.06, 0.58, 0.27), lit);
+        // Warm golden backlit forward-scatter through thin sunlit sand veil edges
+        col += vec3(0.95, 0.58, 0.28) * fs * duneSh * (0.18 + 0.82 * (1.0 - body)) * (0.35 + 0.65 * t.g);
+
+        // Dense heavy thrown-up sand curtain variant (vC.w ~ 0.15): soft powdery golden veil, rich shadow undersides!
+        if (vC.w > 0.10 && vC.w < 0.22) {
+          vec3 curtainCol = mix(vec3(0.26, 0.13, 0.058), vec3(1.36, 0.78, 0.38), smoothstep(0.24, 0.92, wrap * (0.45 + 0.55 * t.g)) * duneSh);
+          col = mix(col, curtainCol, 0.65);
+          a = 1.0 - pow(1.0 - min(a, 1.0), 1.35);
+        }
+
+        col = applyFog(col, vW, vDir);
+        gl_FragColor = vec4(col * a, a);
+      }
+    `,
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 2;
+  scene.add(mesh);
+
+  // ---- Flat Struct-of-Arrays Particle Pool (zero GC per frame!) ----
+  const px = new Float32Array(TOTAL);
+  const py = new Float32Array(TOTAL);
+  const pz = new Float32Array(TOTAL);
+  const vx = new Float32Array(TOTAL);
+  const vy = new Float32Array(TOTAL);
+  const vz = new Float32Array(TOTAL);
+  const age = new Float32Array(TOTAL);
+  const life = new Float32Array(TOTAL);
+  const size0 = new Float32Array(TOTAL);
+  const grow = new Float32Array(TOTAL);
+  const alpha0 = new Float32Array(TOTAL);
+  const rot0 = new Float32Array(TOTAL);
+  const tileId = new Uint8Array(TOTAL);
+  const kindArr = new Float32Array(TOTAL); // puffs: 0=dust, 0.5=dense curtain; grains: 0=sand, 1=spark
+  const gravArr = new Float32Array(TOTAL); // puffs: 0=buoyant, 13-15=heavy falling sand curtain
+  const pullArr = new Float32Array(TOTAL); // puffs: 0=round, 0.6-0.9=velocity-stretched streak curtain
+  const camRel = new Float32Array(TOTAL);  // grains: camera-motion stretch weight
+
+  const distSq = new Float32Array(TOTAL);
+  const sortBuf = new Float64Array(MAX_PUFFS);
+
+  let puffCursor = 0;
+  let grainCursor = 0;
+
+  const rnd = (a = 1, b = undefined) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a));
+  const smoothstep = (e0, e1, v) => {
+    const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
+    return t * t * (3 - 2 * t);
+  };
+
+  function spawnPuff(x, y, z, u, v, w, sz, g, lifeSec, a, kind = 0, grav = 0, pull = 0) {
+    const i = puffCursor;
+    puffCursor = (puffCursor + 1) % MAX_PUFFS;
+    px[i] = x;
+    py[i] = y;
+    pz[i] = z;
+    vx[i] = u;
+    vy[i] = v;
+    vz[i] = w;
+    size0[i] = sz;
+    grow[i] = g;
+    age[i] = 0;
+    life[i] = lifeSec;
+    alpha0[i] = a;
+    rot0[i] = Math.random() * Math.PI * 2;
+    tileId[i] = Math.floor(Math.random() * 4);
+    kindArr[i] = kind;
+    gravArr[i] = grav;
+    pullArr[i] = Math.min(0.95, Math.max(0, pull));
+  }
+
+  function spawnGrain(x, y, z, u, v, w, sz, lifeSec, isSpark = 0, camStretch = 0.65) {
+    const i = MAX_PUFFS + grainCursor;
+    grainCursor = (grainCursor + 1) % MAX_GRAINS;
+    px[i] = x;
+    py[i] = y;
+    pz[i] = z;
+    vx[i] = u;
+    vy[i] = v;
+    vz[i] = w;
+    size0[i] = sz;
+    age[i] = 0;
+    life[i] = lifeSec;
+    alpha0[i] = 1;
+    rot0[i] = Math.random();
+    kindArr[i] = isSpark;
+    camRel[i] = camStretch;
+  }
+
+  // Per-worm emission accumulators (slot 0 = player, 1..15 = bots)
+  const dustAcc = new Float32Array(16);
+  const grainAcc = new Float32Array(16);
+  const diveAcc = new Float32Array(16);
+  const wakeAcc = new Float32Array(16);
+  const roosterAcc = new Float32Array(16);
+  const tmpPt = new THREE.Vector3();
+
+  /**
+   * Emits exact Arrakeen-style continuous plowing sand clouds, heavy ballistic spray curtains,
+   * towering Drift rooster-tails, and dense razor-fine ballistic sand grain cascades for any worm!
+   */
+  function emitWorm(slot, dt, time, cameraPos, worm) {
+    const {
+      x, z, heading, speed, radius,
+      isPlayer = false,
+      surgeFactor = 0,
+      driftFactor = 0,
+      bank = 0,
+      isAirborne = false,
+      diveDepth = 0,
+      lift = 0,
+      sampleTrail,
+      activeBodyLen = 120,
+    } = worm;
+
+    const camDist = Math.hypot(x - cameraPos.x, z - cameraPos.z);
+    if ((camDist > 230 && !isPlayer) || isAirborne || lift > 1.6) return;
+
+    const fx = Math.sin(heading);
+    const fz = -Math.cos(heading);
+    const rx = -fz;
+    const rz = fx;
+    const spdNorm = speed / 32;
+    const driftSide = Math.abs(bank) > 0.14 ? (bank > 0 ? -1 : 1) : (driftFactor > 0.2 ? 1 : 0);
+    const distFade = Math.max(0.2, Math.min(1, 1 - camDist / 230));
+    const R = radius;
+
+    // 1) Underground Dive: crisp tumbling sand spill off the rolling 3D sand wave crest (zero opaque smoke walls!)
+    if (diveDepth > 2.2) {
+      diveAcc[slot] += (isPlayer ? 20 : 12) * dt;
+      while (diveAcc[slot] >= 1) {
+        diveAcc[slot] -= 1;
+        const sx = x + fx * rnd(-1, 4) + rx * rnd(-R, R) * 0.6;
+        const sz = z + fz * rnd(-1, 4) + rz * rnd(-R, R) * 0.6;
+        const sy = getTerrainHeight(sx, sz) + 1.5;
+        spawnPuff(
+          sx, sy, sz,
+          fx * speed * 0.55 + rnd(-2, 2),
+          rnd(3.0, 6.5),
+          fz * speed * 0.55 + rnd(-2, 2),
+          rnd(0.75, 1.35),
+          rnd(1.8, 3.0),
+          rnd(0.65, 1.15),
+          rnd(0.20, 0.34),
+          0.5,
+          12,
+          0.75
+        );
+        for (let k = 0; k < 4; k++) {
+          spawnGrain(
+            sx, sy, sz,
+            fx * speed * 0.8 + rnd(-5, 5),
+            rnd(4, 10),
+            fz * speed * 0.8 + rnd(-5, 5),
+            rnd(0.018, 0.044),
+            rnd(0.45, 0.95)
+          );
+        }
+      }
+      if (diveDepth > 3.8) return;
+    }
+
+    // 2) Heavy Ballistic Bow-Wave, Surge & Drift Spray Curtains (rich continuous twin wake for BOTH player & nearby bots!)
+    if (camDist < (isPlayer ? 165 : 240)) {
+      const dr = smoothstep(0.20, 0.92, driftFactor);
+      const sg = smoothstep(0.22, 0.95, surgeFactor);
+      const drRate = dr * 95;
+      // Rich visible twin bow-wave cascade right off the plowing shoulders for player AND nearby rival bots!
+      const sgRate = (isPlayer ? 64 : 46 * distFade) + sg * (isPlayer ? 58 : 44 * distFade);
+      const pulse = 0.84 + 0.22 * Math.sin(time * 9.0 + slot * 1.7) + 0.14 * Math.sin(time * 24.3 + slot);
+      wakeAcc[slot] += (drRate + sgRate) * (isPlayer ? 1.0 : 0.85) * dt;
+      while (wakeAcc[slot] >= 1) {
+        wakeAcc[slot] -= 1;
+        const isDr = Math.random() * (drRate + sgRate) < drRate;
+        const side = (isDr && driftSide !== 0) ? driftSide : (Math.random() < 0.5 ? 1 : -1);
+        const frontShoulder = !isDr && Math.random() < 0.52;
+        const sDist = isDr ? rnd(0, R * 4.5) : (frontShoulder ? rnd(0, R * 1.35) : rnd(R * 0.8, R * 3.8));
+        sampleTrail(sDist, tmpPt);
+        // Push bow-wave slightly forward of the plowing snout on frontShoulder so it reads crisply in Close View too!
+        const fwdBump = frontShoulder ? rnd(0.2, 1.4) : 0.0;
+        const lat = side * R * rnd(0.92, 1.24);
+        const sx = tmpPt.x + fx * fwdBump + rx * lat;
+        const sz = tmpPt.z + fz * fwdBump + rz * lat;
+        const sy = getTerrainHeight(sx, sz) + (frontShoulder ? 0.65 : 0.42);
+        const latSpd = (isDr ? rnd(9, 17) * dr : rnd(7.2, 13.8) * (0.88 + sg * 0.48)) * (0.72 + R * 0.085);
+        const upSpd = (isDr ? rnd(5, 13) * dr : (frontShoulder ? rnd(5.6, 10.8) : rnd(4.2, 9.2)) * (0.88 + sg * 0.48)) * (0.76 + R * 0.07) * pulse;
+        const fwdM = speed * (isDr ? 0.35 : (frontShoulder ? 0.54 : 0.46));
+        const u = rx * side * latSpd + fx * fwdM;
+        const w = rz * side * latSpd + fz * fwdM;
+        spawnPuff(
+          sx, sy, sz,
+          u, upSpd, w,
+          rnd(0.72, 1.22),
+          rnd(1.9, 3.5),
+          rnd(0.85, 1.45),
+          isDr ? rnd(0.36, 0.56) : rnd(0.30, 0.46) * (0.92 + sg * 0.24),
+          0.5,
+          13.5,
+          0.26
+        );
+        for (let k = 0; k < 3; k++) {
+          spawnGrain(
+            sx, sy + 0.15, sz,
+            u * rnd(0.75, 1.28),
+            upSpd * rnd(0.85, 1.40),
+            w * rnd(0.75, 1.28),
+            rnd(0.011, 0.028),
+            rnd(0.55, 1.15)
+          );
+        }
+        if ((sg > 0.35 || Math.random() < 0.22) && !isDr) {
+          spawnGrain(sx, sy + rnd(R * 0.8), sz, u * 0.85, upSpd * 0.85, w * 0.85, rnd(0.014, 0.026), rnd(0.4, 0.85), 1);
+        }
+      }
+
+      // 3) Towering Drift Rooster-Tail Wall (silky billowing curtain of golden sand off outside flank!)
+      const rStrength = driftSide !== 0 ? smoothstep(0.22, 0.90, driftFactor) * smoothstep(0.18, 0.72, Math.abs(bank)) : 0;
+      if (rStrength > 0.04) {
+        const sc = 0.72 + R * 0.085;
+        const rPulse = 0.85 + 0.18 * Math.sin(time * 5.0 + slot) + 0.12 * Math.sin(time * 13.7 + slot);
+        roosterAcc[slot] += rStrength * 165 * (isPlayer ? 1.0 : 0.68) * dt;
+        while (roosterAcc[slot] >= 1) {
+          roosterAcc[slot] -= 1;
+          const tPow = Math.pow(Math.random(), 1.5);
+          const nearHead = Math.random() < 0.5;
+          const heavySheet = nearHead || Math.random() < 0.62;
+          sampleTrail(R * tPow * (nearHead ? 1.6 : 6.0), tmpPt);
+          const lat = driftSide * R * rnd(0.92, 1.22);
+          const sx = tmpPt.x + rx * lat;
+          const sz = tmpPt.z + rz * lat;
+          const sy = getTerrainHeight(sx, sz) + 0.22;
+          const latSpd = (nearHead ? rnd(3, 9) : rnd(8, 14) * (1.1 - tPow * 0.3)) * sc;
+          const upSpd = (nearHead ? rnd(11, 20) : (heavySheet ? rnd(8, 15) : rnd(4, 8))) * sc * rPulse * rStrength;
+          const fwdM = speed * (nearHead ? rnd(0.60, 0.95) : rnd(0.10, 0.55));
+          const u = rx * driftSide * latSpd + fx * fwdM;
+          const w = rz * driftSide * latSpd + fz * fwdM;
+          if (heavySheet) {
+            spawnPuff(sx, sy, sz, u, upSpd, w, rnd(1.35, 2.20) * sc, rnd(3.8, 6.4) * sc, rnd(1.3, 2.0), rnd(0.46, 0.68) * rStrength, 0.5, 12.5, 0.30);
+          } else {
+            spawnPuff(sx, sy, sz, u * 0.6, upSpd, w * 0.6, rnd(1.6, 2.6) * sc, rnd(5.2, 8.8) * sc, rnd(1.7, 2.7), rnd(0.28, 0.44) * rStrength, 0, 0, 0);
+          }
+          for (let k = 0; k < 3; k++) {
+            spawnGrain(sx, sy, sz, u * rnd(0.7, 1.3), upSpd * rnd(0.8, 1.3), w * rnd(0.7, 1.3), rnd(0.015, 0.048), rnd(0.75, 1.45));
+          }
+        }
+      }
+    }
+
+    // 4) Continuous Plowing Sand Dust & Trailing Soft Plumes along Head & Shoulders
+    const dustRate = isPlayer
+      ? (56 + 34 * driftFactor + surgeFactor * 28)
+      : (40 * distFade + 30 * driftFactor * distFade);
+    dustAcc[slot] += dustRate * dt;
+    while (dustAcc[slot] >= 1) {
+      dustAcc[slot] -= 1;
+      const side = (driftSide !== 0 && Math.random() < 0.5 + 0.35 * driftFactor)
+        ? driftSide
+        : (Math.random() < 0.5 ? 1 : -1);
+      const baseDist = isPlayer ? rnd(0, R * 2.5) : rnd(0, R * 3.2);
+      const sDist = Math.random() < 0.42 ? rnd(R * 2.2, Math.min(activeBodyLen * 0.55, isPlayer ? 30 : 52)) : baseDist;
+      sampleTrail(sDist, tmpPt);
+      const lat = side * R * rnd(0.98, 1.34);
+      const sx = tmpPt.x + rx * lat;
+      const sz = tmpPt.z + rz * lat;
+      const sy = getTerrainHeight(sx, sz) + rnd(0.35, 1.15);
+      const latSpd = 4.8 + 9.0 * driftFactor + rnd(3.8);
+      spawnPuff(
+        sx, sy, sz,
+        rx * side * latSpd + fx * speed * 0.28,
+        2.4 + rnd(3.2) * spdNorm + 4.2 * driftFactor,
+        rz * side * latSpd + fz * speed * 0.28,
+        rnd(0.78, 1.38) * (R / 3.4),
+        rnd(2.8, 5.4) * (1.0 + driftFactor * 0.45),
+        rnd(1.0, 2.0),
+        rnd(0.24, 0.40) * (1.0 - 0.25 * driftFactor),
+        0,
+        0,
+        0
+      );
+    }
+
+    // 5) Continuous Dense Ballistic Micro-Sand Grain Stream Scattering Off Both Outer Flanks
+    if (camDist < (isPlayer ? 115 : 165)) {
+      const grainRate = isPlayer
+        ? (220 + 240 * driftFactor + surgeFactor * 145)
+        : (125 + 120 * driftFactor) * distFade;
+      grainAcc[slot] += grainRate * dt;
+      while (grainAcc[slot] >= 1) {
+        grainAcc[slot] -= 1;
+        const side = (driftSide !== 0 && Math.random() < 0.5 + 0.38 * driftFactor)
+          ? driftSide
+          : (Math.random() < 0.5 ? 1 : -1);
+        sampleTrail(rnd(0, isPlayer ? 22 : 28), tmpPt);
+        const lat = side * R * rnd(0.96, 1.32);
+        const sx = tmpPt.x + rx * lat;
+        const sz = tmpPt.z + rz * lat;
+        const sy = getTerrainHeight(sx, sz) + 0.40;
+        const latSpd = rnd(4.8, 11.2) + 8.5 * driftFactor;
+        spawnGrain(
+          sx, sy, sz,
+          rx * side * latSpd + fx * speed * 0.48,
+          rnd(4.5, 10.5) + 4.8 * driftFactor,
+          rz * side * latSpd + fz * speed * 0.48,
+          rnd(0.011, 0.030),
+          rnd(0.50, 1.05),
+          Math.random() < 0.05 ? 1 : 0
+        );
+      }
+    }
+  }
+
+  /**
+   * Living windblown golden sand wisps & grains streaming off sharp dune crests near the camera (exact Hu!).
+   */
+  let crestAcc = 0;
+  function emitDuneCrestBlow(dt, cameraPos) {
+    crestAcc += dt * 28;
+    let tries = 0;
+    while (crestAcc >= 1 && tries < 24) {
+      tries++;
+      const ang = Math.random() * Math.PI * 2;
+      const dist = rnd(18, 115);
+      const sx = cameraPos.x + Math.cos(ang) * dist;
+      const sz = cameraPos.z + Math.sin(ang) * dist;
+      const h = getTerrainHeight(sx, sz);
+      // Detect sharp wind-scoured barghan dune crest facing downwind (+Z)
+      if (h - getTerrainHeight(sx, sz + 7) >= 0.72 && h - getTerrainHeight(sx, sz - 7) >= -0.45) {
+        crestAcc -= 1;
+        const a = rnd(0.14, 0.28) * (1 - 0.72 * smoothstep(50, 115, dist));
+        spawnPuff(
+          sx + rnd(-1.5, 1.5),
+          h + 0.18,
+          sz + rnd(-1.5, 1.5),
+          rnd(0.5, 2.8),
+          rnd(0.4, 1.6),
+          rnd(9, 15),
+          rnd(0.55, 1.25),
+          rnd(3.0, 6.5),
+          rnd(1.3, 2.5),
+          a,
+          0,
+          0,
+          0.90
+        );
+        for (let k = 0; k < 2; k++) {
+          spawnGrain(
+            sx + rnd(-2, 2),
+            h + 0.24,
+            sz + rnd(-2, 2),
+            rnd(1, 4),
+            rnd(1, 3),
+            rnd(10, 18),
+            rnd(0.010, 0.022),
+            rnd(0.5, 1.0)
+          );
+        }
+      }
+    }
+    if (crestAcc > 4) crestAcc = 4;
+  }
+
+  /**
+   * Massive sand explosion for dune-crest Jump, Landing slam, Underground Breach, or Worm Death!
+   */
+  function spawnBurst(x, y, z, power = 1.0, radiusScale = 1.0, count = 30) {
+    const nPuffs = Math.min(60, Math.round(count));
+    for (let k = 0; k < nPuffs; k++) {
+      const ang = Math.random() * Math.PI * 2;
+      const spd = rnd(6.5, 19.0) * power * radiusScale;
+      const heavy = k < nPuffs * 0.55;
+      spawnPuff(
+        x + Math.cos(ang) * rnd(0.8, 3.2 * radiusScale),
+        y + rnd(0.3, 1.2),
+        z + Math.sin(ang) * rnd(0.8, 3.2 * radiusScale),
+        Math.cos(ang) * spd,
+        (heavy ? rnd(8.5, 19.0) : rnd(4.0, 10.5)) * power,
+        Math.sin(ang) * spd,
+        rnd(1.0, 2.2) * radiusScale,
+        rnd(3.5, 7.5) * radiusScale,
+        rnd(1.0, 2.0),
+        heavy ? rnd(0.52, 0.78) : rnd(0.28, 0.46),
+        heavy ? 0.5 : 0,
+        heavy ? 14.0 : 0,
+        heavy ? 0.80 : 0
+      );
+      for (let g = 0; g < 3; g++) {
+        const ga = ang + rnd(-0.35, 0.35);
+        const gs = spd * rnd(0.8, 1.45);
+        spawnGrain(
+          x + Math.cos(ga) * rnd(0.6, 2.6 * radiusScale),
+          y + rnd(0.4, 1.4),
+          z + Math.sin(ga) * rnd(0.6, 2.6 * radiusScale),
+          Math.cos(ga) * gs,
+          rnd(9.0, 21.0) * power,
+          Math.sin(ga) * gs,
+          rnd(0.016, 0.048),
+          rnd(0.65, 1.55),
+          g === 0 && Math.random() < 0.25 ? 1 : 0
+        );
+      }
+    }
+  }
+
+  function clear() {
+    life.fill(0);
+    geo.instanceCount = 0;
+  }
+
+  const prevCam = new THREE.Vector3();
+  const camVel = new THREE.Vector3();
+  let hasPrevCam = false;
+
+  let stormAcc = 0;
+  function emitStormGusts(dt, cameraPos, stormAmt) {
+    if (stormAmt < 0.04) return;
+    stormAcc += dt * (28 + stormAmt * 95);
+    while (stormAcc >= 1) {
+      stormAcc -= 1;
+      const sx = cameraPos.x + rnd(-45, 45);
+      const sz = cameraPos.z + rnd(-45, 45);
+      const gH = getTerrainHeight(sx, sz);
+      const sy = Math.max(gH + rnd(0.5, 16), cameraPos.y + rnd(-8, 12));
+      // Violent horizontal howling sandstorm gusts whipping past the camera!
+      spawnPuff(
+        sx, sy, sz,
+        rnd(18, 36) * (0.6 + stormAmt * 0.8),
+        rnd(-1.5, 3.0),
+        rnd(14, 28) * (0.6 + stormAmt * 0.8),
+        rnd(2.2, 4.4),
+        rnd(4.5, 8.5),
+        rnd(0.9, 1.7),
+        rnd(0.18, 0.36) * stormAmt,
+        0,
+        0,
+        0.72
+      );
+      for (let k = 0; k < 2; k++) {
+        spawnGrain(
+          sx + rnd(-4, 4), sy + rnd(-2, 2), sz + rnd(-4, 4),
+          rnd(26, 48), rnd(-2, 3), rnd(20, 38),
+          rnd(0.016, 0.042), rnd(0.35, 0.75), 0, 0.35
+        );
+      }
+    }
+  }
+
+  function update(dt, time, cameraPos, fogDensity = 0.00195, stormAmt = 0.0) {
+    uniforms.uTime.value = time;
+    uniforms.uCamPos.value.copy(cameraPos);
+    uniforms.uFogDensity.value = fogDensity;
+    uniforms.uStorm.value = stormAmt;
+
+    if (hasPrevCam && dt > 1e-4) {
+      camVel.subVectors(cameraPos, prevCam).divideScalar(dt);
+      if (camVel.lengthSq() > 140 * 140) camVel.set(0, 0, 0);
+    } else {
+      camVel.set(0, 0, 0);
+      hasPrevCam = true;
+    }
+    prevCam.copy(cameraPos);
+
+    emitDuneCrestBlow(dt, cameraPos);
+    emitStormGusts(dt, cameraPos, stormAmt);
+
+    const cx = cameraPos.x;
+    const cy = cameraPos.y;
+    const cz = cameraPos.z;
+    const cvx = camVel.x;
+    const cvy = camVel.y;
+    const cvz = camVel.z;
+
+    // Step physics for all active puffs & grains
+    for (let i = 0; i < TOTAL; i++) {
+      if (life[i] <= 0) {
+        distSq[i] = -1;
+        continue;
+      }
+      age[i] += dt;
+      if (age[i] >= life[i]) {
+        life[i] = 0;
+        distSq[i] = -1;
+        continue;
+      }
+      if (i < MAX_PUFFS) {
+        const drag = Math.exp(-dt * (gravArr[i] > 0 ? 0.8 : 1.7));
+        vx[i] = vx[i] * drag + 1.2 * dt;
+        vz[i] = vz[i] * drag + 5.0 * dt;
+        vy[i] = vy[i] * drag + (0.4 - gravArr[i]) * dt;
+      } else {
+        vy[i] -= (kindArr[i] > 0.5 ? 3.5 : 13.0) * dt;
+      }
+      px[i] += vx[i] * dt;
+      py[i] += vy[i] * dt;
+      pz[i] += vz[i] * dt;
+      const dx = px[i] - cx;
+      const dy = py[i] - cy;
+      const dz = pz[i] - cz;
+      distSq[i] = dx * dx + dy * dy + dz * dz;
+    }
+
+    // Back-to-front distance sort on volumetric puffs (eliminates overlap pop artifacts!)
+    let m = 0;
+    for (let i = 0; i < MAX_PUFFS; i++) {
+      if (distSq[i] >= 0) {
+        sortBuf[m++] = Math.floor(distSq[i] * 64) * MAX_PUFFS + i;
+      }
+    }
+    sortBuf.subarray(0, m).sort();
+
+    const pArr = aP.array;
+    const cArr = aC.array;
+    const vArr = aV.array;
+    let outCount = 0;
+
+    // Write sorted puffs far -> near
+    for (let k = m - 1; k >= 0; k--) {
+      const i = sortBuf[k] % MAX_PUFFS;
+      const t = age[i] / life[i];
+      const o = outCount++ * 4;
+      pArr[o] = px[i];
+      pArr[o + 1] = py[i];
+      pArr[o + 2] = pz[i];
+      pArr[o + 3] = size0[i] + grow[i] * Math.sqrt(t);
+
+      const fadeIn = Math.min(1, t / 0.10);
+      const smoothIn = fadeIn * fadeIn * (3 - 2 * fadeIn);
+      cArr[o] = alpha0[i] * smoothIn * Math.pow(1 - t, 1.4);
+      cArr[o + 1] = rot0[i] + t * 0.55 * ((tileId[i] & 1) ? 1 : -1);
+      cArr[o + 2] = tileId[i] + pullArr[i];
+      cArr[o + 3] = kindArr[i] * 0.30;
+
+      vArr[o] = vx[i] - cvx * 0.15;
+      vArr[o + 1] = vy[i];
+      vArr[o + 2] = vz[i] - cvz * 0.15;
+      vArr[o + 3] = t;
+    }
+
+    // Write ballistic grains & sunlit sparks
+    for (let i = MAX_PUFFS; i < TOTAL; i++) {
+      if (distSq[i] < 0) continue;
+      const t = age[i] / life[i];
+      const o = outCount++ * 4;
+      pArr[o] = px[i];
+      pArr[o + 1] = py[i];
+      pArr[o + 2] = pz[i];
+      pArr[o + 3] = size0[i];
+
+      cArr[o] = (1 - t) * Math.min(1, t * 8.0);
+      cArr[o + 1] = rot0[i];
+      cArr[o + 2] = 0;
+      cArr[o + 3] = kindArr[i] > 0.5 ? 2.0 : 1.0;
+
+      const cm = camRel[i];
+      vArr[o] = vx[i] - cvx * cm;
+      vArr[o + 1] = vy[i] - cvy * cm;
+      vArr[o + 2] = vz[i] - cvz * cm;
+      vArr[o + 3] = t;
+    }
+
+    geo.instanceCount = outCount;
+    aP.needsUpdate = true;
+    aC.needsUpdate = true;
+    aV.needsUpdate = true;
+  }
+
+  return {
+    mesh,
+    emitWorm,
+    spawnBurst,
+    update,
+    clear,
+  };
+}
