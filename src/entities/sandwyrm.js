@@ -2132,18 +2132,16 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     state.segmentCount = computeSegmentCount(state.displayLength, segSpacing);
 
     // Exact 1-to-1 Ep movement flow:
-    // - Spawn speed 24 -> cruises smoothly at 36, Surges up to 62 (+26) with damp = 2.6!
-    // - Drift (Shift) drains dch (0.30/s), recharges (0.26/s) AND rapidly recharges Surge charge (+0.28/s)!
-    // - Dive (S) uses exact breath (drains / 2.6s, recharges / 9.0s, min 0.4 to start, 0.6s min hold, midair latch)!
+    // Drift (Shift): lasts 5.0s at full charge, recharges in 5.0s (locks out on empty until 20% recharged!)
     const wantDrift = Boolean(options.drifting);
-    if (wantDrift && !state.driftLocked && state.driftEnergy > 0.04) {
+    if (wantDrift && !state.driftLocked && state.driftEnergy > 0.02) {
       state.driftActive = true;
-      state.driftEnergy = Math.max(0, state.driftEnergy - dt * 0.30);
-      if (state.driftEnergy <= 0.01) state.driftLocked = true;
+      state.driftEnergy = Math.max(0, state.driftEnergy - dt / 5.0);
+      if (state.driftEnergy <= 0.005) state.driftLocked = true;
     } else {
       state.driftActive = false;
-      state.driftEnergy = Math.min(1, state.driftEnergy + dt * 0.26);
-      if (state.driftLocked && state.driftEnergy >= 0.14) state.driftLocked = false;
+      state.driftEnergy = Math.min(1, state.driftEnergy + dt / 5.0);
+      if (state.driftLocked && state.driftEnergy >= 0.20) state.driftLocked = false;
     }
     state.driftFactor += ((state.driftActive ? 1 : 0) - state.driftFactor) * (1 - Math.exp(-10.0 * dt));
 
@@ -2182,7 +2180,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     const baseSpeed = 36;
     const surgeSpeed = 62;
 
-    // Dive energy: lasts 4.5s underwater/underground, recharges in 10.0s (min 25% to re-engage, 0.5s min hold)
+    // Dive energy: lasts 5.0s underground, recharges in 5.0s (min 20% to re-engage, 0.4s min hold)
     const wasDiving = state.diveActive;
     const wantDive = Boolean(options.diving);
     if (wantDive) {
@@ -2191,20 +2189,20 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       state.diveLatch = false;
     }
     if (state.diveActive) {
-      state.diveEnergy = Math.max(0, state.diveEnergy - dt / 4.5);
+      state.diveEnergy = Math.max(0, state.diveEnergy - dt / 5.0);
       state.diveTimer += dt;
-      if (state.diveEnergy <= 0 || (!wantDive && state.diveTimer > 0.5)) {
+      if (state.diveEnergy <= 0 || (!wantDive && state.diveTimer > 0.4)) {
         state.diveActive = false;
       }
     } else {
-      state.diveEnergy = Math.min(1, state.diveEnergy + dt / 10.0);
-      if (wantDive && !state.diveLatch && !state.isAirborne && state.sink <= 0.08 && state.diveEnergy >= 0.25) {
+      state.diveEnergy = Math.min(1, state.diveEnergy + dt / 5.0);
+      if (wantDive && !state.diveLatch && !state.isAirborne && state.sink <= 0.08 && state.diveEnergy >= 0.20) {
         state.diveActive = true;
         state.diveLatch = true;
         state.diveTimer = 0;
       }
     }
-    state.diveLocked = !state.diveActive && state.diveEnergy < 0.25;
+    state.diveLocked = !state.diveActive && state.diveEnergy < 0.20;
     // 1-shot dramatic twin-curtain plunge splash on Dive entry (ref_dive_seq Frame 4!)
     if (state.diveActive && !wasDiving) {
       const gNow = getTerrainHeight(state.x, state.z);

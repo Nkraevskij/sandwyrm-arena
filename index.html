@@ -8,6 +8,9 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#2a1c11" />
   <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Cinzel:wght@600;700&display=swap" rel="stylesheet" />
   <title>Sandwyrm Arena</title>
   <style>
     * {
@@ -94,9 +97,197 @@
     #start-screen {
       align-items: center;
       justify-content: flex-start;
-      padding: 4vh 5vw;
-      background:
-        radial-gradient(ellipse at 26% 50%, rgba(16, 11, 7, 0.56) 0%, rgba(16, 11, 7, 0.14) 54%, rgba(12, 8, 5, 0.30) 100%);
+      padding: 0;
+      padding-left: clamp(24px, 5vw, 64px);
+      padding-right: 24px;
+      background: linear-gradient(90deg, rgba(14, 11, 8, 0.82) 0%, rgba(14, 11, 8, 0.42) 34%, transparent 62%);
+      overflow: hidden;
+    }
+
+    #start-top-right {
+      position: fixed;
+      top: max(16px, env(safe-area-inset-top));
+      right: max(16px, env(safe-area-inset-right));
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      z-index: 30;
+    }
+
+    .minimal-icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 2px;
+      border: 1px solid rgba(243, 231, 211, 0.28);
+      background: rgba(14, 11, 8, 0.46);
+      color: #F3E7D3;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.14s ease, border-color 0.14s ease;
+    }
+
+    .minimal-icon-btn:hover,
+    .minimal-icon-btn.active {
+      background: rgba(243, 231, 211, 0.16);
+      border-color: #F3E7D3;
+    }
+
+    .minimal-icon-btn svg {
+      width: 17px;
+      height: 17px;
+      stroke: currentColor;
+      fill: none;
+      stroke-width: 1.8;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+    }
+
+    .start-column {
+      width: 100%;
+      max-width: 320px;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 16px;
+      color: #F3E7D3;
+      text-align: left;
+      font-family: 'Barlow Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+
+    .game-title {
+      font-family: 'Cinzel', Georgia, "Times New Roman", serif;
+      font-size: clamp(28px, 3.2vw, 38px);
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: #F3E7D3;
+      line-height: 1.06;
+    }
+
+    .best-line {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.22em;
+      text-transform: uppercase;
+      color: rgba(218, 196, 162, 0.78);
+      font-variant-numeric: tabular-nums;
+      margin-top: -8px;
+    }
+
+    #player-name-input {
+      width: 100%;
+      padding: 8px 2px;
+      border: none;
+      border-bottom: 1px solid rgba(243, 231, 211, 0.35);
+      border-radius: 0;
+      background: transparent;
+      color: #F3E7D3;
+      font-family: 'Barlow Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 18px;
+      font-weight: 500;
+      text-align: left;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      outline: none;
+      user-select: text;
+      transition: border-color 0.14s ease;
+    }
+
+    #player-name-input::placeholder {
+      color: rgba(243, 231, 211, 0.42);
+    }
+
+    #player-name-input:focus {
+      border-bottom-color: #F3E7D3;
+    }
+
+    .skin-header {
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.20em;
+      text-transform: uppercase;
+      color: rgba(243, 231, 211, 0.72);
+      margin-bottom: -8px;
+    }
+
+    #skin-active-name {
+      color: #F3E7D3;
+    }
+
+    #skin-picker {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      width: 100%;
+      overflow: hidden;
+    }
+
+    .skin-swatch {
+      position: relative;
+      width: 48px;
+      height: 48px;
+      flex: 0 0 48px;
+      border-radius: 2px;
+      border: 1px solid rgba(243, 231, 211, 0.24);
+      background: var(--skin-bg);
+      cursor: pointer;
+      transition: border-color 0.12s ease, transform 0.12s ease;
+    }
+
+    .skin-swatch::after {
+      content: '';
+      position: absolute;
+      top: 9px;
+      bottom: 9px;
+      left: 50%;
+      width: 3px;
+      transform: translateX(-50%);
+      border-radius: 1px;
+      background: var(--skin-glow);
+    }
+
+    .skin-swatch:hover {
+      border-color: rgba(243, 231, 211, 0.65);
+    }
+
+    .skin-swatch.selected {
+      border: 1.5px solid #F3E7D3;
+    }
+
+    .primary-btn {
+      width: 100%;
+      padding: 13px 24px;
+      border: none;
+      border-radius: 2px;
+      background: #E8D8BC;
+      color: #14100C;
+      font-family: 'Barlow Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 18px;
+      font-weight: 600;
+      letter-spacing: 0.24em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.12s ease, transform 0.10s ease;
+    }
+
+    .primary-btn:hover {
+      background: #FFFFFF;
+    }
+
+    .primary-btn:active {
+      transform: translateY(1px);
+    }
+
+    .menu-controls-foot {
+      font-size: 11px;
+      font-weight: 500;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: rgba(243, 231, 211, 0.50);
+      margin-top: -6px;
     }
 
     .overlay-card {
@@ -106,286 +297,112 @@
       align-items: center;
       gap: 14px;
       padding: 28px 34px 24px;
-      border-radius: 16px;
-      background: linear-gradient(168deg, rgba(26, 19, 13, 0.78) 0%, rgba(15, 11, 8, 0.84) 100%);
-      border: 1px solid rgba(255, 214, 146, 0.28);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
-      box-shadow:
-        0 26px 64px rgba(0, 0, 0, 0.52),
-        inset 0 1px 0 rgba(255, 232, 184, 0.24);
-      min-width: 320px;
+      border-radius: 2px;
+      background: rgba(14, 11, 8, 0.86);
+      border: 1px solid rgba(243, 231, 211, 0.24);
+      min-width: 300px;
       max-width: 92vw;
-      max-height: 92dvh;
-      overflow-x: hidden;
-      overflow-y: auto;
-      color: #fff3dc;
+      color: #F3E7D3;
       text-align: center;
-    }
-
-    .start-card {
-      width: 432px;
-      gap: 13px;
-      padding: 24px 26px 20px;
-    }
-
-    .start-card::before {
-      content: '';
-      position: absolute;
-      top: 0;
-      left: 20%;
-      right: 20%;
-      height: 2px;
-      border-radius: 999px;
-      background: linear-gradient(90deg, transparent, #ffd27d, #32f0e4, #ffd27d, transparent);
-      opacity: 0.85;
-    }
-
-    .start-badge-row {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.20em;
-      text-transform: uppercase;
-      color: rgba(255, 224, 174, 0.78);
-    }
-
-    .best-pill {
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: rgba(255, 196, 94, 0.14);
-      border: 1px solid rgba(255, 206, 118, 0.34);
-      color: #ffe09a;
-      font-variant-numeric: tabular-nums;
-    }
-
-    .game-title {
-      font-size: 38px;
-      font-weight: 900;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      background: linear-gradient(180deg, #fff5dc 0%, #f8c670 62%, #d48932 100%);
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-      filter: drop-shadow(0 3px 16px rgba(255, 160, 48, 0.30));
-      line-height: 1.02;
-    }
-
-    .game-subtitle {
-      font-size: 11px;
-      letter-spacing: 0.28em;
-      text-transform: uppercase;
-      color: rgba(255, 232, 195, 0.66);
-      margin-top: -6px;
-    }
-
-    .menu-divider {
-      width: 100%;
-      height: 1px;
-      background: linear-gradient(90deg, transparent, rgba(255, 214, 146, 0.26), transparent);
-      margin: 2px 0;
-    }
-
-    .menu-section-label {
-      width: 100%;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      font-size: 10px;
-      font-weight: 700;
-      letter-spacing: 0.18em;
-      text-transform: uppercase;
-      color: rgba(255, 226, 178, 0.68);
-      margin-bottom: -5px;
-    }
-
-    #skin-active-name {
-      color: #ffe2a8;
-      letter-spacing: 0.12em;
-    }
-
-    #skin-picker {
-      width: 100%;
-      display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
-      gap: 6px;
-    }
-
-    .skin-card {
-      position: relative;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 6px;
-      padding: 9px 4px 8px;
-      border-radius: 10px;
-      border: 1px solid rgba(255, 218, 160, 0.18);
-      background: rgba(255, 240, 214, 0.04);
-      color: rgba(255, 234, 198, 0.72);
-      cursor: pointer;
-      transition: transform 0.14s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
-    }
-
-    .skin-card:hover {
-      transform: translateY(-2px);
-      border-color: rgba(255, 218, 160, 0.45);
-      background: rgba(255, 234, 196, 0.09);
-    }
-
-    .skin-card.selected {
-      border-color: var(--skin-glow, #ffca6a);
-      background: rgba(255, 234, 196, 0.12);
-      color: #fff6e4;
-      box-shadow: 0 0 18px color-mix(in srgb, var(--skin-glow, #ffca6a) 34%, transparent);
-    }
-
-    .skin-orb {
-      position: relative;
-      width: 34px;
-      height: 34px;
-      border-radius: 50%;
-      background: var(--skin-bg);
-      border: 1.5px solid rgba(255, 240, 214, 0.28);
-      box-shadow: inset 0 -4px 8px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.40);
-      overflow: hidden;
-    }
-
-    .skin-orb::after {
-      content: '';
-      position: absolute;
-      top: 4px;
-      bottom: 4px;
-      left: 50%;
-      width: 4px;
-      transform: translateX(-50%);
-      border-radius: 999px;
-      background: var(--skin-glow);
-      box-shadow: 0 0 8px var(--skin-glow);
-    }
-
-    .skin-name {
-      font-size: 9px;
-      font-weight: 700;
-      letter-spacing: 0.06em;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-
-    #player-name-input {
-      width: 100%;
-      padding: 11px 16px;
-      border-radius: 9px;
-      border: 1px solid rgba(255, 214, 146, 0.34);
-      background: rgba(12, 8, 6, 0.64);
-      color: #fff5e2;
-      font-size: 15px;
-      font-weight: 600;
-      text-align: center;
-      letter-spacing: 0.06em;
-      outline: none;
-      user-select: text;
-      transition: border-color 0.15s ease, box-shadow 0.15s ease;
-    }
-
-    #player-name-input::placeholder {
-      color: rgba(255, 224, 178, 0.44);
-    }
-
-    #player-name-input:focus {
-      border-color: #ffbe5c;
-      box-shadow: 0 0 0 2px rgba(255, 178, 64, 0.25);
-    }
-
-    .primary-btn {
-      width: 100%;
-      padding: 14px 28px;
-      border: none;
-      border-radius: 10px;
-      background: linear-gradient(180deg, #ffca66 0%, #e08720 100%);
-      color: #241304;
-      font-size: 16px;
-      font-weight: 900;
-      letter-spacing: 0.20em;
-      text-transform: uppercase;
-      cursor: pointer;
-      box-shadow:
-        0 10px 28px rgba(224, 137, 36, 0.42),
-        inset 0 1px 0 rgba(255, 248, 224, 0.55);
-      transition: transform 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease;
-    }
-
-    .primary-btn:hover {
-      filter: brightness(1.08);
-      transform: translateY(-1px);
-      box-shadow: 0 14px 34px rgba(236, 150, 42, 0.52);
-    }
-
-    .primary-btn:active {
-      transform: translateY(1px);
-    }
-
-    .menu-util-row {
-      width: 100%;
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 8px;
+      font-family: 'Barlow Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
 
     .menu-util-btn {
-      padding: 9px 12px;
-      border-radius: 8px;
-      border: 1px solid rgba(255, 214, 146, 0.24);
-      background: rgba(255, 236, 204, 0.06);
-      color: rgba(255, 232, 194, 0.86);
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.12em;
+      padding: 10px 14px;
+      border-radius: 2px;
+      border: 1px solid rgba(243, 231, 211, 0.28);
+      background: transparent;
+      color: #F3E7D3;
+      font-family: 'Barlow Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.18em;
       text-transform: uppercase;
       cursor: pointer;
-      transition: background 0.14s ease, border-color 0.14s ease;
     }
 
     .menu-util-btn:hover {
-      background: rgba(255, 222, 168, 0.14);
-      border-color: rgba(255, 214, 146, 0.48);
+      background: rgba(243, 231, 211, 0.12);
     }
 
-    .menu-controls-foot {
-      font-size: 10px;
-      letter-spacing: 0.08em;
-      color: rgba(255, 226, 180, 0.54);
-      line-height: 1.45;
+    /* Compact tactical Dive & Drift cooldown bars under Length counter */
+    .hud-tac-bars {
+      margin-top: 7px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
     }
 
-    @media (max-height: 540px) {
-      #start-screen {
-        padding: 2vh 4vw;
-      }
-      .start-card {
-        width: 360px;
-        gap: 8px;
-        padding: 14px 20px 12px;
+    .hud-tac-row {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .hud-tac-head {
+      display: flex;
+      justify-content: space-between;
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: rgba(243, 231, 211, 0.72);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .hud-tac-row.active .hud-tac-head {
+      color: #5ef7ee;
+    }
+
+    .hud-tac-row.locked .hud-tac-head {
+      color: rgba(255, 168, 128, 0.82);
+    }
+
+    .hud-tac-track {
+      width: 100%;
+      height: 4px;
+      border-radius: 1px;
+      background: rgba(255, 236, 200, 0.16);
+      overflow: hidden;
+    }
+
+    .hud-tac-fill {
+      height: 100%;
+      width: 100%;
+      transition: width 0.08s linear;
+    }
+
+    #hud-dive-fill {
+      background: #2ef0e4;
+    }
+
+    #hud-dive-row.locked #hud-dive-fill {
+      background: rgba(235, 132, 92, 0.72);
+    }
+
+    #hud-drift-fill {
+      background: #e8b35a;
+    }
+
+    #hud-drift-row.locked #hud-drift-fill {
+      background: rgba(235, 132, 92, 0.72);
+    }
+
+    @media (max-height: 520px) {
+      .start-column {
+        gap: 10px;
       }
       .game-title {
-        font-size: 26px;
+        font-size: 30px;
       }
-      .skin-orb {
-        width: 26px;
-        height: 26px;
-      }
-      .skin-card {
-        padding: 6px 3px 5px;
-        gap: 4px;
+      .skin-swatch {
+        width: 40px;
+        height: 40px;
+        flex: 0 0 40px;
       }
       .primary-btn {
         padding: 10px 20px;
-        font-size: 14px;
-      }
-      .menu-controls-foot {
-        display: none;
+        font-size: 16px;
       }
     }
 
@@ -783,7 +800,7 @@
     /* ---- Mobile Touch Controls & Quick Utility Bar (Camera + Audio + Fullscreen) ---- */
     #top-quick-bar {
       position: fixed;
-      top: calc(102px + env(safe-area-inset-top, 0px));
+      top: calc(162px + env(safe-area-inset-top, 0px));
       left: calc(16px + env(safe-area-inset-left, 0px));
       display: flex;
       align-items: center;
@@ -1083,7 +1100,7 @@
         font-size: 22px;
       }
       #top-quick-bar {
-        top: calc(74px + env(safe-area-inset-top, 0px));
+        top: calc(134px + env(safe-area-inset-top, 0px));
         left: calc(12px + env(safe-area-inset-left, 0px));
       }
       #leaderboard-panel {
@@ -1098,7 +1115,7 @@
       }
       #audio-menu-panel {
         left: calc(12px + env(safe-area-inset-left, 0px));
-        top: calc(118px + env(safe-area-inset-top, 0px));
+        top: calc(178px + env(safe-area-inset-top, 0px));
         bottom: auto;
       }
       #start-screen {
@@ -1338,32 +1355,28 @@
 
   <div id="loading-overlay">Loading Sandwyrm Arena&hellip;</div>
 
-  <!-- Start Screen -->
+  <!-- Start Screen (AAA Minimalist over live 3D desert) -->
   <div id="start-screen" class="overlay-screen hidden">
-    <div class="overlay-card start-card">
-      <div class="start-badge-row">
-        <span>Desert Leviathan</span>
-        <span id="best-length-pill" class="best-pill">Best: 100 m</span>
-      </div>
+    <div id="start-top-right">
+      <button id="start-audio-btn" class="minimal-icon-btn" type="button" title="Audio Settings" aria-label="Audio Settings">
+        <svg viewBox="0 0 24 24"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+      </button>
+      <button id="start-fs-btn" class="minimal-icon-btn" type="button" title="Fullscreen" aria-label="Fullscreen">
+        <svg viewBox="0 0 24 24"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+      </button>
+    </div>
+
+    <div class="start-column">
       <div class="game-title">Sandwyrm<br/>Arena</div>
-      <div class="game-subtitle">Ride &middot; Hunt &middot; Dominate</div>
-      <div class="menu-divider"></div>
+      <div id="best-length-pill" class="best-line">BEST  100 M</div>
 
-      <input id="player-name-input" type="text" maxlength="16" placeholder="Rider name" value="Rider" autocomplete="off" />
+      <input id="player-name-input" type="text" maxlength="16" placeholder="ENTER NAME" value="Rider" autocomplete="off" />
 
-      <div class="menu-section-label">
-        <span>Choose Sandwyrm</span>
-        <span id="skin-active-name">Obsidian</span>
-      </div>
-      <div id="skin-picker" role="radiogroup" aria-label="Choose Sandwyrm"></div>
+      <div class="skin-header">WYRM SKIN &mdash; <span id="skin-active-name">OBSIDIAN</span></div>
+      <div id="skin-picker" role="radiogroup" aria-label="Wyrm Skin"></div>
 
       <button id="play-btn" class="primary-btn" type="button">Play</button>
-
-      <div class="menu-util-row">
-        <button id="start-fs-btn" class="menu-util-btn" type="button">Fullscreen</button>
-        <button id="start-audio-btn" class="menu-util-btn" type="button">Audio</button>
-      </div>
-      <div class="menu-controls-foot">Mouse / A-D Steer &middot; Space Surge &middot; Shift Drift &middot; S Dive</div>
+      <div class="menu-controls-foot">MOUSE / A-D STEER &middot; SPACE SURGE &middot; S DIVE</div>
     </div>
   </div>
 
@@ -1382,6 +1395,16 @@
       </div>
       <div id="hud-surge-track">
         <div id="hud-surge-fill"></div>
+      </div>
+      <div class="hud-tac-bars">
+        <div id="hud-dive-row" class="hud-tac-row">
+          <div class="hud-tac-head"><span>Dive (S)</span><span id="hud-dive-sec">READY</span></div>
+          <div class="hud-tac-track"><div id="hud-dive-fill" class="hud-tac-fill"></div></div>
+        </div>
+        <div id="hud-drift-row" class="hud-tac-row">
+          <div class="hud-tac-head"><span>Drift (Shift)</span></div>
+          <div class="hud-tac-track"><div id="hud-drift-fill" class="hud-tac-fill"></div></div>
+        </div>
       </div>
     </div>
 
@@ -1507,12 +1530,6 @@
       </div>
       <input id="sfx-vol-slider" class="audio-slider" type="range" min="0" max="100" value="75" />
     </div>
-  </div>
-
-  <!-- Persistent Corner Audio Menu & Quick Mute -->
-  <div id="bottom-left-bar">
-    <button id="audio-menu-btn" type="button">Audio</button>
-    <button id="mute-btn" type="button">Sound On</button>
   </div>
 
   <script type="module" src="./src/main.js"></script>

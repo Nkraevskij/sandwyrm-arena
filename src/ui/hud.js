@@ -43,6 +43,11 @@ export function createHud({
 
   const lengthValEl = document.getElementById('hud-length-value');
   const surgeFillEl = document.getElementById('hud-surge-fill');
+  const hudDiveFill = document.getElementById('hud-dive-fill');
+  const hudDiveSec = document.getElementById('hud-dive-sec');
+  const hudDiveRow = document.getElementById('hud-dive-row');
+  const hudDriftFill = document.getElementById('hud-drift-fill');
+  const hudDriftRow = document.getElementById('hud-drift-row');
   const leaderboardBody = document.getElementById('leaderboard-list');
   const controlHint = document.getElementById('control-hint');
   const stormWarning = document.getElementById('storm-warning');
@@ -102,18 +107,18 @@ export function createHud({
       bestLength = Math.round(len);
       try { localStorage.setItem(BEST_STORAGE_KEY, String(bestLength)); } catch {}
     }
-    if (bestLengthPill) bestLengthPill.textContent = `Best: ${bestLength} m`;
+    if (bestLengthPill) bestLengthPill.textContent = `BEST  ${bestLength} M`;
   }
   syncBestLength(bestLength);
 
-  // Build interactive 5-skin Sandwyrm picker with live 3D background preview!
+  // Build interactive 5-skin square swatch picker with live 3D background preview (zero text inside squares!)
   const skinButtons = [];
   function applySkinSelection(skinId, notify = true) {
     const skin = skins.find((s) => s.id === skinId) || skins[0];
     if (!skin) return;
     selectedSkinId = skin.id;
     try { localStorage.setItem(SKIN_STORAGE_KEY, skin.id); } catch {}
-    if (skinActiveNameEl) skinActiveNameEl.textContent = skin.name;
+    if (skinActiveNameEl) skinActiveNameEl.textContent = skin.name.toUpperCase();
     for (const { id, btn } of skinButtons) {
       btn.classList.toggle('selected', id === skin.id);
       btn.setAttribute('aria-checked', id === skin.id ? 'true' : 'false');
@@ -126,11 +131,12 @@ export function createHud({
     for (const skin of skins) {
       const btn = document.createElement('button');
       btn.type = 'button';
-      btn.className = 'skin-card';
+      btn.className = 'skin-swatch';
       btn.setAttribute('role', 'radio');
+      btn.setAttribute('aria-label', skin.name);
+      btn.title = skin.name;
       btn.style.setProperty('--skin-bg', skin.swatchBg);
       btn.style.setProperty('--skin-glow', skin.swatchGlow);
-      btn.innerHTML = `<span class="skin-orb"></span><span class="skin-name">${skin.name}</span>`;
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         applySkinSelection(skin.id, true);
@@ -203,9 +209,11 @@ export function createHud({
   }
 
   function setAudioMenuOpen(open) {
-    if (!audioMenuPanel || !audioMenuBtn) return;
+    if (!audioMenuPanel) return;
     audioMenuPanel.classList.toggle('hidden', !open);
-    audioMenuBtn.classList.toggle('open', open);
+    audioMenuBtn?.classList.toggle('open', open);
+    startAudioBtn?.classList.toggle('active', open);
+    quickAudioBtn?.classList.toggle('active', open);
     if (open) syncAudioUi(onGetAudioState?.());
   }
 
@@ -255,7 +263,7 @@ export function createHud({
   function syncFsUi() {
     const active = isFullscreenActive();
     quickFsBtn?.classList.toggle('active', active);
-    if (startFsBtn) startFsBtn.textContent = active ? 'Exit Fullscreen' : 'Fullscreen';
+    startFsBtn?.classList.toggle('active', active);
   }
 
   async function toggleFullscreen(e) {
@@ -332,7 +340,7 @@ export function createHud({
 
   window.addEventListener('pointerdown', (e) => {
     if (!audioMenuPanel || audioMenuPanel.classList.contains('hidden')) return;
-    if (audioMenuPanel.contains(e.target) || audioMenuBtn?.contains(e.target) || quickAudioBtn?.contains(e.target)) return;
+    if (audioMenuPanel.contains(e.target) || audioMenuBtn?.contains(e.target) || quickAudioBtn?.contains(e.target) || startAudioBtn?.contains(e.target)) return;
     setAudioMenuOpen(false);
   });
 
@@ -673,6 +681,17 @@ export function createHud({
       abDive.classList.toggle('active', Boolean(playerState.diveActive));
       abDive.classList.toggle('locked', Boolean(playerState.diveLocked));
     }
+    if (hudDiveFill) {
+      const dE = Math.max(0, Math.min(1, playerState.diveEnergy ?? 1));
+      hudDiveFill.style.width = `${Math.round(dE * 100)}%`;
+      hudDiveRow?.classList.toggle('active', Boolean(playerState.diveActive));
+      hudDiveRow?.classList.toggle('locked', Boolean(playerState.diveLocked));
+      if (hudDiveSec) {
+        if (playerState.diveActive) hudDiveSec.textContent = `${(dE * 5.0).toFixed(1)}s`;
+        else if (dE >= 0.99) hudDiveSec.textContent = 'READY';
+        else hudDiveSec.textContent = `${((1 - dE) * 5.0).toFixed(1)}s`;
+      }
+    }
     if (mobileDiveBtn) {
       mobileDiveBtn.style.setProperty('--charge', `${Math.round((playerState.diveEnergy ?? 1) * 100)}%`);
       mobileDiveBtn.classList.toggle('locked', Boolean(playerState.diveLocked));
@@ -681,6 +700,12 @@ export function createHud({
       abDriftFill.style.height = `${Math.round((playerState.driftEnergy ?? 1) * 100)}%`;
       abDrift.classList.toggle('active', Boolean(playerState.driftActive));
       abDrift.classList.toggle('locked', Boolean(playerState.driftLocked));
+    }
+    if (hudDriftFill) {
+      const drE = Math.max(0, Math.min(1, playerState.driftEnergy ?? 1));
+      hudDriftFill.style.width = `${Math.round(drE * 100)}%`;
+      hudDriftRow?.classList.toggle('active', Boolean(playerState.driftActive));
+      hudDriftRow?.classList.toggle('locked', Boolean(playerState.driftLocked));
     }
     if (mobileDriftPill) {
       mobileDriftPill.style.setProperty('--charge', `${Math.round((playerState.driftEnergy ?? 1) * 100)}%`);

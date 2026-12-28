@@ -263,16 +263,35 @@ async function init() {
     pendingDeathData = null;
     stormExposureTime = 0;
     stormLevel = 0;
-    sandwyrm.reset(0, 0, 0.16, 100);
+
+    // Instant <2ms restart: pick a safe open spawn point away from nearby bots without rebuilding 460 crystals or 15 bot trails!
+    let spawnX = 0;
+    let spawnZ = 0;
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const ang = attempt === 0 ? 0 : (attempt / 12) * Math.PI * 2;
+      const dist = attempt === 0 ? 0 : (110 + (attempt % 3) * 65);
+      const cx = Math.cos(ang) * dist;
+      const cz = Math.sin(ang) * dist;
+      let clear = true;
+      for (const b of botsSystem.bots) {
+        if (b.alive && Math.hypot(b.x - cx, b.z - cz) < 95) {
+          clear = false;
+          break;
+        }
+      }
+      if (clear) {
+        spawnX = cx;
+        spawnZ = cz;
+        break;
+      }
+    }
+
+    sandwyrm.reset(spawnX, spawnZ, 0.16, 100);
     chaseCamera.reset({
       position: sandwyrm.state.position,
       heading: sandwyrm.state.heading,
       radius: sandwyrm.state.radius,
     });
-    crystals.seedAmbient();
-    botsSystem.resetAll(sandwyrm.state.position);
-    terrain.clearCarve();
-    sandParticles.clear();
     sandwyrm.stampToCarveMap(terrain.stampCarve, true);
     input.setEnabled(true);
     hud.setMode('playing');
