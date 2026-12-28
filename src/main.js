@@ -464,8 +464,8 @@ async function init() {
     let boundaryInfo = { warning: false, outside: false, fatal: false, turnBias: 0, stormIntensity: 0 };
 
     if (mode === 'start') {
-      // Live scenic preview: hero worm sweeps gracefully across sunlit dunes & starter crystals
-      steer = 0.34 + Math.sin(elapsed * 0.45) * 0.16;
+      // Live scenic preview: hero worm sweeps gracefully across sunlit dunes while actively avoiding bots & rocks
+      steer = 0.28 + Math.sin(elapsed * 0.45) * 0.16;
       const bnd = arena.evaluateBoundary(sandwyrm.state.x, sandwyrm.state.z, sandwyrm.state.heading);
       if (Math.hypot(sandwyrm.state.x, sandwyrm.state.z) > 260) {
         const toCenter = Math.atan2(-sandwyrm.state.x, sandwyrm.state.z);
@@ -474,8 +474,59 @@ async function init() {
         while (diff < -Math.PI) diff += Math.PI * 2;
         steer = Math.max(-0.8, Math.min(0.8, diff * 1.4));
       }
+      // Obstacle & rival worm avoidance so the preview hero worm never clips through bots or rocks
+      let previewDive = false;
+      {
+        const px = sandwyrm.state.x;
+        const pz = sandwyrm.state.z;
+        const fwdX = Math.sin(sandwyrm.state.heading);
+        const fwdZ = -Math.cos(sandwyrm.state.heading);
+        const rightX = Math.cos(sandwyrm.state.heading);
+        const rightZ = Math.sin(sandwyrm.state.heading);
+        let avoidWeight = 0;
+        let avoidDir = 0;
+        let minFrontDist = 999;
+
+        const considerHazard = (hx, hz, hr) => {
+          const dx = hx - px;
+          const dz = hz - pz;
+          const fwd = dx * fwdX + dz * fwdZ;
+          if (fwd < -6 || fwd > 95) return;
+          const side = dx * rightX + dz * rightZ;
+          const latClear = hr + sandwyrm.state.radius + 14;
+          if (Math.abs(side) > latClear + fwd * 0.35) return;
+          const dist = Math.hypot(dx, dz) - hr;
+          if (dist < minFrontDist) minFrontDist = dist;
+          const w = Math.max(0, 1.0 - dist / 95);
+          avoidWeight = Math.max(avoidWeight, w * w);
+          avoidDir += (side >= 0 ? -1 : 1) * w;
+        };
+
+        for (let i = 0; i < environment.rockObstacles.length; i++) {
+          const r = environment.rockObstacles[i];
+          considerHazard(r.x, r.z, r.radius + 4);
+        }
+        for (let bi = 0; bi < botsSystem.bots.length; bi++) {
+          const b = botsSystem.bots[bi];
+          if (!b.alive || (b.diveDepth || 0) > 2.4) continue;
+          const samples = b.bodySamples;
+          for (let k = 0; k < samples.length; k += 2) {
+            const s = samples[k];
+            considerHazard(s.x, s.z, s.radius + 2);
+          }
+        }
+        if (avoidWeight > 0.05) {
+          const turnSign = avoidDir !== 0 ? Math.sign(avoidDir) : 1;
+          steer = Math.max(-1, Math.min(1, turnSign * Math.min(1.0, 0.55 + avoidWeight * 0.9)));
+        }
+        if (minFrontDist < 22) {
+          previewDive = true;
+        }
+      }
+
       sandwyrm.update(dt, elapsed, steer, false, {
         disableSurgeDrain: true,
+        diving: previewDive,
         turnBias: bnd.turnBias,
         cameraPos: camera.position,
       });
@@ -488,10 +539,18 @@ async function init() {
         sampleTrail: sandwyrm.sampleTrail,
         bank: sandwyrm.state.bank,
         driftFactor: 0,
-        diveActive: false,
+        diveActive: previewDive,
       });
       crystals.update(dt, elapsed, camera.position);
       botsSystem.update(dt, elapsed, sandwyrm, camera);
+      checkCollisions({
+        playerWorm: sandwyrm,
+        botsSystem,
+        rockObstacles: environment.rockObstacles,
+        ignorePlayerDeath: true,
+        onPlayerDeath: () => {},
+        onBotDeath: (bot) => botsSystem.killBot(bot),
+      });
       arena.update(elapsed);
       stormLevel += (0 - stormLevel) * (1 - Math.exp(-2.5 * dt));
       stampAllWormsToCarveMap(dt);
