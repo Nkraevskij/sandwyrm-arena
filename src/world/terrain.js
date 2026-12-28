@@ -550,7 +550,7 @@ function buildGeoClipmapGeometry() {
         positions.push(ix, c, iz);
       }
     }
-    const hole = 11;
+    const hole = 15;
     for (let iz = -H; iz < H; iz++) {
       for (let ix = -H; ix < H; ix++) {
         if (level > 0 && ix >= -hole && ix < hole && iz >= -hole && iz < hole) continue;
@@ -747,17 +747,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
 
         vec2 hUV = clipAt / DESERT_L;
         vec4 HData = texture2D(uHeightTex, hUV);
+        // Identical height function on ALL clipmap rings -> 100% crack-free & sliver-free ring seams!
         float sandH = HData.r;
-        // Pre-filter coarse far clipmap vertices (c >= 8m) so distant dune crests stay silky-curved, NEVER jagged triangles!
-        if (clipC >= 7.5) {
-          float ho = (clipC * 0.35) / DESERT_L;
-          sandH = 0.25 * (
-            texture2D(uHeightTex, hUV + vec2( ho,  ho)).r +
-            texture2D(uHeightTex, hUV + vec2(-ho,  ho)).r +
-            texture2D(uHeightTex, hUV + vec2( ho, -ho)).r +
-            texture2D(uHeightTex, hUV + vec2(-ho, -ho)).r
-          );
-        }
         vec3 objectNormal = normalize(vec3(-HData.g, 1.0, -HData.b));
 
         // Real 3D sculpted sand banks (+2.4m), canyons (-1.9m), and LIVE traveling 3D underground Dive sand waves (player + bots!)
@@ -766,7 +757,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         if (deepCarve > 0.0) {
           vec2 cUV = worldToCarveUV(clipAt);
           if (cUV.x > 0.006 && cUV.x < 0.994 && cUV.y > 0.006 && cUV.y < 0.994) {
-            float o = max(0.75 / ${CARVE_TEX_SIZE.toFixed(1)}, 0.40 * clipC / ${CARVE_WORLD_SPAN.toFixed(1)});
+            // Ring-independent carve filter offset so adjacent clipmap rings match height 1:1 at seams
+            float o = 0.75 / ${CARVE_TEX_SIZE.toFixed(1)};
             vec4 tAvg = 0.25 * (
               texture2D(uCarveMap, cUV + vec2( o,  o)) +
               texture2D(uCarveMap, cUV + vec2(-o,  o)) +
@@ -781,8 +773,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           vec4 dwV = evalDiveWave(clipAt, uTime);
           sandH += dwV.x * diveWaveFade;
         }
-        if (clipC > 1.5 && max(abs(position.x), abs(position.z)) < 12.5) {
-          sandH -= 0.02 * clipC;
+        // Tuck the 1-ring inner safety overlap cleanly below the finer ring so it NEVER pokes through shadowed valleys
+        if (clipC > 1.5 && max(abs(position.x), abs(position.z)) < 15.5) {
+          sandH -= 0.06 * clipC;
         }
         #ifdef USE_TANGENT
           vec3 objectTangent = vec3( tangent.xyz );
