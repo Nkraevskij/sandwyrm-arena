@@ -107,31 +107,40 @@ function createSkyDome(sunDir, rippleTex = null) {
         return v;
       }
 
-      // Smooth ridged + eroded canyon mesa silhouette (ZERO blocky pixel stairs!)
+      // Broad, monumental eroded desert mesas & sweeping sandstone escarpments (ZERO spiky cones!)
       float desertRange(float az, float k) {
         float wrapA = az * 6.2831853;
         vec2 c1 = vec2(cos(wrapA), sin(wrapA));
-        // Seamless periodic 2D coordinates on unit circle -> 100% seamless 360 deg with zero wrap seams!
-        float f1 = 2.4 + k * 1.35;
-        float f2 = 6.2 + k * 2.80;
-        float f3 = 15.5 + k * 5.20;
-        float f4 = 34.0 + k * 9.00;
-        vec2 seed = vec2(k * 7.31 + 1.9, k * 4.17 + 3.2);
+        vec2 seed = vec2(k * 9.17 + 2.3, k * 5.43 + 4.1);
 
-        float n1 = skyNoise(c1 * f1 + seed);
-        float n2 = 1.0 - abs(skyNoise(c1 * f2 + seed * 1.7) * 2.0 - 1.0); // sharp eroded ridge!
-        float n3 = 1.0 - abs(skyNoise(c1 * f3 + seed * 2.9) * 2.0 - 1.0);
-        float n4 = skyNoise(c1 * f4 + seed * 4.1);
+        // Wide, cinematic horizontal proportions (low frequencies -> grand sweeping massifs, never needles!)
+        float broad = skyFbm(c1 * (1.25 + k * 0.55) + seed);
+        float medium = skyFbm(c1 * (2.90 + k * 1.15) + seed * 1.6);
+        float detail = skyNoise(c1 * (7.50 + k * 2.60) + seed * 2.7);
+        float micro = skyNoise(c1 * (16.0 + k * 4.50) + seed * 3.9);
 
-        // Mix broad sweeping desert massifs with sculpted jagged peaks & smooth flat-topped canyon mesas
-        float raw = n1 * 0.54 + n2 * n2 * 0.30 + n3 * 0.11 + n4 * 0.05;
-        // Open scenic valleys between monumental ranges
-        float valley = smoothstep(0.24, 0.86, raw);
-        // Smooth sculptural mesa tabletop flattening (C1 continuous, NEVER harsh floor() pixels!)
-        float mesa = valley > 0.62 ? (0.62 + (valley - 0.62) * 0.42) : valley;
-        float peakMix = mix(valley, mesa, smoothstep(0.35, 0.75, skyNoise(c1 * 1.9 + seed + 5.1)));
-        float maxElev = 0.145 - k * 0.024;
-        return peakMix * maxElev + 0.008;
+        // Layer 2 (nearest): smooth, sweeping distant mega-dune silhouettes bridging the 3D erg into the horizon
+        if (k > 1.5) {
+          float duneSwell = broad * 0.68 + medium * 0.26 + detail * 0.06;
+          return smoothstep(0.28, 0.88, duneSwell) * 0.034 + 0.004;
+        }
+
+        // Layers 0 & 1: Monumental flat-topped canyon mesas & wide weathered desert shield-walls
+        float shape = broad * 0.62 + medium * 0.27 + detail * 0.08 + micro * 0.03;
+        // Wide open desert valleys between grand plateaus
+        float mass = smoothstep(0.32, 0.82, shape);
+        // Sculpted flat-topped mesa plateauing (smooth geological shelf, zero sharp spikes!)
+        float plateauH = 0.58 + 0.14 * skyNoise(c1 * 1.6 + seed + 6.2);
+        float mesaTop = plateauH + (mass - plateauH) * 0.16;
+        float terraced = mass > plateauH ? mesaTop : mass;
+        // Blend flat-topped mesas with broad weathered ridges
+        float mesaMix = smoothstep(0.30, 0.72, skyNoise(c1 * 1.15 + seed + 3.7));
+        float profile = mix(mass * 0.88, terraced, mesaMix);
+        // Subtle geological erosion notches along the ridge line
+        profile += (micro - 0.5) * 0.032 * smoothstep(0.15, 0.55, profile);
+
+        float maxElev = k < 0.5 ? 0.088 : 0.058;
+        return max(0.0, profile) * maxElev + 0.006;
       }
 
       void main() {
@@ -140,65 +149,72 @@ function createSkyDome(sunDir, rippleTex = null) {
         float s = max(dot(v, uSunDir), 0.0);
         float az = vAz;
 
-        // Luminous warm dusty-gold desert horizon rising into smoky desert-bronze zenith (matched 1:1 to terrain refHaze!)
-        vec3 hz = mix(vec3(0.26, 0.160, 0.098), vec3(0.50, 0.315, 0.185), smoothstep(-0.7, 0.8, -v.z));
-        hz *= 0.86 + 0.30 * exp(-max(elev, 0.0) * 7.5);
-        hz += vec3(0.84, 0.52, 0.25) * pow(s, 5.0) * 0.36 + vec3(1.0, 0.72, 0.40) * pow(s, 36.0) * 0.20;
+        // Cinematic desert sky: luminous golden-apricot horizon -> warm bronze mid-sky -> deep sun-baked desert slate zenith!
+        vec3 hzBase = mix(vec3(0.32, 0.205, 0.132), vec3(0.58, 0.375, 0.220), smoothstep(-0.7, 0.8, -v.z));
+        vec3 hz = hzBase * (0.90 + 0.28 * exp(-max(elev, 0.0) * 8.5));
+        hz += vec3(0.92, 0.58, 0.27) * pow(s, 4.5) * 0.42 + vec3(1.0, 0.76, 0.44) * pow(s, 32.0) * 0.24;
         hz = mix(hz, vec3(0.125, 0.052, 0.020) * (0.8 + 1.3 * s), uStorm * 0.93);
 
-        vec3 zenith = vec3(0.22, 0.19, 0.185) + hz * 0.24;
-        vec3 col = mix(hz, zenith, smoothstep(0.03, 0.58, elev) * 0.88);
+        // Warm ochre mid-sky transitioning smoothly into a rich, deep cinematic desert zenith (never flat muddy beige!)
+        vec3 midSky = mix(vec3(0.28, 0.21, 0.175), vec3(0.46, 0.33, 0.23), smoothstep(-0.6, 0.8, -v.z))
+                    + vec3(0.55, 0.34, 0.16) * pow(s, 4.0) * 0.22;
+        vec3 zenith = vec3(0.155, 0.165, 0.205) + vec3(0.16, 0.11, 0.07) * pow(s, 2.0);
+        vec3 col = mix(hz, midSky, smoothstep(0.015, 0.22, elev));
+        col = mix(col, zenith, smoothstep(0.18, 0.72, elev));
 
-        // Soft drifting high-altitude desert dust ribbons & sunlit cirrus streaks
-        float band = skyFbm(vec2(az * 2.5 + uTime * 0.0018, elev * 1.8)) * 0.60
-                   + skyFbm(vec2(az * 6.0 - uTime * 0.0032, elev * 3.4 + 0.4)) * 0.40;
-        col *= 0.88 + 0.24 * band;
-
-        if (elev > 0.025) {
-          vec2 u = v.xz / (elev + 0.18);
-          float w = skyFbm(u * vec2(0.050, 0.16) + vec2(uTime * 0.0010, 0.2)) * 0.62
-                  + skyFbm(u * vec2(0.13, 0.48) + vec2(uTime * 0.0022, 0.6)) * 0.38;
-          col += vec3(1.0, 0.76, 0.50) * smoothstep(0.46, 0.78, w) * smoothstep(0.03, 0.26, elev) * (0.06 + 0.46 * pow(s, 4.0));
+        // Sweeping high-altitude wind-carved cirrus & golden desert dust clouds with sunlit undersides
+        if (elev > 0.015) {
+          vec2 u = v.xz / (elev + 0.16);
+          float drift = uTime * 0.0014;
+          float c1 = skyFbm(u * vec2(0.042, 0.135) + vec2(drift, 0.25));
+          float c2 = skyFbm(u * vec2(0.115, 0.340) + vec2(-drift * 1.6, 0.72 + c1 * 0.35));
+          float wisps = smoothstep(0.44, 0.82, c1 * 0.62 + c2 * 0.38);
+          float cloudFade = smoothstep(0.02, 0.14, elev) * (1.0 - smoothstep(0.58, 0.92, elev));
+          // Shadowed dusty-umber cloud belly + radiant golden sunlit cloud rim
+          vec3 cloudShadow = mix(midSky * 0.78, vec3(0.24, 0.165, 0.135), 0.55);
+          vec3 cloudLit    = mix(vec3(0.86, 0.64, 0.42), vec3(1.0, 0.82, 0.56), pow(s, 2.2));
+          float litBias = clamp(0.32 + 0.68 * pow(s, 2.0) + (c2 - 0.5) * 0.35, 0.0, 1.0);
+          vec3 cloudCol = mix(cloudShadow, cloudLit, litBias);
+          col = mix(col, cloudCol, wisps * cloudFade * (0.28 + 0.36 * pow(s, 1.8)) * (1.0 - uStorm * 0.85));
         }
 
-        // Warm atmospheric sun corona behind the distant mountain ranges
-        col += vec3(1.0, 0.76, 0.46) * (pow(s, 900.0) * 0.85 + pow(s, 140.0) * 0.28 + pow(s, 22.0) * 0.11) * (1.0 - uStorm * 0.85);
+        // Radiant low desert sun corona & atmospheric Mie bloom
+        col += vec3(1.0, 0.76, 0.44) * (pow(s, 750.0) * 0.95 + pow(s, 110.0) * 0.32 + pow(s, 16.0) * 0.14) * (1.0 - uStorm * 0.85);
         col = mix(col, vec3(3.4, 2.55, 1.65) * (1.0 - 0.35 * smoothstep(0.99985, 0.9992, s)), smoothstep(0.9989, 0.9992, s) * (1.0 - uStorm * 0.94));
 
-        // 4 monumental sculpted desert mountain & canyon mesa ranges with directional cliff sunlight & layered valley mist!
-        vec3 hzFlat = mix(vec3(0.26, 0.160, 0.098), vec3(0.50, 0.315, 0.185), smoothstep(-0.7, 0.8, -v.z));
-        hzFlat += vec3(0.82, 0.50, 0.24) * pow(s, 5.0) * 0.32;
+        // 3 monumental layered desert ranges (far plateaus -> mid canyon escarpments -> near mega-dune silhouettes)
+        vec3 hzFlat = hzBase + vec3(0.88, 0.54, 0.26) * pow(s, 4.5) * 0.36;
         vec2 sunHoriz = normalize(uSunDir.xz + 1e-5);
-        vec2 azTan = normalize(vec2(-v.z, v.x) + 1e-5); // horizontal tangent along increasing az
+        vec2 azTan = normalize(vec2(-v.z, v.x) + 1e-5);
         float sunAlongAz = dot(azTan, sunHoriz);
 
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < 3; i++) {
           float k = float(i);
           float h = desertRange(az, k);
-          float eps = 0.0018;
+          float eps = 0.0024;
           float hL = desertRange(az - eps, k);
           float hR = desertRange(az + eps, k);
-          float slope = clamp((hR - hL) * 42.0, -1.0, 1.0);
+          float slope = clamp((hR - hL) * 38.0, -1.0, 1.0);
 
-          // Crisp antialiased mountain silhouette
-          float mask = smoothstep(h + 0.0018, h - 0.0012, elev);
+          // Soft atmospheric antialiased silhouette
+          float mask = smoothstep(h + 0.0022, h - 0.0014, elev);
           if (mask > 0.001) {
-            // Directional cliff-face illumination: sunlit golden rock ledges vs shadowed dusty umber canyons!
-            float faceLit = clamp(0.5 + slope * sunAlongAz * 0.58 + 0.18 * pow(s, 3.0), 0.0, 1.0);
-            float strata = 0.90 + 0.18 * sin(elev * (145.0 + k * 35.0) + h * 18.0);
+            // Directional cliff-face illumination & subtle horizontal sandstone strata
+            float faceLit = clamp(0.48 + slope * sunAlongAz * 0.55 + 0.22 * pow(s, 2.5), 0.0, 1.0);
+            float strata = 0.93 + 0.12 * sin(elev * (160.0 + k * 40.0) + h * 14.0);
 
-            vec3 shadowRock = hzFlat * mix(0.76, 0.44, k / 3.0) * vec3(0.96, 0.88, 0.84);
-            vec3 litRock    = hzFlat * mix(1.06, 0.84, k / 3.0) * vec3(1.12, 0.98, 0.84);
+            vec3 shadowRock = hzFlat * mix(0.80, 0.58, k / 2.0) * vec3(0.94, 0.86, 0.82);
+            vec3 litRock    = hzFlat * mix(1.06, 0.92, k / 2.0) * vec3(1.12, 0.98, 0.84);
             vec3 rockCol = mix(shadowRock, litRock, faceLit) * strata;
 
-            // Golden backlit ridge rimlight where peaks catch the low desert sun!
-            float ridgeRim = smoothstep(h - 0.007, h, elev) * (0.25 + 0.95 * pow(s, 4.0));
-            rockCol += vec3(0.95, 0.64, 0.34) * ridgeRim * mix(0.14, 0.30, k / 3.0);
+            // Delicate sunlit golden rim catching mesa edges & far dune crests
+            float ridgeRim = smoothstep(h - 0.0055, h, elev) * (0.28 + 0.90 * pow(s, 3.0));
+            rockCol += vec3(0.98, 0.68, 0.36) * ridgeRim * mix(0.14, 0.26, k / 2.0);
 
-            // Layered valley mist: lower canyon bases dissolve organically into luminous desert haze!
-            float valleyMist = 1.0 - smoothstep(-0.005, max(0.015, h * 0.72), elev);
-            float distHaze = mix(0.62, 0.16, k / 3.0);
-            rockCol = mix(rockCol, hzFlat * 1.04, clamp(distHaze + valleyMist * 0.52, 0.0, 0.92));
+            // Deep luminous desert haze dissolving mountain bases seamlessly into the horizon!
+            float valleyMist = 1.0 - smoothstep(-0.004, max(0.012, h * 0.78), elev);
+            float distHaze = mix(0.68, 0.28, k / 2.0);
+            rockCol = mix(rockCol, hzFlat * 1.03, clamp(distHaze + valleyMist * 0.58, 0.0, 0.94));
 
             col = mix(col, rockCol, mask * (1.0 - uStorm * 0.90));
           }

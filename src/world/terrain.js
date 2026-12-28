@@ -662,12 +662,12 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     return vec4(maxH, maxGrad.x, maxGrad.y, clamp(mask, 0.0, 1.0));
   }
 
-  // Rich, moody, cinematic warm bronze-amber desert haze + blinding sandstorm murk when uStorm > 0!
+  // Rich, luminous warm bronze-amber desert haze matching the redesigned sky dome horizon 1:1!
   vec3 refHaze(vec3 v, vec3 sunD, float stormAmt) {
     float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), sunD), 0.0);
-    vec3 c = mix(vec3(0.24, 0.145, 0.088), vec3(0.46, 0.285, 0.165), smoothstep(-0.7, 0.8, -v.z));
-    c *= 0.86 + 0.26 * exp(-max(v.y, 0.0) * 8.0);
-    c += vec3(0.76, 0.46, 0.22) * pow(s, 6.0) * 0.32 + vec3(0.95, 0.66, 0.36) * pow(s, 40.0) * 0.16;
+    vec3 c = mix(vec3(0.32, 0.205, 0.132), vec3(0.58, 0.375, 0.220), smoothstep(-0.7, 0.8, -v.z));
+    c *= 0.90 + 0.28 * exp(-max(v.y, 0.0) * 8.5);
+    c += vec3(0.92, 0.58, 0.27) * pow(s, 4.5) * 0.42 + vec3(1.0, 0.76, 0.44) * pow(s, 32.0) * 0.24;
     return mix(c, vec3(0.125, 0.052, 0.020) * (0.8 + 1.3 * s), stormAmt * 0.93);
   }
 
