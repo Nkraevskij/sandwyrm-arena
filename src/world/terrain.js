@@ -973,30 +973,25 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         vec3 dirHaze = refHaze(v, uSunDir, uStorm);
         col = mix(col, dirHaze * vec3(1.08, 0.96, 0.82), sal * 0.22 * (0.35 + 0.65 * sh));
 
-        // Apocalyptic boiling dark sandstorm wall around arena edge (r = 558m) + raging wind-whipped sand sheets inside!
+        // Keep 100% crisp PBR sand ripples, dune shadows & lighting inside the storm zone (NEVER paint blurry noise over terrain!)
         float ring = length(vSandWorldPos.xz);
-        vec3 stormC = vec3(0.0);
-        if (ring > STORM_WALL - 95.0 || uStorm > 0.02) {
-          stormC = stormWallCol(vSandWorldPos, uRippleTex, uTime);
-          // Fast howling wind-driven sand sheets ripping across the dunes inside the storm
-          float gustSheet1 = texture2D(uRippleTex, vec2(sandXZ.x * 0.014 - uTime * 0.42, sandXZ.y * 0.036 - uTime * 1.65)).a;
-          float gustSheet2 = texture2D(uRippleTex, vec2(sandXZ.x * 0.030 - uTime * 0.72, sandXZ.y * 0.078 - uTime * 2.45)).a;
-          float sheetMask = smoothstep(0.38, 0.84, gustSheet1 * 0.62 + gustSheet2 * 0.38);
-          vec3 sheetCol = mix(vec3(0.24, 0.13, 0.062), vec3(0.68, 0.44, 0.23), sheetMask * (0.5 + 0.5 * toSun));
-          stormC = mix(stormC, sheetCol, 0.45 + 0.35 * sheetMask);
-          float edgeBlend = smoothstep(STORM_WALL - 95.0, STORM_WALL + 40.0, ring) * (1.0 - exp(-d * 0.035));
-          col = mix(col, stormC, clamp(edgeBlend + uStorm * sheetMask * 0.42, 0.0, 0.92));
+        float stormZone = smoothstep(STORM_WALL - 70.0, STORM_WALL + 50.0, ring);
+        // Subtle moody storm-cloud darkening on ground while keeping every sand ripple razor-sharp
+        col *= (1.0 - stormZone * 0.24);
+        // Crisp high-frequency windblown sand saltation skimming across dunes inside the storm
+        if (stormZone > 0.01 || uStorm > 0.01) {
+          float sBoost = max(stormZone * 0.65, uStorm);
+          float wFine1 = texture2D(uRippleTex, vec2(sandXZ.x * 0.045 - uTime * 0.55, sandXZ.y * 0.14 - uTime * 2.2)).a;
+          float wFine2 = texture2D(uRippleTex, vec2(sandXZ.x * 0.095 - uTime * 0.90, sandXZ.y * 0.26 - uTime * 3.1)).a;
+          float fineSalt = smoothstep(0.50, 0.88, wFine1 * 0.55 + wFine2 * 0.45) * smoothstep(3.0, 22.0, d);
+          col = mix(col, dirHaze * vec3(1.12, 0.96, 0.80), fineSalt * sBoost * 0.26);
         }
 
-        // Cinematic valley-hugging atmospheric mist + storm-wall horizon merge
+        // Physical exponential atmospheric fog (smoothly swallows distant dunes into warm storm air without muddy ground blobs!)
         float low = exp(-max(vSandWorldPos.y - 2.0, 0.0) * 0.075);
-        float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.46, 1.18, low) * (1.0 + uStorm * 7.0), 1.48));
-        vec3 farCol = mix(
-          dirHaze,
-          stormC,
-          smoothstep(STORM_WALL - 65.0, STORM_WALL, ring) * stormWallSeen(stormWallDist(uCameraPos.xz, normalize(q.xz + 1e-5))) * (1.0 - uStorm * 0.6)
-        );
-        col = mix(col, farCol, clamp(fogAmt, 0.0, 0.95));
+        float stormFogBoost = 1.0 + uStorm * 4.8 + stormZone * 1.35;
+        float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.46, 1.18, low) * stormFogBoost, 1.48));
+        col = mix(col, dirHaze, clamp(fogAmt, 0.0, 0.95));
 
         gl_FragColor = vec4(col, 1.0);
         `

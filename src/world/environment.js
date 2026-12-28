@@ -266,18 +266,20 @@ function createSkyDome(sunDir, rippleTex = null) {
                   float hEnv = (1.0 - smoothstep(topH * 0.34, topH, p.y)) * smoothstep(-40.0, 12.0, p.y);
 
                   if (rEnv * hEnv > 0.004) {
-                    // Continuous 3D swirling volumetric dust density in world space (zero seams, zero squares!)
-                    vec2 wUV1 = p.xz * 0.0040 + vec2(p.y * 0.0028 + uTime * 0.022, -p.y * 0.0020 - uTime * 0.014);
-                    vec2 wUV2 = p.xz * 0.0108 + vec2(-p.y * 0.0056 - uTime * 0.038, p.y * 0.0044 + uTime * 0.026);
+                    // Organic curved 3D swirling cumulus density (domain-warped -> ZERO straight diagonal stripes!)
+                    float warpA = sin(p.y * 0.028 + p.x * 0.012 - uTime * 0.35) * 0.08;
+                    float warpB = cos(p.y * 0.022 - p.z * 0.014 + uTime * 0.28) * 0.08;
+                    vec2 wUV1 = p.xz * 0.0036 + vec2(warpA + uTime * 0.018, warpB - uTime * 0.012);
+                    vec2 wUV2 = p.xz * 0.0095 + vec2(-warpB * 1.4 - uTime * 0.032, warpA * 1.4 + p.y * 0.0018 + uTime * 0.020);
                     float n1 = texture2D(uRippleTex, wUV1).a;
                     float n2 = texture2D(uRippleTex, wUV2).a;
-                    float rawD = n1 * 0.58 + n2 * 0.42;
-                    float dens = smoothstep(0.18, 0.78, rawD) * hEnv * rEnv;
+                    float rawD = n1 * 0.60 + n2 * 0.40;
+                    float dens = smoothstep(0.20, 0.78, rawD) * hEnv * rEnv;
 
                     if (dens > 0.004) {
                       // True volumetric sun self-shadowing: sample cloud density toward the sun & upward!
                       vec3 pSun = p + uSunDir * 32.0 + vec3(0.0, 14.0, 0.0);
-                      vec2 sUV1 = pSun.xz * 0.0040 + vec2(pSun.y * 0.0028 + uTime * 0.022, -pSun.y * 0.0020 - uTime * 0.014);
+                      vec2 sUV1 = pSun.xz * 0.0036 + vec2(warpA + uTime * 0.018, warpB - uTime * 0.012);
                       float nSun = texture2D(uRippleTex, sUV1).a;
                       float sunTrans = exp(-smoothstep(0.18, 0.80, nSun) * 2.85);
 
