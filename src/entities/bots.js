@@ -57,9 +57,9 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
 
   const BOT_COUNT = BOT_DEFS.length;
   const MAX_SEG_PER_BOT = 100;
-  // 340-slot instanced LOD pool (1 draw call!) guarantees ALL 11 bots render smoothly at full physical length
-  // with ZERO pop-in while keeping total scene polygons strictly <= 180K tris!
-  const TOTAL_SEG_SLOTS = 340;
+  // 680-slot instanced LOD pool (1 draw call!) guarantees ALL 15 bots keep a rock-steady segment count
+  // with ZERO slot-stealing pop/jitter when bots cross in distance or eat crystals!
+  const TOTAL_SEG_SLOTS = 680;
 
   const botHeadGeo = headLodGeometry.clone();
   const botHeadDissolveArr = new Float32Array(BOT_COUNT);
@@ -411,10 +411,11 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   }
 
   function syncBotScale(bot) {
-    bot.radius = computeWormRadius(bot.length);
+    const effLen = bot.displayLength || bot.length;
+    bot.radius = computeWormRadius(effLen);
     bot.wormScale = bot.radius * 2.0;
     bot.segSpacing = bot.wormScale * 0.198;
-    bot.segmentCount = computeBotSegCount(bot.length, bot.segSpacing);
+    bot.segmentCount = computeBotSegCount(effLen, bot.segSpacing);
   }
 
   const bots = BOT_DEFS.map((def, idx) => {
@@ -441,6 +442,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       bank: 0,
       speed: 42,
       length: def.startLen,
+      displayLength: def.startLen,
       radius: initR,
       wormScale: initScale,
       segSpacing: initSpacing,
@@ -490,6 +492,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     // Respawn scaled dynamically so top-skill bots still bounce back strong while arena keeps varied sizes
     const baseStart = 105 + Math.random() * 95 + (bot.skill > 0.88 ? 45 : 0);
     bot.length = baseStart;
+    bot.displayLength = baseStart;
     syncBotScale(bot);
     bot.alive = true;
     bot.dying = false;
@@ -1092,10 +1095,6 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
           botPushZ = penNz * stepPush;
         }
       }
-      if (botPushX !== 0 || botPushZ !== 0) {
-        bot.x += botPushX;
-        bot.z += botPushZ;
-      }
       if (botTargetLift > 0.4) {
         bot.liftTime += dt;
       } else if (bot.lift < 0.35) {
@@ -1120,9 +1119,11 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       const totalMove = bot.speed * dt;
       const subSteps = Math.max(1, Math.min(12, Math.ceil(totalMove / 0.35)));
       const subDt = dt / subSteps;
-      const stepDist = totalMove / subSteps;
-      const stepX = fx * stepDist;
-      const stepZ = fz * stepDist;
+      const pushSubX = botPushX / subSteps;
+      const pushSubZ = botPushZ / subSteps;
+      const stepX = (fx * totalMove) / subSteps + pushSubX;
+      const stepZ = (fz * totalMove) / subSteps + pushSubZ;
+      const stepDist = Math.hypot(stepX, stepZ);
       const springK = 14.0;
       const tr = bot.trail;
 
@@ -1203,6 +1204,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       if (picked.gained > 0) {
         bot.length = Math.min(750, bot.length + picked.gained);
       }
+      // Smoothly interpolate visual displayLength so eating crystals NEVER snaps the tail in 1 frame!
+      bot.displayLength += (bot.length - bot.displayLength) * (1 - Math.exp(-5.0 * dt));
       syncBotScale(bot);
 
       // Seat head lower into the sand so bots plow through dunes instead of hovering like a floating train!
@@ -1292,13 +1295,10 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         riderInstanced.setMatrixAt(riderCursor++, tmpMat);
       }
 
-      // Fair distance-tiered budget within 340 slots so ALL 11 bots ALWAYS render simultaneously
-      // while strideRatio preserves 100% of every giant's true physical length!
-      const remainingBots = Math.max(1, renderOrder.length - rIdx);
+      // Rock-steady segment count within 680 slots (15 * 44 = 660 <= 680) — ZERO distance-threshold snapping or slot stealing!
       const remainingSlots = Math.max(0, TOTAL_SEG_SLOTS - segCursor);
-      const fairShare = Math.max(14, Math.floor(remainingSlots / remainingBots) + 16);
-      const distCap = camDist < 190 ? 48 : (camDist < 380 ? 28 : 16);
-      const renderSegMax = Math.min(bot.segmentCount, distCap, fairShare);
+      const targetCap = camDist < 650 ? 44 : 24;
+      const renderSegMax = Math.min(bot.segmentCount, targetCap, remainingSlots);
       const strideRatio = bot.segmentCount / Math.max(1, renderSegMax);
       const effSpacing = bot.segSpacing * Math.min(3.4, strideRatio);
 
@@ -1346,8 +1346,9 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         const tailScalePrev = 1.0 - tailTPrev * tailTPrev * 0.82;
         const tailScaleNext = 1.0 - tailTNext * tailTNext * 0.82;
 
-        const waveAmp = (0.24 + (bot.isSurging ? 0.16 : 0)) * (1.0 - tailT * 0.65);
-        const wave = Math.sin(time * 3.4 - i * 0.34 + bi * 1.3) * waveAmp;
+        const waveAmp = (0.22 + (bot.isSurging ? 0.14 : 0)) * (1.0 - tailT * 0.65);
+        // Phase-locked to physical arc-length curDist (NEVER discrete index i) so tails glide smoothly with zero phase-jump!
+        const wave = Math.sin(time * 3.4 - curDist * 0.13 + bi * 1.3) * waveAmp;
         const yCur = evalBotSpineY(tmpPos, t, tailT, tailScale) + wave;
         const yPrev = evalBotSpineY(tmpPrev, tPrev, tailTPrev, tailScalePrev);
         const yNext = evalBotSpineY(tmpNext, tNext, tailTNext, tailScaleNext);
@@ -1361,9 +1362,9 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         tmpSide.crossVectors(tmpFwd, tmpUp).normalize();
         tmpUp.crossVectors(tmpSide, tmpFwd).normalize();
 
-        // Organic lateral serpentine slither (zero at i=0 and damped near tail tip so body stays cohesive!)
-        const slitherEnv = Math.min(1, i / 4.5) * (1.0 - t * 0.55);
-        const latSway = Math.sin(time * 3.1 - i * 0.32 + bi * 1.7) * (0.42 + (bot.isSurging ? 0.22 : 0)) * slitherEnv;
+        // Organic lateral serpentine slither phase-locked to physical arc-length curDist!
+        const slitherEnv = Math.min(1, curDist / 14.0) * (1.0 - t * 0.55);
+        const latSway = Math.sin(time * 3.1 - curDist * 0.12 + bi * 1.7) * (0.38 + (bot.isSurging ? 0.20 : 0)) * slitherEnv;
         tmpPos.x += tmpSide.x * latSway;
         tmpPos.z += tmpSide.z * latSway;
 
@@ -1411,7 +1412,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         }
       }
 
-      if (bot.alive && sandParticles && camera && camDist < 290) {
+      if (bot.alive && sandParticles && camera && camDist < 340) {
         sandParticles.emitWorm(1 + bi, dt, time, camera.position, {
           x: bot.x,
           z: bot.z,
@@ -1497,6 +1498,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       bot.z = sp.z;
       bot.heading = Math.random() * Math.PI * 2;
       bot.length = def.startLen;
+      bot.displayLength = def.startLen;
       syncBotScale(bot);
       bot.alive = true;
       bot.dying = false;
@@ -1548,22 +1550,22 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       const d = b.diveDepth || 0;
       if (d <= 0.65) continue;
       const d2 = (b.x - focusPos.x) ** 2 + (b.z - focusPos.z) ** 2;
-      if (d2 < 280 * 280) diving.push({ b, d2 });
+      if (d2 < 420 * 420) diving.push({ b, d2 });
     }
     diving.sort((a, b) => a.d2 - b.d2);
     const p = new THREE.Vector3();
     for (let k = 0; k < Math.min(maxWorms, diving.length); k++) {
       const bot = diving[k].b;
-      const t = Math.max(0, Math.min(1, ((bot.diveDepth || 0) - 0.6) / 3.0));
+      const t = Math.max(0, Math.min(1, ((bot.diveDepth || 0) - 0.45) / 2.6));
       const strength = t * t * (3 - 2 * t);
-      const step = bot.radius * 1.55;
+      const step = bot.radius * 1.75;
       for (let j = 0; j < 4; j++) {
         sampleTrail(bot.trail, j * step, p);
         out.push({
           x: p.x,
           z: p.z,
-          r: bot.radius * (2.35 - j * 0.12),
-          s: strength * (1.0 - j * 0.16),
+          r: bot.radius * (2.65 - j * 0.14),
+          s: strength * (1.08 - j * 0.15),
         });
       }
     }

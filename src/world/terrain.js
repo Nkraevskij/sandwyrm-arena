@@ -21,7 +21,7 @@ const CARVE_WORLD_SPAN = DESERT_TILE;
 const CARVE_WORLD_HALF = CARVE_WORLD_SPAN * 0.5;
 const CARVE_TEX_SIZE = 1024;
 const MAX_CAPSULE_STAMPS = 32;
-const CLIPMAP_HALF = 40;
+const CLIPMAP_HALF = 24;
 
 // Lower dramatic golden sun (elev = 0.245 rad = 14.0 deg toward -Z) so sweeping dunes cast long cinematic shadows without darkening valleys
 export const SUN_ELEV = 0.245;
@@ -550,7 +550,7 @@ function buildGeoClipmapGeometry() {
         positions.push(ix, c, iz);
       }
     }
-    const hole = 19;
+    const hole = 11;
     for (let iz = -H; iz < H; iz++) {
       for (let ix = -H; ix < H; ix++) {
         if (level > 0 && ix >= -hole && ix < hole && iz >= -hole && iz < hole) continue;
@@ -649,11 +649,11 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         float w = 1.0 - u2;
         float bump = w * w * (3.0 - 2.0 * w);
         // Subtle living sand tremor pulsing along the rolling ridge
-        float tremor = 1.0 + 0.045 * sin(tSec * 12.0 - (float(i) + t) * 2.4 + (d.x - d.y) * 0.35);
-        float h = bump * s * 3.10 * tremor;
+        float tremor = 1.0 + 0.055 * sin(tSec * 12.0 - (float(i) + t) * 2.4 + (d.x - d.y) * 0.35);
+        float h = bump * s * 5.0 * tremor;
         if (h > maxH) {
           maxH = h;
-          float dhdu = -6.0 * w * (1.0 - w) * (s * 3.10) / max(r * r, 9.0);
+          float dhdu = -6.0 * w * (1.0 - w) * (s * 5.0) / max(r * r, 9.0);
           maxGrad = d * dhdu;
         }
         mask = max(mask, bump * s);
@@ -776,12 +776,12 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
             sandH += carveH(tAvg) * deepCarve;
           }
         }
-        float diveWaveFade = 1.0 - smoothstep(145.0, 265.0, camDist);
+        float diveWaveFade = 1.0 - smoothstep(240.0, 420.0, camDist);
         if (diveWaveFade > 0.0) {
           vec4 dwV = evalDiveWave(clipAt, uTime);
           sandH += dwV.x * diveWaveFade;
         }
-        if (clipC > 1.5 && max(abs(position.x), abs(position.z)) < 20.5) {
+        if (clipC > 1.5 && max(abs(position.x), abs(position.z)) < 12.5) {
           sandH -= 0.02 * clipC;
         }
         #ifdef USE_TANGENT
@@ -860,10 +860,10 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           }
         }
 
-        // Live analytical 3D traveling sand bulge right over submerged worm (crisp rolling mound + animated clod ripples!)
+        // Live analytical 3D traveling sand bulge right over submerged worm (bold rolling mound + churned crest shading!)
         vec4 diveW = evalDiveWave(sandXZ, uTime);
         if (diveW.w > 0.005) {
-          g += diveW.yz * 1.15;
+          g += diveW.yz * 1.60;
         }
 
         vec4 lay = texture2D(uLayTex, hUV);
@@ -936,8 +936,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         alb *= mix(1.0, 0.72 + 0.56 * grain, exp(-d * 0.03));
         // Natural warm-sand carved furrow (clearly visible fresh track without turning into black roads!)
         alb *= (1.0 - 0.20 * T.g);
-        float turnedSand = max(smoothstep(0.30, 0.90, T.b), diveW.w * 0.90);
-        alb *= (1.0 - 0.44 * turnedSand * (0.45 + 0.55 * grain));
+        float turnedSand = max(smoothstep(0.30, 0.90, T.b), diveW.w);
+        alb *= (1.0 - 0.54 * turnedSand * (0.45 + 0.55 * grain));
         // Subtle dark grains in ripple troughs (silky photographic texture, never harsh zebra stripes!)
         alb *= (1.0 - 0.11 * lee);
 

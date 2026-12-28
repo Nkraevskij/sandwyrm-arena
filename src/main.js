@@ -554,6 +554,12 @@ async function init() {
       arena.update(elapsed);
       stormLevel += (0 - stormLevel) * (1 - Math.exp(-2.5 * dt));
       stampAllWormsToCarveMap(dt);
+      for (let i = 0; i < 12; i++) diveNodesBuf[i] = null;
+      const previewPlayerDive = sandwyrm.getDiveWaveNodes();
+      for (let i = 0; i < Math.min(4, previewPlayerDive.length); i++) diveNodesBuf[i] = previewPlayerDive[i];
+      const previewBotDive = botsSystem.getDiveWaveNodes(camera.position, 2);
+      for (let i = 0; i < Math.min(8, previewBotDive.length); i++) diveNodesBuf[4 + i] = previewBotDive[i];
+      terrain.setDiveWave(diveNodesBuf);
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, 0.00195, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, 0.00195, stormLevel);
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);

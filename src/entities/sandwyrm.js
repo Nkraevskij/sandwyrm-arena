@@ -2686,18 +2686,18 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     outArr.length = 0;
     if (!state.alive) return outArr;
     const relH = state.heightRel ?? 0;
-    const t = Math.max(0, Math.min(1, (-relH - 0.6) / 3.2));
+    const t = Math.max(0, Math.min(1, (-relH - 0.45) / 2.6));
     const strength = t * t * (3 - 2 * t);
     if (strength <= 0.01) return outArr;
     const p = new THREE.Vector3();
-    const step = baseRadius * 1.55;
+    const step = baseRadius * 1.75;
     for (let i = 0; i < 4; i++) {
       sampleTrail(i * step, p);
       outArr.push({
         x: p.x,
         z: p.z,
-        r: baseRadius * (2.35 - i * 0.12),
-        s: strength * (1.0 - i * 0.16),
+        r: baseRadius * (2.65 - i * 0.14),
+        s: strength * (1.08 - i * 0.15),
       });
     }
     return outArr;

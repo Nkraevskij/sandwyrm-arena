@@ -314,7 +314,8 @@ export function createDesertSandParticles(scene, terrain) {
     } = worm;
 
     const camDist = Math.hypot(x - cameraPos.x, z - cameraPos.z);
-    if ((camDist > 230 && !isPlayer) || isAirborne || lift > 1.6) return;
+    const maxCamDist = diveDepth > 2.2 ? 340 : 230;
+    if ((camDist > maxCamDist && !isPlayer) || isAirborne || lift > 1.6) return;
 
     const fx = Math.sin(heading);
     const fz = -Math.cos(heading);
@@ -325,35 +326,35 @@ export function createDesertSandParticles(scene, terrain) {
     const distFade = Math.max(0.2, Math.min(1, 1 - camDist / 230));
     const R = radius;
 
-    // 1) Underground Dive: crisp tumbling sand spill off the rolling 3D sand wave crest (zero opaque smoke walls!)
+    // 1) Underground Dive: bold boiling sand-wave ridge spill & cascading sand grains so buried worms read clearly!
     if (diveDepth > 2.2) {
-      diveAcc[slot] += (isPlayer ? 20 : 12) * dt;
+      diveAcc[slot] += (isPlayer ? 40 : 32) * dt;
       while (diveAcc[slot] >= 1) {
         diveAcc[slot] -= 1;
-        const sx = x + fx * rnd(-1, 4) + rx * rnd(-R, R) * 0.6;
-        const sz = z + fz * rnd(-1, 4) + rz * rnd(-R, R) * 0.6;
-        const sy = getTerrainHeight(sx, sz) + 1.5;
+        const sx = x + fx * rnd(-8, 5) + rx * rnd(-R * 1.15, R * 1.15);
+        const sz = z + fz * rnd(-8, 5) + rz * rnd(-R * 1.15, R * 1.15);
+        const sy = getTerrainHeight(sx, sz) + 2.1;
         spawnPuff(
           sx, sy, sz,
-          fx * speed * 0.55 + rnd(-2, 2),
-          rnd(3.0, 6.5),
-          fz * speed * 0.55 + rnd(-2, 2),
-          rnd(0.75, 1.35),
-          rnd(1.8, 3.0),
-          rnd(0.65, 1.15),
-          rnd(0.20, 0.34),
+          fx * speed * 0.45 + rnd(-3.5, 3.5),
+          rnd(4.0, 8.2),
+          fz * speed * 0.45 + rnd(-3.5, 3.5),
+          rnd(1.05, 1.85),
+          rnd(2.1, 3.4),
+          rnd(0.75, 1.25),
+          rnd(0.26, 0.42),
           0.5,
-          12,
-          0.75
+          12.5,
+          0.72
         );
-        for (let k = 0; k < 4; k++) {
+        for (let k = 0; k < 5; k++) {
           spawnGrain(
             sx, sy, sz,
-            fx * speed * 0.8 + rnd(-5, 5),
-            rnd(4, 10),
-            fz * speed * 0.8 + rnd(-5, 5),
-            rnd(0.018, 0.044),
-            rnd(0.45, 0.95)
+            fx * speed * 0.75 + rnd(-6, 6),
+            rnd(5, 12),
+            fz * speed * 0.75 + rnd(-6, 6),
+            rnd(0.020, 0.048),
+            rnd(0.50, 1.05)
           );
         }
       }
