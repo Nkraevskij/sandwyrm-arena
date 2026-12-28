@@ -183,10 +183,22 @@ export function createHud({
     }
   });
 
+  let deathShownAt = 0;
   playAgainBtn?.addEventListener('click', () => {
     const name = getPlayerName();
     savePlayerName(name);
     onPlayAgain?.(name);
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if (!deathScreen || deathScreen.classList.contains('hidden')) return;
+    if (e.code === 'Space' || e.code === 'Enter') {
+      if (performance.now() - deathShownAt < 280) return;
+      e.preventDefault();
+      const name = getPlayerName();
+      savePlayerName(name);
+      onPlayAgain?.(name);
+    }
   });
 
   function syncAudioUi(st) {
@@ -523,6 +535,7 @@ export function createHud({
   }
 
   function showDeath({ length, rank, total, cause }) {
+    deathShownAt = performance.now();
     syncBestLength(length);
     if (deathLengthEl) deathLengthEl.textContent = `${Math.round(length)} m`;
     if (deathRankEl) deathRankEl.textContent = `#${rank} / ${total}`;

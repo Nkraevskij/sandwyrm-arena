@@ -263,6 +263,7 @@ async function init() {
     pendingDeathData = null;
     stormExposureTime = 0;
     stormLevel = 0;
+    lastHudUpdateTime = 0;
 
     // Instant <2ms restart: pick a safe open spawn point away from nearby bots without rebuilding 460 crystals or 15 bot trails!
     let spawnX = 0;
