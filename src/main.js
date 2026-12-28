@@ -5,7 +5,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 import { onGameplayStart, onGameplayStop } from './sdk/crazygames.js';
-import { loadSandwyrmAssets } from './assets/modelLoader.js';
+import { loadSandwyrmAssets, PLAYER_SKINS } from './assets/modelLoader.js';
 import { createDesertTerrain } from './world/terrain.js';
 import { createDesertSandParticles } from './world/sandParticles.js';
 import { createEnvironment } from './world/environment.js';
@@ -320,6 +320,23 @@ async function init() {
 
   const hud = createHud({
     arenaRadius: arena.ARENA_RADIUS,
+    skins: PLAYER_SKINS,
+    onSelectSkin: (skinId) => sandwyrm.setSkin(skinId),
+    onReturnToMenu: () => {
+      mode = 'start';
+      deathRevealTimer = 0;
+      pendingDeathData = null;
+      stormLevel = 0;
+      stormExposureTime = 0;
+      sandwyrm.reset(0, 0, 0.16, 100);
+      chaseCamera.reset({
+        position: sandwyrm.state.position,
+        heading: sandwyrm.state.heading,
+        radius: sandwyrm.state.radius,
+      });
+      input.setEnabled(false);
+      hud.setMode('start');
+    },
     onPlay: (name) => startRun(name),
     onPlayAgain: (name) => startRun(name),
     onToggleMute: () => sound.toggleMute(),

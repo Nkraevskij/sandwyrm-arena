@@ -7,10 +7,15 @@
  * - Death screen: length, rank, cause, one-click PLAY AGAIN
  */
 const STORAGE_KEY = 'sandwyrm_arena_player_name';
+const SKIN_STORAGE_KEY = 'sandwyrm_arena_skin_id';
+const BEST_STORAGE_KEY = 'sandwyrm_arena_best_length';
 
 export function createHud({
   onPlay,
   onPlayAgain,
+  onReturnToMenu,
+  onSelectSkin,
+  skins = [],
   onToggleMute,
   onToggleCamera,
   onGetAudioState,
@@ -30,6 +35,11 @@ export function createHud({
   const nameInput = document.getElementById('player-name-input');
   const playBtn = document.getElementById('play-btn');
   const playAgainBtn = document.getElementById('play-again-btn');
+  const deathMenuBtn = document.getElementById('death-menu-btn');
+  const skinPickerEl = document.getElementById('skin-picker');
+  const skinActiveNameEl = document.getElementById('skin-active-name');
+  const bestLengthPill = document.getElementById('best-length-pill');
+  const startAudioBtn = document.getElementById('start-audio-btn');
 
   const lengthValEl = document.getElementById('hud-length-value');
   const surgeFillEl = document.getElementById('hud-surge-fill');
@@ -75,11 +85,71 @@ export function createHud({
   const minimapCanvas = document.getElementById('minimap-canvas');
   const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
 
-  // Restore saved name
+  // Restore saved name, best length & chosen Sandwyrm skin
+  let bestLength = 100;
+  let selectedSkinId = skins[0]?.id || 'obsidian';
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved && nameInput) nameInput.value = saved;
+    const savedBest = Number(localStorage.getItem(BEST_STORAGE_KEY));
+    if (Number.isFinite(savedBest) && savedBest > bestLength) bestLength = Math.round(savedBest);
+    const savedSkin = localStorage.getItem(SKIN_STORAGE_KEY);
+    if (savedSkin && skins.some((s) => s.id === savedSkin)) selectedSkinId = savedSkin;
   } catch {}
+
+  function syncBestLength(len) {
+    if (len > bestLength) {
+      bestLength = Math.round(len);
+      try { localStorage.setItem(BEST_STORAGE_KEY, String(bestLength)); } catch {}
+    }
+    if (bestLengthPill) bestLengthPill.textContent = `Best: ${bestLength} m`;
+  }
+  syncBestLength(bestLength);
+
+  // Build interactive 5-skin Sandwyrm picker with live 3D background preview!
+  const skinButtons = [];
+  function applySkinSelection(skinId, notify = true) {
+    const skin = skins.find((s) => s.id === skinId) || skins[0];
+    if (!skin) return;
+    selectedSkinId = skin.id;
+    try { localStorage.setItem(SKIN_STORAGE_KEY, skin.id); } catch {}
+    if (skinActiveNameEl) skinActiveNameEl.textContent = skin.name;
+    for (const { id, btn } of skinButtons) {
+      btn.classList.toggle('selected', id === skin.id);
+      btn.setAttribute('aria-checked', id === skin.id ? 'true' : 'false');
+    }
+    if (notify) onSelectSkin?.(skin.id);
+  }
+
+  if (skinPickerEl && skins.length > 0) {
+    skinPickerEl.innerHTML = '';
+    for (const skin of skins) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'skin-card';
+      btn.setAttribute('role', 'radio');
+      btn.style.setProperty('--skin-bg', skin.swatchBg);
+      btn.style.setProperty('--skin-glow', skin.swatchGlow);
+      btn.innerHTML = `<span class="skin-orb"></span><span class="skin-name">${skin.name}</span>`;
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        applySkinSelection(skin.id, true);
+      });
+      skinPickerEl.appendChild(btn);
+      skinButtons.push({ id: skin.id, btn });
+    }
+    applySkinSelection(selectedSkinId, true);
+  }
+
+  deathMenuBtn?.addEventListener('click', () => {
+    onReturnToMenu?.();
+  });
+
+  startAudioBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isHidden = audioMenuPanel?.classList.contains('hidden');
+    setAudioMenuOpen(Boolean(isHidden));
+  });
 
   function getPlayerName() {
     const raw = (nameInput?.value || '').trim().slice(0, 16);
@@ -445,6 +515,7 @@ export function createHud({
   }
 
   function showDeath({ length, rank, total, cause }) {
+    syncBestLength(length);
     if (deathLengthEl) deathLengthEl.textContent = `${Math.round(length)} m`;
     if (deathRankEl) deathRankEl.textContent = `#${rank} / ${total}`;
     if (deathCauseEl) deathCauseEl.textContent = cause || 'Eliminated';

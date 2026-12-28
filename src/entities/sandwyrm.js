@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { getTerrainHeight, getTerrainNormal, SUN_DIR } from '../world/terrain.js';
+import { PLAYER_SKINS } from '../assets/modelLoader.js';
 
 /**
  * Noticeable, logical sandwyrm girth progression:
@@ -2704,11 +2705,29 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     return outArr;
   }
 
+  function setSkin(skinId) {
+    const skin = PLAYER_SKINS.find((s) => s.id === skinId) || PLAYER_SKINS[0];
+    const applyTo = (mat) => {
+      if (!mat?.userData) return;
+      if (mat.userData.uSkinFlank) mat.userData.uSkinFlank.value.setHex(skin.flank);
+      if (mat.userData.uSkinRidge) mat.userData.uSkinRidge.value.setHex(skin.ridge);
+      if (mat.userData.uSkinBevel) mat.userData.uSkinBevel.value.setHex(skin.bevel);
+      if (mat.userData.uSkinGlow) mat.userData.uSkinGlow.value.set(skin.glow[0], skin.glow[1], skin.glow[2]);
+    };
+    applyTo(headMaterial);
+    applyTo(segmentMaterial);
+    if (coreTube?.mesh?.material?.color) {
+      coreTube.mesh.material.color.setHex(skin.core);
+    }
+    return skin;
+  }
+
   return {
     state,
     update,
     addLength,
     setLength,
+    setSkin,
     reset,
     setAlive,
     startDeathDissolve,

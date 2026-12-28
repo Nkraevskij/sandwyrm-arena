@@ -79,20 +79,92 @@ function createWormSandstoneDetailTexture(maxAnisotropy = 4) {
  * - Optional fleshy dusty-rose inner maw & pale bone teeth on the worm head!
  * - Non-destructive: preserves original GLB sculpted cavities, normal map & bot instanceColor tinting!
  */
+export const PLAYER_SKINS = [
+  {
+    id: 'obsidian',
+    name: 'Obsidian',
+    swatchBg: 'linear-gradient(135deg, #2b2f38 0%, #121418 100%)',
+    swatchGlow: '#2ef0e4',
+    flank: 0x16181c,
+    ridge: 0x282b33,
+    bevel: 0x424754,
+    glow: [0.22, 1.55, 1.48],
+    core: 0x181a20,
+  },
+  {
+    id: 'dune_gold',
+    name: 'Sun Gold',
+    swatchBg: 'linear-gradient(135deg, #b8833c 0%, #593916 100%)',
+    swatchGlow: '#ffbe42',
+    flank: 0x5c3c18,
+    ridge: 0x9c6d2e,
+    bevel: 0xd9a85c,
+    glow: [1.75, 1.10, 0.22],
+    core: 0x452d14,
+  },
+  {
+    id: 'crimson',
+    name: 'Iron Ember',
+    swatchBg: 'linear-gradient(135deg, #8c3424 0%, #2e110d 100%)',
+    swatchGlow: '#ff5e2b',
+    flank: 0x3b1510,
+    ridge: 0x6e261a,
+    bevel: 0xa64432,
+    glow: [1.95, 0.52, 0.14],
+    core: 0x2b100c,
+  },
+  {
+    id: 'ivory',
+    name: 'Pale Bone',
+    swatchBg: 'linear-gradient(135deg, #e5dac2 0%, #8f7f65 100%)',
+    swatchGlow: '#6beeff',
+    flank: 0x7a6c56,
+    ridge: 0xb8a88e,
+    bevel: 0xe6dbc4,
+    glow: [0.35, 1.45, 1.80],
+    core: 0x5c5140,
+  },
+  {
+    id: 'emerald',
+    name: 'Oasis Jade',
+    swatchBg: 'linear-gradient(135deg, #244a3c 0%, #0e1f19 100%)',
+    swatchGlow: '#32f59a',
+    flank: 0x11241d,
+    ridge: 0x1e4033,
+    bevel: 0x346652,
+    glow: [0.20, 1.70, 0.92],
+    core: 0x0e1d17,
+  },
+];
+
 function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer = false) {
   if (!mat || !mat.isMeshStandardMaterial) return mat;
   mat.roughness = isPlayer ? 0.76 : 0.88;
   mat.metalness = isPlayer ? 0.14 : 0.02;
   mat.envMapIntensity = isPlayer ? 0.56 : 0.42;
 
+  const defSkin = PLAYER_SKINS[0];
   const dissolveUniform = { value: 0.0 };
+  const skinFlankUniform = { value: new THREE.Color(defSkin.flank) };
+  const skinRidgeUniform = { value: new THREE.Color(defSkin.ridge) };
+  const skinBevelUniform = { value: new THREE.Color(defSkin.bevel) };
+  const skinGlowUniform = { value: new THREE.Vector3(...defSkin.glow) };
+
   mat.userData.uDissolve = dissolveUniform;
+  mat.userData.uSkinFlank = skinFlankUniform;
+  mat.userData.uSkinRidge = skinRidgeUniform;
+  mat.userData.uSkinBevel = skinBevelUniform;
+  mat.userData.uSkinGlow = skinGlowUniform;
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uSandstoneTex = { value: sandstoneTex };
     shader.uniforms.uIsHead = { value: isHead ? 1.0 : 0.0 };
     shader.uniforms.uIsPlayer = { value: isPlayer ? 1.0 : 0.0 };
     shader.uniforms.uDissolve = dissolveUniform;
+    shader.uniforms.uSkinFlank = skinFlankUniform;
+    shader.uniforms.uSkinRidge = skinRidgeUniform;
+    shader.uniforms.uSkinBevel = skinBevelUniform;
+    shader.uniforms.uSkinGlow = skinGlowUniform;
     shader.vertexShader = shader.vertexShader
       .replace(
         '#include <common>',
@@ -135,6 +207,10 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         uniform sampler2D uSandstoneTex;
         uniform float uIsHead;
         uniform float uIsPlayer;
+        uniform vec3 uSkinFlank;
+        uniform vec3 uSkinRidge;
+        uniform vec3 uSkinBevel;
+        uniform vec3 uSkinGlow;
         varying vec3 vWormLocalPos;
         varying vec3 vWormWorldNormal;
         varying vec3 vWormWorldPos;
@@ -158,12 +234,12 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         vec3 sGrain = texture2D(uSandstoneTex, vec2(ringAng * 8.5, vWormLocalPos.z * 7.2 + 0.4)).rgb;
         vec3 sTop   = texture2D(uSandstoneTex, vWormLocalPos.xz * 2.1 + vec2(0.17, 0.41)).rgb;
 
-        // Deep warm espresso-umber crevices -> weathered sandstone (bots) OR volcanic obsidian-charcoal (player!)
-        vec3 grooveCol  = mix(vec3(0.048, 0.028, 0.016), vec3(0.014, 0.017, 0.022), uIsPlayer);
-        vec3 flankStone = mix(vec3(0.410, 0.295, 0.185), vec3(0.088, 0.092, 0.104), uIsPlayer);
-        vec3 warmRidge  = mix(vec3(0.615, 0.475, 0.320), vec3(0.155, 0.162, 0.182), uIsPlayer);
-        vec3 sunBevel   = mix(vec3(0.765, 0.625, 0.440), vec3(0.245, 0.260, 0.288), uIsPlayer);
-        vec3 sandDust   = mix(vec3(0.710, 0.540, 0.345), vec3(0.280, 0.245, 0.210), uIsPlayer);
+        // Deep warm crevices -> weathered sandstone (bots) OR selectable player skin carapace!
+        vec3 grooveCol  = mix(vec3(0.048, 0.028, 0.016), uSkinFlank * 0.24, uIsPlayer);
+        vec3 flankStone = mix(vec3(0.410, 0.295, 0.185), uSkinFlank, uIsPlayer);
+        vec3 warmRidge  = mix(vec3(0.615, 0.475, 0.320), uSkinRidge, uIsPlayer);
+        vec3 sunBevel   = mix(vec3(0.765, 0.625, 0.440), uSkinBevel, uIsPlayer);
+        vec3 sandDust   = mix(vec3(0.710, 0.540, 0.345), mix(uSkinBevel, vec3(0.62, 0.48, 0.32), 0.55), uIsPlayer);
 
         // Subtle natural dorsal weathering (slightly richer weathered stone along the high spine, warmer ochre on flanks)
         float dorsalSpine = smoothstep(0.58, 0.96, wn.y);
@@ -236,7 +312,7 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         /* glsl */ `
         #include <emissivemap_fragment>
         if (playerSpineGlow > 0.005) {
-          totalEmissiveRadiance += vec3(0.22, 1.55, 1.48) * playerSpineGlow * 0.85;
+          totalEmissiveRadiance += uSkinGlow * playerSpineGlow * 0.85;
         }
         if (deathEmberMask > 0.001) {
           totalEmissiveRadiance += mix(vec3(1.45, 0.72, 0.14), vec3(3.2, 1.95, 0.52), deathHotEdge * deathHotEdge) * deathEmberMask;
@@ -244,7 +320,7 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         `
       );
   };
-  mat.customProgramCacheKey = () => `worm-sandstone-${isPlayer ? 'player' : 'bot'}-${isHead ? 'head' : 'body'}-v6`;
+  mat.customProgramCacheKey = () => `worm-sandstone-${isPlayer ? 'player' : 'bot'}-${isHead ? 'head' : 'body'}-v7`;
   mat.needsUpdate = true;
   return mat;
 }
