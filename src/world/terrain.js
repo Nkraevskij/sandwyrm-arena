@@ -495,8 +495,8 @@ function createGpuCapsuleTrail(renderer) {
     const m = typeof diveMix === 'boolean' ? (diveMix ? 1.0 : 0.0) : clamp(diveMix, 0.0, 1.0);
     aSData[i4] = x;
     aSData[i4 + 1] = z;
-    // Proportional sculpted canal width: wide enough to frame the worm's flanks & bold rolling ridge when Diving!
-    aSData[i4 + 2] = Math.max(2.4, radiusMeters * (m > 0.2 ? 0.85 : 0.62));
+    // Sleek, tight sand banks hugging the worm's flanks during normal riding; wider rolling ridge only when Diving
+    aSData[i4 + 2] = Math.max(2.0, radiusMeters * (m > 0.2 ? 0.72 : 0.44));
     aSData[i4 + 3] = Math.max(3.2, halfLen);
     aDData[i4] = Math.sin(heading);
     aDData[i4 + 1] = -Math.cos(heading);
@@ -625,9 +625,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     );
   }
 
-  // Sleek natural sand banks (+2.1m) / underground dive ridge, crisp furrow (-1.7m)!
+  // Refined natural sand banks (+1.45m) & crisp furrow (-1.25m) — never fat bulbous walls on normal riding!
   float carveH(vec4 t) {
-    return t.r * 2.1 - t.g * 1.7;
+    return t.r * 1.45 - t.g * 1.25;
   }
 
   // Live analytical 3D continuous-capsule traveling sand-wave bulge right over a submerged worm!

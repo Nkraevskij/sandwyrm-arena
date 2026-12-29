@@ -80,10 +80,10 @@ export function createDesertSandParticles(scene, terrain) {
 
         vec3 fly = (viewMatrix * vec4(aV.xyz, 0.0)).xyz;
         if (aC.w > 0.5) {
-          // Crisp, clearly visible individual falling desert sand grains (gentle natural motion blur <= 1.4x)
-          vec2 dir = fly.xy * 0.0038;
+          // Fine, natural individual falling desert sand grains
+          vec2 dir = fly.xy * 0.0035;
           float len = length(dir) + 1e-4;
-          float w = max(aP.w * 1.28, -c.z * 0.00145);
+          float w = max(aP.w * 0.86, -c.z * 0.00095);
           dir /= len;
           float streak = min(len, w * 0.45);
           c.xy += dir * q.y * (w + streak) + vec2(-dir.y, dir.x) * q.x * w;
