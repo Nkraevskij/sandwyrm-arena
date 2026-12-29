@@ -151,7 +151,7 @@
       display: flex;
       flex-direction: column;
       align-items: flex-start;
-      gap: 16px;
+      gap: 13px;
       color: #F3E7D3;
       text-align: left;
       font-family: 'Barlow Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -255,6 +255,46 @@
 
     .skin-swatch.selected {
       border: 1.5px solid #F3E7D3;
+    }
+
+    #camera-active-name {
+      color: #F3E7D3;
+    }
+
+    #camera-picker {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      width: 100%;
+      max-width: 272px;
+      overflow: hidden;
+    }
+
+    .cam-opt-btn {
+      height: 34px;
+      padding: 0 4px;
+      border-radius: 2px;
+      border: 1px solid rgba(243, 231, 211, 0.26);
+      background: rgba(14, 11, 8, 0.48);
+      color: rgba(243, 231, 211, 0.78);
+      font-family: 'Barlow Condensed', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+    }
+
+    .cam-opt-btn:hover {
+      border-color: rgba(243, 231, 211, 0.65);
+      color: #F3E7D3;
+    }
+
+    .cam-opt-btn.selected {
+      border: 1.5px solid #F3E7D3;
+      background: rgba(243, 231, 211, 0.18);
+      color: #F3E7D3;
     }
 
     .primary-btn {
@@ -1374,6 +1414,13 @@
 
       <div class="skin-header">WYRM SKIN &mdash; <span id="skin-active-name">OBSIDIAN</span></div>
       <div id="skin-picker" role="radiogroup" aria-label="Wyrm Skin"></div>
+
+      <div class="skin-header">CAMERA &mdash; <span id="camera-active-name">CINEMATIC</span></div>
+      <div id="camera-picker" role="radiogroup" aria-label="Camera View">
+        <button type="button" class="cam-opt-btn selected" data-cam="close" role="radio" aria-checked="true">Cinematic</button>
+        <button type="button" class="cam-opt-btn" data-cam="chase" role="radio" aria-checked="false">Elevated</button>
+        <button type="button" class="cam-opt-btn" data-cam="top" role="radio" aria-checked="false">Overhead</button>
+      </div>
 
       <button id="play-btn" class="primary-btn" type="button">Play</button>
       <div class="menu-controls-foot">MOUSE / A-D STEER &middot; SPACE SURGE &middot; S DIVE</div>

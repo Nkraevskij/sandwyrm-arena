@@ -231,7 +231,8 @@ async function init() {
   const chaseCamera = createChaseCamera(camera, terrain.getHeight, environment.rockObstacles);
 
   const input = createInputController(canvas, () => {
-    chaseCamera.toggleMode();
+    const next = chaseCamera.toggleMode();
+    if (typeof hud !== 'undefined' && hud?.syncCameraMode) hud.syncCameraMode(next);
   });
 
   // Hardware 2x MSAA HDR RenderTarget (full quality on every device!)
@@ -428,6 +429,9 @@ async function init() {
     arenaRadius: arena.ARENA_RADIUS,
     skins: PLAYER_SKINS,
     onSelectSkin: (skinId) => sandwyrm.setSkin(skinId),
+    onSelectCamera: (camMode) => {
+      chaseCamera.setMode(camMode);
+    },
     onReturnToMenu: () => {
       mode = 'start';
       deathRevealTimer = 0;
@@ -446,7 +450,10 @@ async function init() {
     onPlay: (name) => startRun(name),
     onPlayAgain: (name) => startRun(name),
     onToggleMute: () => sound.toggleMute(),
-    onToggleCamera: () => chaseCamera.toggleMode(),
+    onToggleCamera: () => {
+      const next = chaseCamera.toggleMode();
+      hud.syncCameraMode(next);
+    },
     onGetAudioState: () => sound.getAudioState(),
     onSetMusicVolume: (v) => sound.setMusicVolume(v),
     onSetSfxVolume: (v) => sound.setSfxVolume(v),
@@ -651,8 +658,9 @@ async function init() {
       for (let i = 0; i < Math.min(8, previewBotDive.length); i++) diveNodesBuf[4 + i] = previewBotDive[i];
       terrain.setDiveWave(diveNodesBuf);
       stepPierceHoles(dt);
-      terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, 0.00195, stormLevel);
-      sandParticles.update(dt, elapsed, camera.position, 0.00195, stormLevel);
+      const startFog = chaseCamera.getMode() === 'top' ? 0.00068 : 0.00195;
+      terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, startFog, stormLevel);
+      sandParticles.update(dt, elapsed, camera.position, startFog, stormLevel);
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
       sound.update(0.3, 0, 0, false, 0, false, 'start', 0);
     } else if (mode === 'playing') {
@@ -782,7 +790,8 @@ async function init() {
       for (let i = 0; i < Math.min(8, botDive.length); i++) diveNodesBuf[4 + i] = botDive[i];
       terrain.setDiveWave(diveNodesBuf);
       stepPierceHoles(dt);
-      const camFog = chaseCamera.getMode() === 'close' ? 0.0038 : 0.0029;
+      const activeCamMode = chaseCamera.getMode();
+      const camFog = activeCamMode === 'top' ? 0.00068 : (activeCamMode === 'close' ? 0.0038 : 0.0029);
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, camFog, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, camFog, stormLevel);
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
@@ -864,7 +873,7 @@ async function init() {
     }
 
     // Update unified continuous GPU procedural worm renderer (player + all 15 bots in ONE draw call!)
-    const activeFog = mode === 'start' ? 0.0029 : 0.00195;
+    const activeFog = chaseCamera.getMode() === 'top' ? 0.00068 : (mode === 'start' ? 0.0029 : 0.00195);
     wormRenderer.beginFrame(elapsed, camera.position, activeFog, stormLevel);
     sandwyrm.pushToWormRenderer(wormRenderer);
     botsSystem.pushToWormRenderer(wormRenderer, camera.position);
@@ -913,7 +922,16 @@ async function init() {
       mode: b.mode,
       skill: b.skill,
     })),
-    toggleCamera: () => chaseCamera.toggleMode(),
+    toggleCamera: () => {
+      const next = chaseCamera.toggleMode();
+      hud.syncCameraMode(next);
+      return next;
+    },
+    setCameraMode: (m) => {
+      const next = chaseCamera.setMode(m);
+      hud.syncCameraMode(next);
+      return next;
+    },
     setSteerOverride: (v) => { steerOverride = v; },
     setSurgeOverride: (v) => { surgeOverride = v; },
     setMouseNdc: (x, y) => { input.setMouseNdc(x, y); },

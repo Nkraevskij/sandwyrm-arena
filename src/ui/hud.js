@@ -8,6 +8,7 @@
  */
 const STORAGE_KEY = 'sandwyrm_arena_player_name';
 const SKIN_STORAGE_KEY = 'sandwyrm_arena_skin_id';
+const CAMERA_STORAGE_KEY = 'sandwyrm_arena_camera_mode';
 const BEST_STORAGE_KEY = 'sandwyrm_arena_best_length';
 
 export function createHud({
@@ -15,6 +16,7 @@ export function createHud({
   onPlayAgain,
   onReturnToMenu,
   onSelectSkin,
+  onSelectCamera,
   skins = [],
   onToggleMute,
   onToggleCamera,
@@ -38,6 +40,8 @@ export function createHud({
   const deathMenuBtn = document.getElementById('death-menu-btn');
   const skinPickerEl = document.getElementById('skin-picker');
   const skinActiveNameEl = document.getElementById('skin-active-name');
+  const cameraPickerEl = document.getElementById('camera-picker');
+  const cameraActiveNameEl = document.getElementById('camera-active-name');
   const bestLengthPill = document.getElementById('best-length-pill');
   const startAudioBtn = document.getElementById('start-audio-btn');
 
@@ -93,9 +97,11 @@ export function createHud({
   const minimapCanvas = document.getElementById('minimap-canvas');
   const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
 
-  // Restore saved name, best length & chosen Sandwyrm skin
+  // Restore saved name, best length, Wyrm skin & preferred Camera style
   let bestLength = 100;
   let selectedSkinId = skins[0]?.id || 'obsidian';
+  let selectedCamMode = 'close';
+  const CAM_LABELS = { close: 'CINEMATIC', chase: 'ELEVATED', top: 'OVERHEAD' };
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved && nameInput) nameInput.value = saved;
@@ -103,6 +109,8 @@ export function createHud({
     if (Number.isFinite(savedBest) && savedBest > bestLength) bestLength = Math.round(savedBest);
     const savedSkin = localStorage.getItem(SKIN_STORAGE_KEY);
     if (savedSkin && skins.some((s) => s.id === savedSkin)) selectedSkinId = savedSkin;
+    const savedCam = localStorage.getItem(CAMERA_STORAGE_KEY);
+    if (savedCam && CAM_LABELS[savedCam]) selectedCamMode = savedCam;
   } catch {}
 
   function syncBestLength(len) {
@@ -149,6 +157,28 @@ export function createHud({
     }
     applySkinSelection(selectedSkinId, true);
   }
+
+  // Interactive 3-camera style selector (Cinematic / Elevated / Overhead) with instant live 3D background preview!
+  const camButtons = cameraPickerEl ? Array.from(cameraPickerEl.querySelectorAll('.cam-opt-btn')) : [];
+  function applyCameraSelection(camMode, notify = true) {
+    if (!CAM_LABELS[camMode]) return;
+    selectedCamMode = camMode;
+    try { localStorage.setItem(CAMERA_STORAGE_KEY, camMode); } catch {}
+    if (cameraActiveNameEl) cameraActiveNameEl.textContent = CAM_LABELS[camMode];
+    for (const btn of camButtons) {
+      const isSel = btn.dataset.cam === camMode;
+      btn.classList.toggle('selected', isSel);
+      btn.setAttribute('aria-checked', isSel ? 'true' : 'false');
+    }
+    if (notify) onSelectCamera?.(camMode);
+  }
+  for (const btn of camButtons) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      applyCameraSelection(btn.dataset.cam, true);
+    });
+  }
+  applyCameraSelection(selectedCamMode, true);
 
   deathMenuBtn?.addEventListener('click', () => {
     onReturnToMenu?.();
@@ -778,5 +808,6 @@ export function createHud({
     updateHud,
     updateStatsOnly,
     getPlayerName,
+    syncCameraMode: (camMode) => applyCameraSelection(camMode, false),
   };
 }

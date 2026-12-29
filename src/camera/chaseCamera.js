@@ -88,9 +88,11 @@ function waveNoise(t, freq, phase) {
 }
 
 export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) {
-  // Default to iconic Heroic Close Cinema View (1-to-1 reference framing); press C to crane-lift to High Overview!
+  // 3 Camera Styles: 'close' (Cinematic), 'chase' (Elevated), 'top' (Overhead Bird's-Eye); press C to cycle!
+  const MODES = ['close', 'chase', 'top'];
   let mode = 'close';
-  let liftBlend = 0.0; // 0 = Close Heroic View, 1 = High Tactical Overview
+  let liftBlend = 0.0; // 0 = Close Heroic View, 1 = Elevated / Overhead
+  let topBlend = 0.0;  // 0 = Close / Elevated,  1 = High Overhead Bird's-Eye
 
   const anchorPos = new THREE.Vector3();
   const currentPos = new THREE.Vector3(0, 12, 24);
@@ -114,8 +116,14 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
   let shakeTime = 0;
   let initialized = false;
 
+  function setMode(newMode) {
+    if (MODES.includes(newMode)) mode = newMode;
+    return mode;
+  }
+
   function toggleMode() {
-    mode = mode === 'close' ? 'chase' : 'close';
+    const idx = MODES.indexOf(mode);
+    mode = MODES[(idx + 1) % MODES.length];
     return mode;
   }
 
@@ -150,7 +158,8 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
   }
 
   function reset(target) {
-    liftBlend = mode === 'chase' ? 1.0 : 0.0;
+    liftBlend = mode === 'close' ? 0.0 : 1.0;
+    topBlend = mode === 'top' ? 1.0 : 0.0;
     camHeading = wrapAngle(target.heading || 0);
     driftLag = 0;
     wormClearLift = 0;
@@ -163,16 +172,21 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     anchorPos.copy(basePt);
     const R = target.radius || 3.6;
     const gScale = (R - 2.7) * 0.45;
-    const back = lerp(6.2 + gScale * 1.05, 40 + gScale * 3.0, liftBlend);
-    const up = lerp(3.05 + gScale * 0.48, 31 + gScale * 2.0, liftBlend);
-    const ahead = lerp(9.0, 22.0, liftBlend);
-    const high = lerp(2.15, -3.0, liftBlend);
+    let back = lerp(6.2 + gScale * 1.05, 40 + gScale * 3.0, liftBlend);
+    let up = lerp(3.05 + gScale * 0.48, 31 + gScale * 2.0, liftBlend);
+    let ahead = lerp(9.0, 22.0, liftBlend);
+    let high = lerp(2.15, -3.0, liftBlend);
+
+    back = lerp(back, 44 + gScale * 3.5, topBlend);
+    up = lerp(up, 225 + gScale * 18.0, topBlend);
+    ahead = lerp(ahead, 14.0, topBlend);
+    high = lerp(high, -4.0, topBlend);
 
     const fx = Math.sin(camHeading);
     const fz = -Math.cos(camHeading);
     currentPos.set(anchorPos.x - fx * back, Math.max(anchorPos.y + up, getTerrainHeight(anchorPos.x - fx * back, anchorPos.z - fz * back) + 1.8), anchorPos.z - fz * back);
     currentLookAt.set(anchorPos.x + fx * ahead, anchorPos.y + high, anchorPos.z + fz * ahead);
-    currentFov = lerp(56, 55, liftBlend);
+    currentFov = lerp(lerp(56, 55, liftBlend), 64, topBlend);
 
     camera.position.copy(currentPos);
     camera.lookAt(currentLookAt);
@@ -244,9 +258,11 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       riderSpring = null,
     } = target;
 
-    // Smooth crane transition between Close Cinema View (0) and High Overview (1)!
-    const targetLift = mode === 'chase' ? 1.0 : 0.0;
-    liftBlend = damp(liftBlend, targetLift, 3.0, dt);
+    // Smooth crane transition between Close Cinematic (0), Elevated (lift=1, top=0), and High Overhead (lift=1, top=1)!
+    const targetLift = mode === 'close' ? 0.0 : 1.0;
+    const targetTop = mode === 'top' ? 1.0 : 0.0;
+    liftBlend = damp(liftBlend, targetLift, 3.2, dt);
+    topBlend = damp(topBlend, targetTop, 3.0, dt);
 
     // Portrait aspect helper (widens FOV & backs up slightly on narrow mobile screens, reference r)
     const portrait = clamp((1.2 - camera.aspect) / 0.7, 0, 1);
@@ -332,7 +348,7 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     ahead += divePull * 10.0;
     high -= divePull * 1.5 + airPull * 0.8;
 
-    // Smoothly crane-blend to High Tactical Overview when C is toggled!
+    // Smoothly crane-blend to Elevated ('chase') and High Overhead Bird's-Eye ('top')!
     back = lerp(back, 40 + gScale * 3.0, liftBlend);
     up = lerp(up, 31 + gScale * 2.0, liftBlend);
     ahead = lerp(ahead, 22, liftBlend);
@@ -340,6 +356,13 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     sideOff *= 1 - liftBlend;
     lookSide *= 1 - liftBlend;
     baseFov = lerp(baseFov, lerp(55, 70, portrait), liftBlend);
+
+    // 3rd Camera Style ('top' / Overhead): 225m+ aerial view covering almost the entire desert arena!
+    back = lerp(back, 44 + gScale * 3.5, topBlend);
+    up = lerp(up, 225 + gScale * 18.0, topBlend);
+    ahead = lerp(ahead, 14.0, topBlend);
+    high = lerp(high, -4.0, topBlend);
+    baseFov = lerp(baseFov, lerp(64, 78, portrait), topBlend);
 
     const orbYaw = camHeading + surgeOrbit;
     const ox = Math.sin(orbYaw);
@@ -381,8 +404,8 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
 
     const kShake =
       (0.016 + 0.012 * (speed / 27) + 0.035 * driftFactor + xSurge * 0.035 + shakeAmp * shakeAmp * 0.34) *
-      (1 - liftBlend * 0.7);
-    const pe = camRumble * Math.min(1.2, speed / 27);
+      (1 - liftBlend * 0.7) * (1 - topBlend * 0.9);
+    const pe = camRumble * Math.min(1.2, speed / 27) * (1 - topBlend);
 
     const finalX = currentPos.x + waveNoise(shakeTime, 17, 1) * kShake;
     const finalY =
@@ -399,7 +422,7 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       currentLookAt.y + waveNoise(shakeTime, 15, 9) * kShake * 1.6,
       currentLookAt.z
     );
-    const finalRoll = camRoll + waveNoise(shakeTime, 9, 5) * kShake * 0.25 + waveNoise(shakeTime, 39, 3) * pe * 0.0022;
+    const finalRoll = (camRoll + waveNoise(shakeTime, 9, 5) * kShake * 0.25 + waveNoise(shakeTime, 39, 3) * pe * 0.0022) * (1 - topBlend);
     if (Math.abs(finalRoll) > 0.0004) {
       camera.rotateZ(finalRoll);
     }
@@ -419,6 +442,7 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     reset,
     addShake,
     onEvent,
+    setMode,
     toggleMode,
     getMode,
     getCamHeading,

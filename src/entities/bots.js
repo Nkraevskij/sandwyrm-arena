@@ -1499,10 +1499,13 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
 
   function getHeadScreenLabels(camera, width, height) {
     const labels = [];
+    const maxDist = camera.position.y > 90 ? 680 : 310;
+    const fadeStart = camera.position.y > 90 ? 280 : 90;
+    const fadeSpan = camera.position.y > 90 ? 400 : 220;
     for (const bot of bots) {
       if (!bot.alive || bot.diveDepth > 3.0) continue;
       const dist = Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z);
-      if (dist > 310) continue;
+      if (dist > maxDist) continue;
       screenVec.set(bot.x, bot.y + bot.radius * 1.75 + 2.0, bot.z);
       screenVec.project(camera);
       if (screenVec.z < -1 || screenVec.z > 1) continue;
@@ -1515,7 +1518,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         length: Math.round(bot.length),
         x: sx,
         y: sy,
-        alpha: Math.max(0.25, Math.min(1.0, 1.0 - (dist - 90) / 220)),
+        alpha: Math.max(0.28, Math.min(1.0, 1.0 - (dist - fadeStart) / fadeSpan)),
       });
     }
     return labels;
