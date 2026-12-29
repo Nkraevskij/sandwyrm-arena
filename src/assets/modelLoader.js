@@ -281,11 +281,11 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
           playerSeamGlint = deepJoint * upperArc;
         }
 
-        // Warm dusty-rose fleshy inner maw rim, pale bone teeth & deep dark throat at the very front tip of worm head!
+        // Warm dusty-rose fleshy inner maw rim, pale bone teeth & deep dark throat inside the front jaw petals!
         if (uIsHead > 0.5) {
-          float radial = length(vec2(vWormLocalPos.x, vWormLocalPos.y - 0.36));
-          float frontFace = smoothstep(-0.62, -0.82, vWormLocalPos.z);
-          float innerMouth = frontFace * (1.0 - smoothstep(0.18, 0.34, radial));
+          float radial = length(vWormLocalPos.xy);
+          float frontFace = smoothstep(-0.92, -1.16, vWormLocalPos.z);
+          float innerMouth = frontFace * (1.0 - smoothstep(0.18, 0.36, radial));
           if (innerMouth > 0.01) {
             float toothMask = smoothstep(0.05, 0.16, origLum) * smoothstep(0.07, 0.24, radial);
             float deepThroat = (1.0 - smoothstep(0.05, 0.18, radial));

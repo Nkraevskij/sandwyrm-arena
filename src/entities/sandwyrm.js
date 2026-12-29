@@ -1202,15 +1202,15 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   // - First 18 rings closest to camera use full-detail segmentGeometry (4,473 tris, casts shadow)
   // - Rings 19..160 use segmentLodGeometry (1,151 tris) with IDENTICAL segmentMaterial -> seamless 300m+ Leviathan!
   // - Solid inner coreTube casts shadow along the ENTIRE 300m+ spine for only 1.3K tris (saves ~160K shadow tris!)
-  const HERO_MAX_SEGS = 10;
-  const TAIL_LOD_MAX_SEGS = 126;
+  const HERO_MAX_SEGS = 12;
+  const TAIL_LOD_MAX_SEGS = 118;
   const MAX_SEGMENTS = HERO_MAX_SEGS + TAIL_LOD_MAX_SEGS;
-  const MIN_SEGMENTS = 30;
+  const MIN_SEGMENTS = 24;
 
-  // Dynamic girth & spacing that grow continuously with length!
+  // Dynamic girth & crisp sawtooth ring spacing matching 7d04de79 model (ring length 0.365)
   let baseRadius = computeWormRadius(100);
   let wormScale = baseRadius * 2.0;
-  let segSpacing = wormScale * 0.215;
+  let segSpacing = wormScale * 0.34;
 
   function computeSegmentCount(len, spacing = segSpacing) {
     // True monumental visual length: ~74% of reported length in visible curving body + head!
@@ -1277,8 +1277,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   function applyScaleFromLength(len) {
     baseRadius = computeWormRadius(len);
     wormScale = baseRadius * 2.0;
-    segSpacing = wormScale * 0.215;
-    headMesh.scale.set(wormScale * 1.12, wormScale * 1.10, wormScale * 1.12);
+    segSpacing = wormScale * 0.34;
+    headMesh.scale.set(wormScale * 1.12, wormScale * 1.06, wormScale * 1.08);
     const headTopLocalY = headMaxLocalY * wormScale * 1.10;
     riderFootAnchor.position.set(0, headTopLocalY * 0.90, -wormScale * 0.18);
     // Anchor grappling hooks cleanly on the upper-shoulder armor ridge (flush with outer scales -> zero rope kink!)
@@ -2118,10 +2118,17 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     headGroup.position.copy(state.position);
     headGroup.updateMatrixWorld(true);
 
-    // Instanced body segments FIRST so we capture segment[2]'s EXACT 3D world transform (wave, pulse, slither, slope, roll)
-    // and weld the rider directly onto segment[2]'s armor surface -> ZERO floating above or sinking into the worm!
+    // Pin spine anchored cleanly on head Collar 2 ahead of Ring 4 (seg[0]) where the rider stands!
+    pinSpinePos.copy(state.position);
+    pinSpineFwd.copy(tmpForward);
+    ropeArmorClear.spinePts[0].copy(state.position).addScaledVector(tmpForward, wormScale * 0.72);
+    ropeArmorClear.spinePts[1].copy(state.position).addScaledVector(tmpForward, wormScale * 0.44);
+    ropeArmorClear.spinePts[2].copy(state.position).addScaledVector(tmpForward, wormScale * 0.16);
+    ropeArmorClear.spinePts[3].copy(state.position);
+
+    // Instanced body segments: seg[0] is Ring 4 (the 1st big sawtooth peaked ring right behind Collar 3!)
     seg2Scale.set(1, 1, 1);
-    let curDist = segSpacing * 0.18;
+    let curDist = segSpacing * 0.56;
     const denomSeg = Math.max(1, activeSegCount - 1);
     for (let i = 0; i < activeSegCount; i++) {
       const t = i / denomSeg;
@@ -2134,8 +2141,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       sampleTrail(Math.max(0, curDist - tangentHalfSpan), tmpPrev);
       sampleTrail(curDist + tangentHalfSpan, tmpNext);
 
-      const waveAmp = (0.30 + state.surgeFactor * 0.20) * (0.45 + 0.55 * tailScale);
-      const wave = Math.sin(time * 3.4 - i * 0.34) * waveAmp;
+      const waveAmp = (0.28 + state.surgeFactor * 0.18) * (0.45 + 0.55 * tailScale);
+      const wave = Math.sin(time * 3.4 - i * 0.42) * waveAmp;
       const yCur = tmpPos.y + wormScale * tailScale * 0.35 - sinkExtra + wave;
       const yPrev = tmpPrev.y + wormScale * tailScale * 0.35 - sinkExtra;
       const yNext = tmpNext.y + wormScale * tailScale * 0.35 - sinkExtra;
@@ -2150,8 +2157,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       tmpUp.crossVectors(tmpSide, tmpForward).normalize();
 
       // Subtle living serpentine lateral slither (zero at i=0 so head weld stays 100% locked!)
-      const slitherEnv = Math.min(1, i / 5.0) * (1.0 - t * 0.55);
-      const latSway = Math.sin(time * 3.1 - i * 0.30) * (0.34 + state.surgeFactor * 0.22) * slitherEnv;
+      const slitherEnv = Math.min(1, i / 4.0) * (1.0 - t * 0.55);
+      const latSway = Math.sin(time * 3.1 - i * 0.36) * (0.34 + state.surgeFactor * 0.22) * slitherEnv;
       tmpPos.x += tmpSide.x * latSway;
       tmpPos.z += tmpSide.z * latSway;
 
@@ -2159,33 +2166,23 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       tmpLookMat.makeBasis(tmpSide, tmpUp, tmpNegForward);
       tmpQuat.setFromRotationMatrix(tmpLookMat);
       // Progressive muscular bank rolling down the body during turns & Drift!
-      const segRoll = state.bank * (0.24 + state.driftFactor * 0.24) * Math.exp(-i * 0.065);
+      const segRoll = state.bank * (0.24 + state.driftFactor * 0.24) * Math.exp(-i * 0.085);
       rollQuat.setFromAxisAngle(zAxis, segRoll);
       tmpQuat.multiply(rollQuat);
 
       tmpPos.y = yCur;
-      // Traveling peristaltic muscular pulse down the armor rings!
-      const pulse = 1.0 + Math.sin(time * 5.2 - i * 0.45) * (0.042 + state.surgeFactor * 0.032);
+      // Traveling peristaltic muscular pulse down the crisp sawtooth armor rings!
+      const pulse = 1.0 + Math.sin(time * 5.2 - i * 0.50) * (0.036 + state.surgeFactor * 0.026);
       const s = wormScale * tailScale;
-      tmpScale.set(s * 1.12 * pulse, s * 1.06 * pulse, s * 1.16);
+      tmpScale.set(s * 1.12 * pulse, s * 1.06 * pulse, s * 1.18);
       if (i === 0) {
-        pinSpinePos.copy(tmpPos);
-        pinSpineFwd.copy(tmpForward);
-        ropeArmorClear.spinePts[1].copy(tmpPos);
-      }
-      if (i === 1) {
-        ropeArmorClear.spinePts[2].copy(tmpPos);
-      }
-      if (i === 2) {
-        seg2Pos.copy(tmpPos);
-        seg2Quat.copy(tmpQuat);
-        seg2Scale.copy(tmpScale);
-        ropeArmorClear.spinePts[3].copy(tmpPos);
-      }
-      if (i === 3) {
+        // Ring 4 (first big sawtooth plate right behind Collar 3): Rider stands heroically right here!
         riderSpinePos.copy(tmpPos);
         riderSpineFwd.copy(tmpForward);
         segRiderScale.copy(tmpScale);
+        seg2Pos.copy(tmpPos);
+        seg2Quat.copy(tmpQuat);
+        seg2Scale.copy(tmpScale);
         ropeArmorClear.spinePts[4].copy(tmpPos);
       }
       tmpMat.compose(tmpPos, tmpQuat, tmpScale);
@@ -2221,8 +2218,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       else riderSpineR.normalize();
       riderSpineU.crossVectors(riderSpineR, riderSpineFwd).normalize();
 
-      const armorTopY = segTopLocalY * segRiderScale.y * 0.88;
-      const armorSideR = segRiderScale.x * 0.34;
+      const armorTopY = segTopLocalY * segRiderScale.y * 0.84;
+      const armorSideR = segRiderScale.x * 0.36;
       riderRoot.position
         .copy(riderSpinePos)
         .addScaledVector(riderSpineU, armorTopY * cosPhi)
@@ -2247,16 +2244,16 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       if (!state.riderWorldPos) state.riderWorldPos = new THREE.Vector3();
       state.riderWorldPos.copy(riderRoot.position);
 
-      // Exact 1-to-1 ARRAKEEN E$ forward flank grappling pins sitting cleanly on the outer armor plates
+      // Forward grappling pins anchored cleanly onto Collar 2 (~4.8m ahead of Ring 4 rider!)
       pinSpineR.crossVectors(pinSpineFwd, upVec);
       if (pinSpineR.lengthSq() < 1e-5) pinSpineR.set(1, 0, 0);
       else pinSpineR.normalize();
       pinSpineU.crossVectors(pinSpineR, pinSpineFwd).normalize();
 
-      const pinAng = 0.58;
-      const pinTopY = segTopLocalY * seg2Scale.y * 0.84;
-      const pinSideR = seg2Scale.x * 0.27;
-      const pinAheadOff = baseRadius * 0.34;
+      const pinAng = 0.56;
+      const pinTopY = segTopLocalY * seg2Scale.y * 0.78;
+      const pinSideR = seg2Scale.x * 0.30;
+      const pinAheadOff = wormScale * 0.54;
       tmpPinLeftW
         .copy(pinSpinePos)
         .addScaledVector(pinSpineFwd, pinAheadOff)
@@ -2507,11 +2504,11 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     outArr.length = 0;
     if (!state.alive) return outArr;
     const activeSegCount = state.segmentCount;
-    const step = 2;
-    for (let i = 2; i < activeSegCount - 2; i += step) {
+    const step = 1;
+    for (let i = 1; i < activeSegCount - 1; i += step) {
       const t = i / Math.max(1, activeSegCount - 1);
       const { scale: tailScale } = computeProfileByT(t);
-      const dist = (i + 0.38) * segSpacing + wormScale * 0.05;
+      const dist = (i + 0.44) * segSpacing + wormScale * 0.05;
       sampleTrail(dist, tmpSamplePt);
       // Skip segments physically buried beneath the desert sand!
       if (tmpSamplePt.y < getTerrainHeight(tmpSamplePt.x, tmpSamplePt.z) - 1.6) continue;

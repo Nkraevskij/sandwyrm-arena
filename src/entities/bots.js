@@ -294,7 +294,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   function computeBotSegCount(len, segSpacing) {
     // True 1-to-1 visual length matching the player (~74% of reported length in visible curving body!)
     const targetBodyMeters = Math.max(44, len * 0.74);
-    return Math.max(22, Math.min(MAX_SEG_PER_BOT, Math.round(targetBodyMeters / Math.max(0.85, segSpacing))));
+    return Math.max(20, Math.min(MAX_SEG_PER_BOT, Math.round(targetBodyMeters / Math.max(0.85, segSpacing))));
   }
 
   // Exact 1.000m-spaced 3D Ring-Buffer Trail helpers for all 15 bots (512m capacity so 500-750m giants never clip!)
@@ -431,7 +431,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     const effLen = bot.displayLength || bot.length;
     bot.radius = computeWormRadius(effLen);
     bot.wormScale = bot.radius * 2.0;
-    bot.segSpacing = bot.wormScale * 0.198;
+    bot.segSpacing = bot.wormScale * 0.34;
     bot.segmentCount = computeBotSegCount(effLen, bot.segSpacing);
   }
 
@@ -440,7 +440,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     const heading = Math.random() * Math.PI * 2;
     const initR = computeWormRadius(def.startLen);
     const initScale = initR * 2.0;
-    const initSpacing = initScale * 0.198;
+    const initSpacing = initScale * 0.34;
     const initSurfY = sampleBotRideHeight(sp.x, sp.z, heading, initR);
     const bot = {
       id: idx,
@@ -733,8 +733,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     for (const bot of bots) {
       bot.bodySamples.length = 0;
       if (!bot.alive) continue;
-      const stride = bot.segmentCount > 40 ? 3 : 2;
-      for (let i = 2; i < bot.segmentCount - 1; i += stride) {
+      const stride = bot.segmentCount > 45 ? 2 : 1;
+      for (let i = 1; i < bot.segmentCount - 1; i += stride) {
         const t = i / Math.max(1, bot.segmentCount - 1);
         const tailScale = t > 0.56 ? 1 - ((t - 0.56) / 0.44) ** 2 * 0.82 : 1;
         sampleTrail(bot.trail, (i + 0.45) * bot.segSpacing + bot.wormScale * 0.06, tmpPos);
@@ -1278,16 +1278,16 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         headInstanced.setMatrixAt(bi, ZERO_MAT);
       } else {
         tmpPos.set(bot.x, bot.y + farClearance, bot.z);
-        tmpScale.set(bot.wormScale * 1.12, bot.wormScale * 1.10, bot.wormScale * 1.12);
+        tmpScale.set(bot.wormScale * 1.12, bot.wormScale * 1.06, bot.wormScale * 1.08);
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);
         headInstanced.setMatrixAt(bi, tmpMat);
       }
 
-      // Render hooded rider standing & leaning into turns behind the head on nearby alive non-diving bots!
+      // Render hooded rider standing on Ring 4 (seg[0]) right behind Collar 3 on nearby alive non-diving bots!
       if (bot.alive && camDist < 310 && bot.diveDepth < 2.2 && riderCursor < 10) {
-        const rDist = bot.segSpacing * 1.85;
+        const rDist = bot.segSpacing * 0.56;
         sampleTrail(bot.trail, rDist, tmpPos);
-        const rFootY = tmpPos.y + bot.wormScale * 0.16 + segTopLocalY * bot.wormScale * 1.06 + 0.10;
+        const rFootY = tmpPos.y + bot.wormScale * 0.16 + segTopLocalY * bot.wormScale * 0.96 + 0.04;
         tmpQuat.setFromAxisAngle(upVec, -bot.heading);
         botRollQuat.setFromAxisAngle(zAxis, -bot.bank * (0.28 + (bot.wantDrift ? 0.28 : 0)));
         tmpQuat.multiply(botRollQuat);
@@ -1314,8 +1314,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         return pt.y + farClearance + bot.wormScale * tailScaleVal * 0.14 - sinkExtra;
       };
 
-      // Cumulative arc-length spacing scaled by each ring's taper so sleek tapered tail rings stay 100% interlocked!
-      let curDist = effSpacing * 0.32 + bot.wormScale * 0.04;
+      // Cumulative arc-length spacing scaled by each ring's taper so crisp sawtooth rings stay 100% interlocked!
+      let curDist = effSpacing * 0.56 + bot.wormScale * 0.02;
       const denomSeg = Math.max(1, renderSegMax - 1);
 
       for (let i = 0; i < renderSegMax && segCursor < TOTAL_SEG_SLOTS; i++) {
@@ -1367,10 +1367,10 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         botRollQuat.setFromAxisAngle(zAxis, bot.bank * (0.24 + (bot.wantDrift ? 0.18 : 0)) * Math.exp(-i * 0.06));
         tmpQuat.multiply(botRollQuat);
         tmpPos.y = yCur;
-        const pulse = 1.0 + Math.sin(time * 5.0 - i * 0.44 + bi) * (0.036 + (bot.isSurging ? 0.024 : 0));
+        const pulse = 1.0 + Math.sin(time * 5.0 - i * 0.50 + bi) * (0.032 + (bot.isSurging ? 0.022 : 0));
         const bs = bot.wormScale * tailScale;
-        // Generous Z overlap (1.18x) keeps adjacent armored plates seamlessly interlocked even on tight drift turns & far LOD!
-        const zStretch = Math.min(3.4, strideRatio) * 1.18;
+        // Generous 1.24x Z overlap keeps sawtooth armor rings 100% solid with ZERO gaps even on tight 90° bends!
+        const zStretch = Math.min(3.4, strideRatio) * 1.24;
         tmpScale.set(bs * 1.12 * pulse, bs * 1.06 * pulse, bs * zStretch);
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);
 
