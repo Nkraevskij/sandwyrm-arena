@@ -1120,7 +1120,7 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
     }
 
     // 3) Armor cylinder clearance + Upper Convex Hull tautness (De + eQ):
-    //    Push any node inside the worm's curved armor radially outward & pull taut over the plates!
+    //    Smoothly ramp clearance radius from the pin's actual radial distance so node 0->1 NEVER kinks 90°!
     if (armorClear && straightCount > 2) {
       const { spineA, spineB, armorRadius } = armorClear;
       tmpAxis.subVectors(spineB, spineA);
@@ -1128,6 +1128,7 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
       const axisLen = Math.sqrt(axisLenSq);
       tmpAxis.multiplyScalar(1.0 / axisLen);
 
+      let pinRadial = armorRadius;
       let anyHit = false;
       for (let i = 0; i < straightCount; i++) {
         const pt = places[i];
@@ -1138,7 +1139,11 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
         const dist = radDirs[i].length();
         if (dist > 1e-5) radDirs[i].multiplyScalar(1.0 / dist);
         else radDirs[i].set(0, 1, 0);
-        const need = armorRadius + 0.08 - dist;
+        if (i === 0) pinRadial = dist;
+        const tSpan = i / (straightCount - 1);
+        const endBlend = Math.min(1, tSpan * 3.5) * Math.min(1, (1 - tSpan) * 4.0);
+        const targetR = pinRadial + (armorRadius + 0.05 - pinRadial) * endBlend;
+        const need = targetR - dist;
         pushDepths[i] = need > 0 ? need : 0;
         if (need > 0 && i > 0 && i < straightCount - 1) anyHit = true;
       }
@@ -1299,9 +1304,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     headMesh.scale.set(wormScale * 1.12, wormScale * 1.10, wormScale * 1.12);
     const headTopLocalY = headMaxLocalY * wormScale * 1.10;
     riderFootAnchor.position.set(0, headTopLocalY * 0.90, -wormScale * 0.18);
-    // Anchor grappling hooks embedded SOLIDLY into the worm's thick upper-shoulder armor plates (ZERO floating hooks!)
-    headAnchorLeftObj.position.set(-baseRadius * 0.34, headTopLocalY * 0.68, -wormScale * 0.12);
-    headAnchorRightObj.position.set(baseRadius * 0.34, headTopLocalY * 0.68, -wormScale * 0.12);
+    // Anchor grappling hooks cleanly on the upper-shoulder armor ridge (flush with outer scales -> zero rope kink!)
+    headAnchorLeftObj.position.set(-baseRadius * 0.42, headTopLocalY * 0.86, -wormScale * 0.16);
+    headAnchorRightObj.position.set(baseRadius * 0.42, headTopLocalY * 0.86, -wormScale * 0.16);
     leftHook.position.copy(headAnchorLeftObj.position);
     rightHook.position.copy(headAnchorRightObj.position);
   }
@@ -1415,7 +1420,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   let armL1 = 0.36;
   let armL2 = 0.34;
   let restAnkleY = 0.16;
-  let restHipY = 1.18;
+  let restHipY = 1.55;
+  let restShoulderY = 2.45;
   const restSocketOffL = new THREE.Vector3(-0.14, -0.06, 0);
   const restSocketOffR = new THREE.Vector3(0.14, -0.06, 0);
   if (riderAnimatedScene && riderBones.LeftUpLeg && riderBones.LeftLeg && riderBones.LeftFoot) {
@@ -1440,6 +1446,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       riderBones.LeftArm.getWorldPosition(ikHipR).applyMatrix4(tmpInvRootMat);
       riderBones.LeftForeArm.getWorldPosition(ikKneeR).applyMatrix4(tmpInvRootMat);
       riderBones.LeftHand.getWorldPosition(ikFootR).applyMatrix4(tmpInvRootMat);
+      restShoulderY = ikHipR.y;
       armL1 = Math.max(0.1, ikHipR.distanceTo(ikKneeR));
       armL2 = Math.max(0.1, ikKneeR.distanceTo(ikFootR));
     }
@@ -1568,11 +1575,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
   /**
    * Full reference-grade procedural rider solver (wX + dX + cX + iZ):
-   * - Exact 2-bone IK on BOTH legs AND BOTH arms
-   * - Feet conform to the cylindrical curvature of the worm back (xX) + step-lift during Surge & Drift!
-   * - 12-iteration pelvis reach constraint (iZ) so boots NEVER float off the armor
-   * - 360° Drift spin (dX) with waist-wrapping hand & 37°+ pivot lean around the supporting outer boot (cX)
-   * - Surge lean-back bracing against taut reins, Dive low aerodynamic tuck, and asymmetric rein hauling (tug)
+   * - Unified Y-spin via riderModelPivot.rotation.y = PI + spinRad AND identical quaternion on all IK targets -> ZERO leg twist!
+   * - Clean fast 0.42s full 360° pirouette on Drift entry (NEVER gets stuck halfway at 180° facing backwards!)
+   * - Upright athletic surfer posture (NO frog-squat!), hands measured relative to actual skeleton hip/shoulder heights
+   * - Feet conform to curved worm back (xX) + 12-iteration pelvis reach clamp (iZ) -> ZERO floating boots!
    */
   function poseCustomRiderSkeleton(time, bank, surgeF, driftF, flankAmt, tuckAmt, giveAmt, isAir, speed, tugAmt = 0, spineSlope = 0) {
     if (!riderAnimatedScene) return;
@@ -1583,93 +1589,84 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     };
 
     const S = riderScaleRatio;
+    const torsoSpan = Math.max(0.45, restShoulderY - restHipY);
     const rush = Math.min(1.0, speed / 46.0);
     const g = Math.max(0, Math.min(1, riderAnim.at));
     const dir = riderAnim.dir >= 0 ? 1 : -1;
-    const notDrift = 1.0 - sstep(0.0, 0.50, g);
+    const notDrift = 1.0 - sstep(0.0, 0.45, g);
     const tuck = Math.max(0, Math.min(1, tuckAmt)) * notDrift;
 
     // Reference hL breathing + high-speed rumble + worm wave sway
     const breathPhase = (time / 3.6) * Math.PI * 2.0;
     const breathWave = Math.sin(breathPhase) + 0.18 * Math.sin(breathPhase * 2.0 + 0.6);
     const rumble = rush * notDrift * (Math.sin(time * 9.7) * 0.6 + Math.sin(time * 15.1 + 1.0) * 0.4);
-    const swayX = (Math.sin(time * 1.7) * 0.022 + Math.sin(time * 3.9) * 0.009) * notDrift * (1.0 - surgeF) * S;
-    const swayY = (giveAmt * 0.35 + Math.sin(time * 5.3) * 0.015) * (0.25 + 0.75 * notDrift) * (1.0 - 0.6 * surgeF) * S;
+    const swayX = (Math.sin(time * 1.7) * 0.025 + Math.sin(time * 3.9) * 0.010) * notDrift * (1.0 - surgeF) * S;
+    const swayY = (giveAmt * 0.28 + Math.sin(time * 5.3) * 0.014) * (0.25 + 0.75 * notDrift) * (1.0 - 0.6 * surgeF) * S;
 
-    // Effective lateral rein tug (suppressed smoothly during full drift/tuck)
-    const w = Math.max(-1.25, Math.min(1.25, (tugAmt * 0.85 + bank * 0.45) * notDrift * (1.0 - 0.45 * surgeF) * (1.0 - 0.6 * tuck)));
+    // Effective lateral rein tug
+    const w = Math.max(-1.15, Math.min(1.15, (tugAmt * 0.85 + bank * 0.45) * notDrift * (1.0 - 0.45 * surgeF) * (1.0 - 0.6 * tuck)));
     const pullR = Math.max(0, w);
     const pullL = Math.max(0, -w);
     const absW = pullR + pullL;
 
-    // 1) Base surfer stance feet (wide A-frame, staggered front-to-back, stepping dynamically!)
-    const surgeStepL = surgeF > 0.01 ? Math.sin(Math.PI * sstep(0.0, 0.55, surgeF)) * 0.12 * S : 0;
-    const surgeStepR = surgeF > 0.01 ? Math.sin(Math.PI * sstep(0.40, 0.95, surgeF)) * 0.12 * S : 0;
-    const driftStep = g > 0.02 ? Math.sin(Math.PI * sstep(0.05, 0.78, g)) * 0.14 * S : 0;
+    // 1) Wide athletic surfer stance feet + dynamic stepping on Surge & Drift!
+    const surgeStepL = surgeF > 0.01 ? Math.sin(Math.PI * sstep(0.0, 0.55, surgeF)) * 0.14 * S : 0;
+    const surgeStepR = surgeF > 0.01 ? Math.sin(Math.PI * sstep(0.40, 0.95, surgeF)) * 0.14 * S : 0;
+    const driftStep = g > 0.02 ? Math.sin(Math.PI * sstep(0.05, 0.75, g)) * 0.16 * S : 0;
 
-    let footLX = (-0.34 - absW * 0.05 - surgeF * 0.04) * S;
-    let footLZ = (-0.18 + surgeF * 0.08) * S;
+    let footLX = (-0.34 - absW * 0.04 - surgeF * 0.04) * S;
+    let footLZ = (-0.20 + surgeF * 0.08) * S;
     let footLY = restAnkleY + surgeStepL + (dir > 0 ? driftStep : 0);
 
-    let footRX = (0.34 + absW * 0.05 + surgeF * 0.04) * S;
-    let footRZ = (0.16 - surgeF * 0.06) * S;
+    let footRX = (0.34 + absW * 0.04 + surgeF * 0.04) * S;
+    let footRZ = (0.18 - surgeF * 0.06) * S;
     let footRY = restAnkleY + surgeStepR + (dir < 0 ? driftStep : 0);
 
-    // 2) Pelvis (hips) offset + Torso angles (normal -> surge lean-back -> dive tuck -> drift carve!)
-    let hipX = -0.22 * w * S + swayX;
-    let hipY = (-0.14 - 0.08 * absW - 0.36 * tuck + rumble * 0.025) * S + swayY;
-    let hipZ = (0.04 + 0.24 * surgeF + 0.10 * tuck) * S;
+    // 2) Pelvis & upright-athletic spine angles (NEVER frog-squat!)
+    let hipX = -0.18 * w * S + swayX;
+    let hipY = (-0.11 - 0.06 * absW - 0.24 * tuck + rumble * 0.02) * S + swayY;
+    let hipZ = (0.04 + 0.18 * surgeF + 0.08 * tuck) * S;
 
-    let hipPitch = 0.14 - 0.38 * surgeF + 0.44 * tuck + rumble * 0.03;
-    let hipYaw = -0.26 * w;
-    let hipRoll = 0.18 * w;
+    let hipPitch = 0.09 - 0.22 * surgeF + 0.22 * tuck + rumble * 0.025;
+    let hipYaw = -0.22 * w;
+    let hipRoll = 0.15 * w;
 
-    let spinePitch = 0.04 - 0.24 * surgeF + 0.28 * tuck - breathWave * 0.022;
-    let spineYaw = -0.34 * w;
-    let spineRoll = 0.16 * w;
+    let spinePitch = 0.02 - 0.08 * surgeF + 0.08 * tuck - breathWave * 0.018;
+    let spineYaw = -0.12 * w;
+    let spineRoll = 0.06 * w;
 
-    // 3) 3D Hand targets & Elbow pole vectors in riderRoot space (before drift spin & pivot lean)
-    //    Left hand pulls back on left turn (pullL), Right hand pulls back on right turn (pullR),
-    //    Both haul back at chest height on Surge, and drop low & forward on Dive tuck!
-    let handLX = (-0.34 - pullL * 0.14 + pullR * 0.10 + surgeF * 0.06) * S;
-    let handLY = (1.16 - pullL * 0.16 - tuck * 0.44 + surgeF * 0.10 + Math.sin(time * 7.1) * 0.014) * S;
-    let handLZ = (-0.54 + pullL * 0.42 - pullR * 0.16 + surgeF * 0.48 - tuck * 0.16) * S;
+    // 3) 3D Hand targets measured relative to actual skeleton hip/shoulder heights!
+    const baseHandY = restHipY + torsoSpan * 0.34;
+    let handLX = (-0.32 - pullL * 0.14 + pullR * 0.10 + surgeF * 0.05) * S;
+    let handLY = baseHandY + (-pullL * 0.12 - tuck * 0.24 + surgeF * 0.18 + Math.sin(time * 7.1) * 0.014) * S;
+    let handLZ = (-0.56 + pullL * 0.36 - pullR * 0.14 + surgeF * 0.36 - tuck * 0.12) * S;
 
-    let handRX = (0.34 + pullR * 0.14 - pullL * 0.10 - surgeF * 0.06) * S;
-    let handRY = (1.16 - pullR * 0.16 - tuck * 0.44 + surgeF * 0.10 - Math.sin(time * 7.1) * 0.014) * S;
-    let handRZ = (-0.54 + pullR * 0.42 - pullL * 0.16 + surgeF * 0.48 - tuck * 0.16) * S;
+    let handRX = (0.32 + pullR * 0.14 - pullL * 0.10 - surgeF * 0.05) * S;
+    let handRY = baseHandY + (-pullR * 0.12 - tuck * 0.24 + surgeF * 0.18 - Math.sin(time * 7.1) * 0.014) * S;
+    let handRZ = (-0.56 + pullR * 0.36 - pullL * 0.14 + surgeF * 0.36 - tuck * 0.12) * S;
 
-    ikElbowPoleL.set(-0.62 - pullL * 0.22, -0.45 - pullL * 0.35, 0.55 + pullL * 0.25);
-    ikElbowPoleR.set(0.62 + pullR * 0.22, -0.45 - pullR * 0.35, 0.55 + pullR * 0.25);
+    ikElbowPoleL.set(-0.65 - pullL * 0.20, -0.35 - pullL * 0.25, 0.55 + pullL * 0.25);
+    ikElbowPoleR.set(0.65 + pullR * 0.20, -0.35 - pullR * 0.25, 0.55 + pullR * 0.25);
 
-    // 4) EXACT REFERENCE DRIFT 360° SPIN (dX) + WAIST-WRAP + 37° PIVOT LEAN AROUND SUPPORTING FOOT (cX)!
-    let spinRad = 0;
-    let beltWrap = 0;
-    let pivotLeanRad = 0;
-    if (g > 0.005) {
-      // Full 360° spin during drift entry (0.06 .. 0.78), winding the outside rein around the waist!
-      const spinT = sstep(0.06, 0.78, g);
-      spinRad = spinT * Math.PI * 2.0 * dir;
-      beltWrap = sstep(0.03, 0.24, g);
-      const carveHold = sstep(0.42, 1.0, spinT);
+    // 4) Clean fast 360° Drift pirouette (driven by riderAnim.spinProgress 0->1, NEVER stuck at 180°!)
+    //    + athletic 28° carve lean around the supporting outer boot!
+    const spinT = sstep(0.0, 1.0, riderAnim.spinProgress);
+    const spinRad = spinT * Math.PI * 2.0 * dir;
+    const beltWrap = sstep(0.05, 0.35, riderAnim.spinProgress) * sstep(0.08, 0.45, g);
+    const carveHold = sstep(0.25, 0.90, g);
+    const pivotLeanRad = dir * ((28.0 * Math.PI / 180.0) + 0.08 * (1.0 - Math.exp(-riderAnim.held / 2.2))) * carveHold;
 
-      // 37° base carve lean + extra 6° the longer Drift is held!
-      pivotLeanRad = dir * ((37.0 * Math.PI / 180.0) + 0.11 * (1.0 - Math.exp(-riderAnim.held / 2.0))) * sstep(0.18, 0.92, g);
+    if (g > 0.005 || riderAnim.spinProgress > 0.005) {
+      hipY -= (0.08 * Math.sin(Math.PI * spinT) + 0.07 * carveHold) * S;
 
-      // Drop hips slightly on spin launch, then brace hard onto the outer boot
-      hipY -= (0.14 * Math.sin(Math.PI * sstep(0.0, 0.28, g)) + 0.10 * carveHold) * S;
-      footLX = footLX * (1 - carveHold) + (-0.28 * dir * S) * carveHold;
-      footRX = footRX * (1 - carveHold) + (0.28 * dir * S) * carveHold;
+      // Wrapping hand sweeps smoothly across hip/waist while bracing hand holds active rein forward-high!
+      const wrapLocalX = dir * (-0.12 - 0.10 * spinT) * S;
+      const wrapLocalY = restHipY + hipY + torsoSpan * 0.14;
+      const wrapLocalZ = (-0.28) * S;
 
-      // Wrapping hand sweeps cleanly across front of hip/waist to wind the rope; bracing hand holds active rein high & taut!
-      const wrapProgress = sstep(0.45, 0.98, spinT);
-      const wrapLocalX = dir * (-0.06 - 0.18 * wrapProgress) * S;
-      const wrapLocalY = (restHipY + hipY + 0.08 * (1 - wrapProgress)) * 0.95;
-      const wrapLocalZ = (-0.24 + 0.08 * wrapProgress) * S;
-
-      const braceLocalX = -dir * 0.44 * S;
-      const braceLocalY = (1.28 + 0.08 * carveHold) * S;
-      const braceLocalZ = (-0.42 - 0.12 * carveHold) * S;
+      const braceLocalX = -dir * 0.38 * S;
+      const braceLocalY = restHipY + torsoSpan * 0.48;
+      const braceLocalZ = (-0.52) * S;
 
       if (dir > 0) {
         handRX = handRX + (wrapLocalX - handRX) * beltWrap;
@@ -1687,30 +1684,29 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         handRZ = handRZ + (braceLocalZ - handRZ) * beltWrap;
       }
 
-      // Rotate pelvis, hands, elbows & feet around Y by spinRad (dX!)
+      // Unified Y-axis spin quaternion applied to ALL targets identically to riderModelPivot.rotation.y!
       if (Math.abs(spinRad) > 1e-4) {
-        const cs = Math.cos(spinRad);
-        const sn = Math.sin(spinRad);
-        const rotXZ = (x, z) => [x * cs - z * sn, x * sn + z * cs];
-        [hipX, hipZ] = rotXZ(hipX, hipZ);
-        [handLX, handLZ] = rotXZ(handLX, handLZ);
-        [handRX, handRZ] = rotXZ(handRX, handRZ);
-        [footLX, footLZ] = rotXZ(footLX, footLZ);
-        [footRX, footRZ] = rotXZ(footRX, footRZ);
-        const eLx = ikElbowPoleL.x, eLz = ikElbowPoleL.z;
-        ikElbowPoleL.x = eLx * cs - eLz * sn;
-        ikElbowPoleL.z = eLx * sn + eLz * cs;
-        const eRx = ikElbowPoleR.x, eRz = ikElbowPoleR.z;
-        ikElbowPoleR.x = eRx * cs - eRz * sn;
-        ikElbowPoleR.z = eRx * sn + eRz * cs;
+        ikSpinQuat.setFromAxisAngle(ikYAxis, spinRad);
+        ikPivotVec.set(hipX, 0, hipZ).applyQuaternion(ikSpinQuat);
+        hipX = ikPivotVec.x; hipZ = ikPivotVec.z;
+        ikPivotVec.set(handLX, 0, handLZ).applyQuaternion(ikSpinQuat);
+        handLX = ikPivotVec.x; handLZ = ikPivotVec.z;
+        ikPivotVec.set(handRX, 0, handRZ).applyQuaternion(ikSpinQuat);
+        handRX = ikPivotVec.x; handRZ = ikPivotVec.z;
+        ikPivotVec.set(footLX, 0, footLZ).applyQuaternion(ikSpinQuat);
+        footLX = ikPivotVec.x; footLZ = ikPivotVec.z;
+        ikPivotVec.set(footRX, 0, footRZ).applyQuaternion(ikSpinQuat);
+        footRX = ikPivotVec.x; footRZ = ikPivotVec.z;
+        ikElbowPoleL.applyQuaternion(ikSpinQuat);
+        ikElbowPoleR.applyQuaternion(ikSpinQuat);
       }
 
-      // Pivot lean (cX) around the supporting outer boot!
+      // Athletic carve lean around the supporting outer boot (cX)
       if (Math.abs(pivotLeanRad) > 1e-4) {
         const pivX = dir > 0 ? footRX : footLX;
         const pivY = restAnkleY;
-        const cb = Math.cos(pivotLeanRad);
-        const sb = Math.sin(pivotLeanRad);
+        const cb = Math.cos(-pivotLeanRad);
+        const sb = Math.sin(-pivotLeanRad);
         const rotXY = (x, y) => [
           pivX + (x - pivX) * cb - (y - pivY) * sb,
           pivY + (x - pivX) * sb + (y - pivY) * cb,
@@ -1729,16 +1725,19 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       }
     }
 
-    // 5) Conform BOTH boots to the cylindrical worm-back curvature & dune slope (xX)!
+    // Clamp hipDrop safely so rider NEVER collapses into a frog squat
+    hipY = Math.max(-0.34 * S, Math.min(0.10 * S, hipY));
+
+    // 5) Conform BOTH boots to cylindrical worm-back curvature & dune slope (xX)!
     const curveR = baseRadius * 0.96;
     footLY += wormBackDropY(footLX, footLZ, curveR, spineSlope);
     footRY += wormBackDropY(footRX, footRZ, curveR, spineSlope);
     ikTargetL.set(footLX, footLY, footLZ);
     ikTargetR.set(footRX, footRY, footRZ);
 
-    // 6) Exact reference 12-iteration pelvis reach solver (iZ) so boots NEVER detach from the worm back!
-    const maxLegReach = (legL1 + legL2) * 0.975;
-    ikSpinQuat.setFromAxisAngle(ikYAxis, -spinRad);
+    // 6) 12-iteration pelvis reach clamp (iZ) so boots NEVER detach from armor!
+    const maxLegReach = (legL1 + legL2) * 0.97;
+    ikSpinQuat.setFromAxisAngle(ikYAxis, spinRad);
     ikBankQuat.setFromAxisAngle(ikZAxis, -pivotLeanRad);
     ikSpinQuat.premultiply(ikBankQuat);
     ikSocketL.copy(restSocketOffL).applyQuaternion(ikSpinQuat);
@@ -1760,44 +1759,44 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       if (maxPull < 1e-4) break;
     }
     hipX = ikPelvisPos.x;
-    hipY = ikPelvisPos.y - restHipY;
+    hipY = Math.max(-0.38 * S, ikPelvisPos.y - restHipY);
     hipZ = ikPelvisPos.z;
 
-    // Apply pelvis placement & full spin/lean/tug orientation
+    // Apply unified pivot spin (ZERO leg twist!) + pelvis placement
     if (riderBones.Hips && riderBoneRestPos.Hips) {
       riderBones.Hips.position.copy(riderBoneRestPos.Hips);
     }
+    riderModelPivot.rotation.set(0, Math.PI + spinRad, 0);
     riderModelPivot.position.set(hipX, hipY, hipZ);
     riderAnimatedScene.position.set(0, riderFootOffsetY, 0);
     riderRoot.updateMatrixWorld(true);
 
-    applyBoneLocalDelta('Hips', hipPitch, hipYaw - spinRad, hipRoll + pivotLeanRad);
+    applyBoneLocalDelta('Hips', hipPitch, hipYaw, hipRoll + pivotLeanRad);
 
-    // 7) Spine chain + Neck/Head (gyro-stabilized looking into the turn/horizon!)
+    // 7) Upright-athletic Spine chain + gyro-stabilized Neck/Head
     applyBoneLocalDelta('Spine', spinePitch, spineYaw, spineRoll);
-    applyBoneLocalDelta('Spine1', spinePitch * 0.92 - breathWave * 0.018, spineYaw * 1.12, spineRoll * 1.08);
-    applyBoneLocalDelta('Spine2', spinePitch * 0.84 - breathWave * 0.022, spineYaw * 1.18, spineRoll * 1.02);
+    applyBoneLocalDelta('Spine1', spinePitch * 0.90 - breathWave * 0.015, spineYaw * 1.1, spineRoll * 1.05);
+    applyBoneLocalDelta('Spine2', spinePitch * 0.80 - breathWave * 0.018, spineYaw * 1.1, spineRoll * 1.0);
 
-    const headCounterPitch = -(hipPitch * 0.65 + spinePitch * 1.8) + breathWave * 0.020;
-    const headLookYaw = -w * 0.36 + (g > 0.01 ? -dir * 0.35 * sstep(0.35, 1.0, g) : 0);
-    const headCounterRoll = -(hipRoll + pivotLeanRad) * 0.55;
+    const headCounterPitch = -(hipPitch * 0.65 + spinePitch * 2.2) + breathWave * 0.018;
+    const headLookYaw = -w * 0.30 + (carveHold > 0.01 ? -dir * 0.28 * carveHold : 0);
+    const headCounterRoll = -(hipRoll + pivotLeanRad) * 0.65;
     applyBoneLocalDelta('Neck', headCounterPitch * 0.45, headLookYaw * 0.45, headCounterRoll * 0.45);
     applyBoneLocalDelta('Head', headCounterPitch * 0.55, headLookYaw * 0.55, headCounterRoll * 0.55);
 
-    // 8) Solve BOTH Legs with 2-bone analytic IK + forward knee poles rotated by spinRad!
-    const kneeCS = Math.cos(spinRad);
-    const kneeSN = Math.sin(spinRad);
-    ikKneePoleL.set(-0.22 * kneeCS + 0.97 * kneeSN, 0.06, -0.22 * kneeSN - 0.97 * kneeCS).normalize();
-    ikKneePoleR.set(0.22 * kneeCS + 0.97 * kneeSN, 0.06, 0.22 * kneeSN - 0.97 * kneeCS).normalize();
-    vFootL.set(-0.14 * kneeCS + 0.77 * kneeSN, -0.62 - spineSlope * 0.25, -0.14 * kneeSN - 0.77 * kneeCS).normalize();
-    vFootR.set(0.18 * kneeCS + 0.76 * kneeSN, -0.62 - spineSlope * 0.25, 0.18 * kneeSN - 0.76 * kneeCS).normalize();
+    // 8) Solve BOTH Legs with 2-bone analytic IK + forward knee poles rotated identically by spinRad!
+    ikSpinQuat.setFromAxisAngle(ikYAxis, spinRad);
+    ikKneePoleL.set(-0.22, 0.06, -0.97).normalize().applyQuaternion(ikSpinQuat);
+    ikKneePoleR.set(0.22, 0.06, -0.97).normalize().applyQuaternion(ikSpinQuat);
+    vFootL.set(-0.14, -0.62 - spineSlope * 0.20, -0.77).normalize().applyQuaternion(ikSpinQuat);
+    vFootR.set(0.18, -0.62 - spineSlope * 0.20, -0.76).normalize().applyQuaternion(ikSpinQuat);
 
     solveLegIK('LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase', ikTargetL, ikKneePoleL, vFootL);
     solveLegIK('RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase', ikTargetR, ikKneePoleR, vFootR);
 
-    // 9) Solve BOTH Arms with 2-bone analytic IK targeting exact 3D rein hand positions!
-    applyBoneLocalDelta('LeftShoulder', 0, 0, 0.032 * breathWave);
-    applyBoneLocalDelta('RightShoulder', 0, 0, -0.032 * breathWave);
+    // 9) Solve BOTH Arms with 2-bone analytic IK targeting exact 3D chest/waist rein positions!
+    applyBoneLocalDelta('LeftShoulder', 0, 0, 0.028 * breathWave);
+    applyBoneLocalDelta('RightShoulder', 0, 0, -0.028 * breathWave);
 
     ikHandL.set(handLX, handLY, handLZ);
     ikHandR.set(handRX, handRY, handRZ);
@@ -1844,6 +1843,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     smoothY: null,
     wind: 0.4,
     driftProgress: 0,
+    spinProgress: 0,
   };
 
   // Scratch vectors for exact cylindrical flank-surface basis (T$)
@@ -2253,12 +2253,12 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
       // Physical 44-segment wrapped ropes with worm-armor convex-hull clearance & 360° Drift waist-wrap!
       const speedNorm = Math.min(1.4, state.speed / 42.0);
-      const baseSag = Math.max(0.04, 0.24 - state.surgeFactor * 0.18 - Math.abs(flankAmt) * 0.12 - (state.isAirborne ? 0.10 : 0));
+      const baseSag = Math.max(0.02, 0.11 - state.surgeFactor * 0.08 - Math.abs(flankAmt) * 0.06 - (state.isAirborne ? 0.05 : 0));
       const pullDir = flankAmt * 0.95 + riderAnim.tug * 0.45;
-      const leftSag = Math.max(0.015, baseSag - Math.max(0, pullDir) * 0.18 + Math.max(0, -pullDir) * 0.12);
-      const rightSag = Math.max(0.015, baseSag - Math.max(0, -pullDir) * 0.18 + Math.max(0, pullDir) * 0.12);
-      const leftTension = Math.max(0.20, Math.min(1.0, 0.40 + state.surgeFactor * 0.45 + Math.max(0, pullDir) * 0.50));
-      const rightTension = Math.max(0.20, Math.min(1.0, 0.40 + state.surgeFactor * 0.45 + Math.max(0, -pullDir) * 0.50));
+      const leftSag = Math.max(0.01, baseSag - Math.max(0, pullDir) * 0.07 + Math.max(0, -pullDir) * 0.06);
+      const rightSag = Math.max(0.01, baseSag - Math.max(0, -pullDir) * 0.07 + Math.max(0, pullDir) * 0.06);
+      const leftTension = Math.max(0.45, Math.min(1.0, 0.62 + state.surgeFactor * 0.35 + Math.max(0, pullDir) * 0.35));
+      const rightTension = Math.max(0.45, Math.min(1.0, 0.62 + state.surgeFactor * 0.35 + Math.max(0, -pullDir) * 0.35));
 
       ropeArmorClear.spineA.copy(headGroup.position);
       ropeArmorClear.spineB.copy(seg2Pos);
@@ -2677,10 +2677,13 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     // Exact reference xF 2nd-order spring-damper surfer kinematics (120 Hz sub-stepped for crisp spring snap!)
     const wantSlide = state.driftActive && Math.abs(state.bank) > 0.14;
     const steerDir = state.bank >= 0 ? 1 : -1;
-    if (wantSlide) {
+    // Fast clean 1-way 0.42s 360° pirouette when entering Drift, unwinding cleanly on exit (NEVER stuck at 180°!)
+    if (wantSlide && riderAnim.dir === steerDir) {
       riderAnim.driftProgress = Math.min(1, riderAnim.driftProgress + dt * 2.2);
+      riderAnim.spinProgress = Math.min(1, riderAnim.spinProgress + dt / 0.42);
     } else {
       riderAnim.driftProgress = Math.max(0, riderAnim.driftProgress - dt * 3.0);
+      riderAnim.spinProgress = Math.max(0, riderAnim.spinProgress - dt / 0.36);
     }
     if (riderAnim.dir !== steerDir && riderAnim.at < 0.02) {
       riderAnim.dir = steerDir;
