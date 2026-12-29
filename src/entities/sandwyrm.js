@@ -1066,20 +1066,19 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
       if (baseRight.lengthSq() < 1e-4) baseRight.set(1, 0, 0);
       else baseRight.normalize();
 
-      const slack = Math.max(0.08, 1.0 - tension * 0.86);
+      const slack = Math.max(0.06, 1.0 - tension * 0.88);
       const phase = sideSign * 1.9;
       for (let i = 1; i < straightCount - 1; i++) {
         const t = i / (straightCount - 1);
         const env = 4.0 * t * (1.0 - t);
-        // Traveling desert wind-whip waves racing backward from forward pin (t=0) to rider hand (t=1)
-        const w1 = Math.sin(t * 8.5 - time * (11.5 + speedNorm * 8.5) + phase);
-        const w2 = Math.sin(t * 15.5 - time * (19.0 + speedNorm * 13.0) - phase * 0.7);
-        const whipAmp = (0.042 + speedNorm * 0.082) * slack * env;
-        const tautHum = Math.sin(t * 28.0 - time * 44.0 + phase) * 0.008 * tension * speedNorm * env;
-        const latBow = (w1 * 0.65 + w2 * 0.35) * whipAmp + tautHum + (-bank * 0.22 + sideSign * 0.04) * slack * env;
-        const vertWhip = (w1 * 0.45 - w2 * 0.55) * whipAmp * 0.65;
+        // Smooth, natural low-frequency braided-cable sway (ZERO zig-zag kink!)
+        const w1 = Math.sin(t * 4.2 - time * (8.5 + speedNorm * 5.5) + phase);
+        const w2 = Math.sin(t * 7.8 - time * (13.0 + speedNorm * 7.5) - phase * 0.6);
+        const whipAmp = (0.026 + speedNorm * 0.048) * slack * env;
+        const latBow = (w1 * 0.72 + w2 * 0.28) * whipAmp + (-bank * 0.16) * slack * env;
+        const vertWhip = (w1 * 0.55 - w2 * 0.45) * whipAmp * 0.55;
         places[i].addScaledVector(baseRight, latBow);
-        places[i].y += -env * sagDepth + vertWhip;
+        places[i].y += -env * sagDepth * 0.72 + vertWhip;
       }
     }
 
@@ -2254,10 +2253,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       else pinSpineR.normalize();
       pinSpineU.crossVectors(pinSpineR, pinSpineFwd).normalize();
 
-      const pinAng = 0.62;
-      const pinTopY = segTopLocalY * seg2Scale.y * 0.96;
-      const pinSideR = seg2Scale.x * 0.36;
-      const pinAheadOff = baseRadius * 0.42;
+      const pinAng = 0.58;
+      const pinTopY = segTopLocalY * seg2Scale.y * 0.84;
+      const pinSideR = seg2Scale.x * 0.27;
+      const pinAheadOff = baseRadius * 0.34;
       tmpPinLeftW
         .copy(pinSpinePos)
         .addScaledVector(pinSpineFwd, pinAheadOff)
