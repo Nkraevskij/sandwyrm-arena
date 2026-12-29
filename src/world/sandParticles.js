@@ -325,69 +325,72 @@ export function createDesertSandParticles(scene, terrain) {
     const rz = fx;
     const R = radius;
 
-    // 0) LIVE SAND-PIERCING COLLAR ERUPTION (Entry & Exit Holes):
-    // Scans the worm's curving spine to find the EXACT points where the body pierces into/out of the sand,
-    // erupting a dense 360-deg boiling sand collar & geyser right around the hole (runs EVEN while airborne/breaching!)
+    // 0) LIVE SAND-PIERCING COLLAR (Entry & Exit Holes — works for Dive, Breach AND dune-crest piercing!):
+    // Fine 4m scan catches every point where ANY worm's body enters or exits the sand, pouring dense fine sand grains
+    // + soft feathery dust (ZERO flat wall-like smoke sheets!) right around the 3D crater!
     if (sampleTrail && (camDist < 340 || isPlayer)) {
-      const scanMax = Math.min(activeBodyLen, 140);
-      const stepS = 7.0;
+      const scanMax = Math.min(activeBodyLen, 165);
+      const stepS = 4.0;
       sampleTrail(0, tmpPtPrev);
       let prevRel = tmpPtPrev.y - getTerrainHeight(tmpPtPrev.x, tmpPtPrev.z);
       let foundHoles = 0;
 
-      for (let s = stepS; s <= scanMax && foundHoles < 2; s += stepS) {
+      for (let s = stepS; s <= scanMax && foundHoles < 3; s += stepS) {
         sampleTrail(s, tmpPt);
         const curRel = tmpPt.y - getTerrainHeight(tmpPt.x, tmpPt.z);
-        const thresh = -0.35;
+        const thresh = 0.15;
         if ((prevRel >= thresh && curRel < thresh) || (prevRel < thresh && curRel >= thresh)) {
-          const isExitHole = prevRel >= thresh; // front is above sand, rear is below -> emerging breach hole!
+          const isExitHole = prevRel >= thresh;
           const frac = Math.max(0, Math.min(1, (prevRel - thresh) / Math.max(0.001, prevRel - curRel)));
           const hx = tmpPtPrev.x + (tmpPt.x - tmpPtPrev.x) * frac;
           const hz = tmpPtPrev.z + (tmpPt.z - tmpPtPrev.z) * frac;
           const hy = getTerrainHeight(hx, hz);
 
-          // Notify terrain carve map to sculpt a real 3D crater + raised sand rim around the piercing hole
           if (worm.onPierce) worm.onPierce(hx, hz, R, isExitHole);
 
-          const rate = (isPlayer ? 92 : 68) * (isExitHole ? 1.25 : 1.0);
+          const rate = (isPlayer ? 85 : 68) * (isExitHole ? 1.25 : 1.0);
           pierceAcc[slot] += rate * dt;
           while (pierceAcc[slot] >= 1) {
             pierceAcc[slot] -= 1;
             const ang = Math.random() * Math.PI * 2;
             const ca = Math.cos(ang);
             const sa = Math.sin(ang);
-            const ringR = R * rnd(0.82, 1.48);
+            const ringR = R * rnd(0.85, 1.42);
             const px0 = hx + ca * ringR;
             const pz0 = hz + sa * ringR;
-            const py0 = hy + rnd(0.3, 1.3);
-            const outSpd = (isExitHole ? rnd(6.5, 14.5) : rnd(4.5, 10.5)) * (0.75 + R * 0.08);
-            const upSpd = (isExitHole ? rnd(8.5, 17.5) : rnd(5.0, 11.5)) * (0.78 + R * 0.07);
-            const vx0 = ca * outSpd + fx * speed * (isExitHole ? 0.20 : 0.10);
-            const vz0 = sa * outSpd + fz * speed * (isExitHole ? 0.20 : 0.10);
+            const py0 = hy + rnd(0.25, 1.15);
+            const outSpd = (isExitHole ? rnd(5.5, 13.0) : rnd(4.0, 9.5)) * (0.75 + R * 0.08);
+            const upSpd = (isExitHole ? rnd(7.5, 15.5) : rnd(4.5, 10.5)) * (0.78 + R * 0.07);
+            const vx0 = ca * outSpd + fx * speed * (isExitHole ? 0.18 : 0.08);
+            const vz0 = sa * outSpd + fz * speed * (isExitHole ? 0.18 : 0.08);
 
-            // Dense golden-amber falling sand curtain that arcs up and falls ALL THE WAY onto the dune!
-            spawnPuff(
-              px0, py0, pz0,
-              vx0, upSpd, vz0,
-              rnd(1.25, 2.20) * (R / 4.0),
-              rnd(2.4, 4.0),
-              rnd(1.65, 2.55),
-              isExitHole ? rnd(0.46, 0.68) : rnd(0.40, 0.60),
-              0.5,
-              19.5,
-              0.52
-            );
-            // Cascading ballistic sand grains & sunlit sparks that fall all the way to the ground!
-            for (let k = 0; k < 3; k++) {
+            // Soft, airy, small golden dust wisp (ZERO flat smoky wall-sheets!)
+            if (Math.random() < 0.55) {
+              spawnPuff(
+                px0, py0, pz0,
+                vx0 * 0.72, upSpd * 0.75, vz0 * 0.72,
+                rnd(0.65, 1.18) * (R / 4.0),
+                rnd(1.3, 2.2),
+                rnd(1.5, 2.3),
+                isExitHole ? rnd(0.20, 0.34) : rnd(0.16, 0.28),
+                0,
+                16.5,
+                0.22
+              );
+            }
+            // Dense cascade of fine real sand grains pouring & spraying out of the hole all the way to the ground!
+            for (let k = 0; k < 7; k++) {
+              const jAng = ang + rnd(-0.32, 0.32);
+              const jSpd = outSpd * rnd(0.65, 1.45);
               spawnGrain(
-                px0, py0 + 0.3, pz0,
-                vx0 * rnd(0.85, 1.45),
-                upSpd * rnd(0.90, 1.45),
-                vz0 * rnd(0.85, 1.45),
-                rnd(0.018, 0.040),
-                rnd(1.55, 2.40),
+                px0 + rnd(-0.7, 0.7), py0 + rnd(0.0, 0.8), pz0 + rnd(-0.7, 0.7),
+                Math.cos(jAng) * jSpd + fx * speed * 0.12,
+                upSpd * rnd(0.65, 1.40),
+                Math.sin(jAng) * jSpd + fz * speed * 0.12,
+                rnd(0.015, 0.036),
+                rnd(2.1, 3.2),
                 k === 0 && isExitHole ? 1 : 0,
-                0.6
+                0.55
               );
             }
           }
@@ -466,25 +469,28 @@ export function createDesertSandParticles(scene, terrain) {
         const fwdM = speed * (isDr ? 0.35 : (frontShoulder ? 0.54 : 0.46));
         const u = rx * side * latSpd + fx * fwdM;
         const w = rz * side * latSpd + fz * fwdM;
-        spawnPuff(
-          sx, sy, sz,
-          u, upSpd, w,
-          rnd(0.72, 1.22),
-          rnd(1.9, 3.5),
-          rnd(1.45, 2.25),
-          isDr ? rnd(0.36, 0.56) : rnd(0.30, 0.46) * (0.92 + sg * 0.24),
-          0.5,
-          18.5,
-          0.26
-        );
-        for (let k = 0; k < 3; k++) {
+        // Soft airy mist + dense fine sand grains (NO thick wall-like opaque puff sheets!)
+        if (Math.random() < 0.55) {
+          spawnPuff(
+            sx, sy, sz,
+            u * 0.85, upSpd * 0.82, w * 0.85,
+            rnd(0.55, 0.96),
+            rnd(1.3, 2.3),
+            rnd(1.45, 2.25),
+            isDr ? rnd(0.20, 0.34) : rnd(0.16, 0.28) * (0.92 + sg * 0.24),
+            0,
+            18.5,
+            0.18
+          );
+        }
+        for (let k = 0; k < 5; k++) {
           spawnGrain(
-            sx, sy + 0.15, sz,
-            u * rnd(0.75, 1.28),
-            upSpd * rnd(0.85, 1.35),
-            w * rnd(0.75, 1.28),
+            sx + rnd(-0.4, 0.4), sy + 0.15, sz + rnd(-0.4, 0.4),
+            u * rnd(0.70, 1.32),
+            upSpd * rnd(0.75, 1.35),
+            w * rnd(0.70, 1.32),
             rnd(0.013, 0.030),
-            rnd(1.35, 2.20)
+            rnd(2.1, 3.1)
           );
         }
         if ((sg > 0.35 || Math.random() < 0.22) && !isDr) {
@@ -514,12 +520,12 @@ export function createDesertSandParticles(scene, terrain) {
           const u = rx * driftSide * latSpd + fx * fwdM;
           const w = rz * driftSide * latSpd + fz * fwdM;
           if (heavySheet) {
-            spawnPuff(sx, sy, sz, u, upSpd, w, rnd(1.35, 2.20) * sc, rnd(3.8, 6.4) * sc, rnd(2.4, 3.4), rnd(0.46, 0.68) * rStrength, 0.5, 19.0, 0.30);
+            spawnPuff(sx, sy, sz, u * 0.85, upSpd * 0.85, w * 0.85, rnd(0.85, 1.45) * sc, rnd(2.2, 3.8) * sc, rnd(2.2, 3.2), rnd(0.24, 0.38) * rStrength, 0, 19.0, 0.22);
           } else {
-            spawnPuff(sx, sy, sz, u * 0.6, upSpd, w * 0.6, rnd(1.6, 2.6) * sc, rnd(5.2, 8.8) * sc, rnd(1.9, 2.9), rnd(0.28, 0.44) * rStrength, 0, 0, 0);
+            spawnPuff(sx, sy, sz, u * 0.6, upSpd, w * 0.6, rnd(1.0, 1.7) * sc, rnd(3.2, 5.4) * sc, rnd(1.8, 2.7), rnd(0.16, 0.28) * rStrength, 0, 0, 0);
           }
-          for (let k = 0; k < 3; k++) {
-            spawnGrain(sx, sy, sz, u * rnd(0.7, 1.3), upSpd * rnd(0.8, 1.3), w * rnd(0.7, 1.3), rnd(0.015, 0.048), rnd(2.4, 3.5));
+          for (let k = 0; k < 6; k++) {
+            spawnGrain(sx + rnd(-0.5, 0.5), sy, sz + rnd(-0.5, 0.5), u * rnd(0.68, 1.35), upSpd * rnd(0.75, 1.35), w * rnd(0.68, 1.35), rnd(0.014, 0.042), rnd(2.4, 3.5));
           }
         }
       }
