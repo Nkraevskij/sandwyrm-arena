@@ -990,8 +990,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         // Soft silky trough shading (zero harsh busy stripes!)
         alb *= (1.0 - 0.08 * lee);
 
-        // Dramatic low-sun lighting: luminous golden sunlit slopes vs deep rich dark-bronze shadow faces!
-        const vec3 SUN_COL = vec3(1.0, 0.71, 0.46) * 5.45;
+        // Dramatic low-sun lighting: rich sunlit golden slopes vs deep dark-bronze shadow faces (zero white blowout!)
+        const vec3 SUN_COL = vec3(1.0, 0.71, 0.46) * 4.45;
         float ndl = dot(n, uSunDir);
         float lit = max(ndl * 0.94 + 0.06, 0.0) * sh;
         vec3 lowGrazing = mix(vec3(1.0, 0.60, 0.34), vec3(1.0), smoothstep(0.02, 0.40, ndl));
@@ -1001,16 +1001,16 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         float shadowDepth = mix(0.74, 1.0, sh);
         vec3 col = alb * (SUN_COL * lit * lowGrazing + refAmbient(n) * skyRel * shadowDepth * mix(1.0, 0.82, dip) * (1.0 - 0.26 * T.g));
 
-        // Luminous golden backlit dune-crest glow catching soft cinema bloom!
+        // Subtle golden backlit dune-crest rim (keeps ripples crisp without blinding white glare!)
         float toSun = max(dot(v, uSunDir), 0.0);
-        float fw = pow(toSun, 5.5);
-        float fres = pow(1.0 - max(dot(-v, n), 0.0), 3.8);
-        col += vec3(1.0, 0.74, 0.44) * fw * fres * 0.72 * mix(0.25, 1.0, sh);
-        col += vec3(1.0, 0.76, 0.46) * ridge * (0.08 + 0.52 * toSun * toSun * toSun) * sh * (0.55 + 0.45 * fres);
+        float fw = pow(toSun, 6.0);
+        float fres = pow(1.0 - max(dot(-v, n), 0.0), 4.0);
+        col += vec3(1.0, 0.74, 0.44) * fw * fres * 0.32 * mix(0.25, 1.0, sh);
+        col += vec3(1.0, 0.76, 0.46) * ridge * (0.04 + 0.22 * toSun * toSun * toSun) * sh * (0.55 + 0.45 * fres);
 
-        // Soft sunlit sand sheen
+        // Soft sunlit sand sheen (clamped so steep sun-facing slopes never blow out to white!)
         vec3 hv = normalize(uSunDir - v);
-        col += SUN_COL * sh * pow(max(dot(n, hv), 0.0), 18.0) * 0.08 * (1.0 - 0.6 * cut);
+        col += SUN_COL * sh * pow(max(dot(n, hv), 0.0), 22.0) * 0.035 * (1.0 - 0.6 * cut);
 
         // Screen-space log2 octave quartz sparkle (fine delicate Saharan mineral glint!)
         if (d < 155.0 && sh > 0.02) {

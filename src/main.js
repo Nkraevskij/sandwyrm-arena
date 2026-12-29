@@ -262,12 +262,12 @@ async function init() {
 
   composer.addPass(new RenderPass(scene, camera));
 
-  // Quarter-res selective cinema bloom on golden crystals, blazing sun disc & brightest sunlit dune crests!
+  // Quarter-res selective cinema bloom ONLY on emissive crystals, blazing sun disc & molten death cracks (never blinds sunlit sand!)
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(Math.ceil(initBuf.w / 4), Math.ceil(initBuf.h / 4)),
-    0.38,
-    0.62,
-    0.86
+    0.26,
+    0.48,
+    1.38
   );
   composer.addPass(bloomPass);
 
