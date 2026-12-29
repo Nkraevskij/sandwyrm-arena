@@ -264,13 +264,13 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         float dustNoise = smoothstep(0.30, 0.76, sTop.b * 0.65 + sGrain.r * 0.35);
         hide = mix(hide, sandDust, shelfDust * dustNoise * mix(0.36, 0.20, uIsPlayer));
 
-        // Dynamic desert sand coating clinging to dorsal plates after emerging from underground Dive (blows off in patches over 2-3s!)
+        // Subtle natural warm-ochre sand dusting clinging to dorsal crevices briefly after breaching out of Dive (NEVER turns worm white!)
         if (uIsPlayer > 0.5 && uSandCling > 0.005) {
-          float topCatch = smoothstep(0.18, 0.78, wn.y);
+          float topCatch = smoothstep(0.32, 0.86, wn.y) * (1.0 - edgeBevel * 0.45);
           float patchNoise = sTop.b * 0.52 + sBroad.r * 0.30 + sGrain.r * 0.18;
-          float clingMask = topCatch * smoothstep(1.0 - uSandCling * 1.18, 1.0 - uSandCling * 0.42 + 0.14, patchNoise);
-          vec3 freshSand = vec3(0.76, 0.55, 0.33) * (0.86 + 0.28 * sGrain.r);
-          hide = mix(hide, freshSand, clamp(clingMask * 0.90, 0.0, 0.90));
+          float clingMask = topCatch * smoothstep(1.0 - uSandCling * 1.05, 1.0 - uSandCling * 0.35 + 0.18, patchNoise);
+          vec3 freshSand = vec3(0.42, 0.28, 0.15) * (0.85 + 0.30 * sGrain.r);
+          hide = mix(hide, freshSand, clamp(clingMask * 0.48, 0.0, 0.48));
         }
 
         // Restrained, thin warm-amber glint ONLY inside deep inter-segment joints (NO fat neon dorsal stripe!)

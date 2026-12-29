@@ -2536,6 +2536,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       // Dramatic vertical breach explosion when emerging back out from under the sand!
       state.belowSand = false;
       state.isAirborne = true;
+      state.sandCling = 0.85;
       state.vy = Math.max(state.vy, 23.0 + state.surgeFactor * 5.0);
       const rScale = Math.max(1.0, baseRadius / 3.6);
       if (sandParticles) {
@@ -2547,11 +2548,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       if (options.onImpact) options.onImpact(1.35);
     }
 
-    // Track clinging sand layer on dorsal armor after underground Dive (sheds over ~2.6s in the desert wind!)
-    if (state.diveDepth > 2.2) {
-      state.sandCling = Math.min(1.0, state.sandCling + dt * 2.5);
-    } else if (state.sandCling > 0) {
-      const shedRate = 0.34 + state.surgeFactor * 0.26 + state.driftFactor * 0.22;
+    // Decay subtle post-breach sand dusting smoothly over ~2.2s (NEVER coats the worm while diving down!)
+    if (state.sandCling > 0 && state.diveDepth < 1.8) {
+      const shedRate = 0.40 + state.surgeFactor * 0.28 + state.driftFactor * 0.24;
       state.sandCling = Math.max(0.0, state.sandCling - dt * shedRate);
     }
     if (headMaterial?.userData?.uSandCling) headMaterial.userData.uSandCling.value = state.sandCling;
