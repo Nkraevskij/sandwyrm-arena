@@ -12,8 +12,9 @@ import { createNormalPuffTexture } from '../entities/sandwyrm.js';
  * - Premultiplied alpha blending handles volumetric clouds AND additive quartz glints in 1 pass.
  */
 export function createDesertSandParticles(scene, terrain) {
-  const MAX_PUFFS = 960;
-  const MAX_GRAINS = 1600;
+  // Generous ring-buffer pools (1 draw call!) so falling sand NEVER gets overwritten in mid-air before hitting the dune!
+  const MAX_PUFFS = 1800;
+  const MAX_GRAINS = 3600;
   const TOTAL = MAX_PUFFS + MAX_GRAINS;
   const DESERT_L = terrain.tileSize || 1200.0;
 
@@ -487,7 +488,7 @@ export function createDesertSandParticles(scene, terrain) {
           );
         }
         if ((sg > 0.35 || Math.random() < 0.22) && !isDr) {
-          spawnGrain(sx, sy + rnd(R * 0.8), sz, u * 0.85, upSpd * 0.85, w * 0.85, rnd(0.014, 0.026), rnd(0.4, 0.85), 1);
+          spawnGrain(sx, sy + rnd(R * 0.8), sz, u * 0.85, upSpd * 0.85, w * 0.85, rnd(0.014, 0.026), rnd(1.8, 2.8), 1);
         }
       }
 
@@ -513,12 +514,12 @@ export function createDesertSandParticles(scene, terrain) {
           const u = rx * driftSide * latSpd + fx * fwdM;
           const w = rz * driftSide * latSpd + fz * fwdM;
           if (heavySheet) {
-            spawnPuff(sx, sy, sz, u, upSpd, w, rnd(1.35, 2.20) * sc, rnd(3.8, 6.4) * sc, rnd(1.3, 2.0), rnd(0.46, 0.68) * rStrength, 0.5, 12.5, 0.30);
+            spawnPuff(sx, sy, sz, u, upSpd, w, rnd(1.35, 2.20) * sc, rnd(3.8, 6.4) * sc, rnd(2.4, 3.4), rnd(0.46, 0.68) * rStrength, 0.5, 19.0, 0.30);
           } else {
-            spawnPuff(sx, sy, sz, u * 0.6, upSpd, w * 0.6, rnd(1.6, 2.6) * sc, rnd(5.2, 8.8) * sc, rnd(1.7, 2.7), rnd(0.28, 0.44) * rStrength, 0, 0, 0);
+            spawnPuff(sx, sy, sz, u * 0.6, upSpd, w * 0.6, rnd(1.6, 2.6) * sc, rnd(5.2, 8.8) * sc, rnd(1.9, 2.9), rnd(0.28, 0.44) * rStrength, 0, 0, 0);
           }
           for (let k = 0; k < 3; k++) {
-            spawnGrain(sx, sy, sz, u * rnd(0.7, 1.3), upSpd * rnd(0.8, 1.3), w * rnd(0.7, 1.3), rnd(0.015, 0.048), rnd(0.75, 1.45));
+            spawnGrain(sx, sy, sz, u * rnd(0.7, 1.3), upSpd * rnd(0.8, 1.3), w * rnd(0.7, 1.3), rnd(0.015, 0.048), rnd(2.4, 3.5));
           }
         }
       }
@@ -579,8 +580,8 @@ export function createDesertSandParticles(scene, terrain) {
           rx * side * latSpd + fx * speed * 0.48,
           rnd(4.5, 10.5) + 4.8 * driftFactor,
           rz * side * latSpd + fz * speed * 0.48,
-          rnd(0.011, 0.030),
-          rnd(0.50, 1.05),
+          rnd(0.012, 0.032),
+          rnd(2.2, 3.4),
           Math.random() < 0.05 ? 1 : 0
         );
       }
