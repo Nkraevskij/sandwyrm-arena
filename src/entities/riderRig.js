@@ -80,8 +80,10 @@ export function createRiderSpringState() {
 }
 
 export function stepRiderSpring(n, dt, { slide, steerDir, lean, surgeA, air, y }) {
-  // Smooth drift engagement ramp (dA: 0..1)
-  n.dA = damp(n.dA, slide ? 1 : 0, slide ? 5.5 : 6.5, dt);
+  // Exact reference poseDrift(dt): linear 0.95s ramp in, 0.38s/0.62s out!
+  if (n.dA <= 0) n.wdir = steerDir;
+  const want = slide && n.dir === steerDir;
+  n.dA = clamp(n.dA + (want ? dt / 0.95 : -dt / (slide ? 0.38 : 0.62)), 0, 1);
 
   if (n.dir !== steerDir && n.at < 0.01) {
     n.dir = steerDir;
@@ -776,10 +778,12 @@ export class ReferenceRiderPuppet {
     this.hips = getBone('Hips');
     this.back = ['Spine', 'Spine1', 'Spine2'].map(getBone).filter(Boolean);
     this.neck = getBone('Neck') || getBone('Head');
+    this.shoulders = ['Right', 'Left'].map((s) => getBone(s + 'Shoulder'));
     // Note: in lB, arms[0] = Right (hand), arms[1] = Left (other); legs[0] = Left, legs[1] = Right!
     this.arms = ['Right', 'Left'].map((s) => [getBone(s + 'Arm'), getBone(s + 'ForeArm'), getBone(s + 'Hand')]);
     this.legs = ['Left', 'Right'].map((s) => [getBone(s + 'UpLeg'), getBone(s + 'Leg'), getBone(s + 'Foot')]);
 
+    // Relax T-pose clavicles slightly down so arms hang naturally like ARRAKEEN's idle rest frame!
     this.stand();
     this.home = this.hips.getWorldPosition(new THREE.Vector3());
     this.sockets = this.legs.map(([up]) => up.getWorldPosition(new THREE.Vector3()).sub(this.home));
@@ -789,6 +793,14 @@ export class ReferenceRiderPuppet {
       const c = ft.getWorldPosition(new THREE.Vector3());
       return a.distanceTo(b) + b.distanceTo(c);
     });
+    this.armLens = this.arms.map(([up, lo, hd]) => {
+      if (!up || !lo || !hd) return 0.56;
+      const a = up.getWorldPosition(new THREE.Vector3());
+      const b = lo.getWorldPosition(new THREE.Vector3());
+      const c = hd.getWorldPosition(new THREE.Vector3());
+      return a.distanceTo(b) + b.distanceTo(c);
+    });
+    this.armReachScale = clamp(((this.armLens[0] + this.armLens[1]) * 0.5) / 0.56, 0.65, 1.15);
     this.soles = this.legs.map(([, , ft]) => ft.getWorldPosition(new THREE.Vector3()).y);
     this.flat = this.legs.map(([, , ft]) => ft.getWorldQuaternion(new THREE.Quaternion()));
     this.legs.forEach(([, , ft], idx) => {
@@ -807,6 +819,9 @@ export class ReferenceRiderPuppet {
       if (p.isHips) p.puppetBone.position.copy(p.restPos);
     }
     this.root.updateMatrixWorld(true);
+    // Gently drop T-pose shoulders into a natural athletic rider stance
+    if (this.shoulders[0]) this.turn(this.shoulders[0], tmpQ().setFromAxisAngle(AXIS_Z, 0.14));
+    if (this.shoulders[1]) this.turn(this.shoulders[1], tmpQ().setFromAxisAngle(AXIS_Z, -0.14));
   }
 
   turn(bone, deltaWorldQuat) {
@@ -868,14 +883,14 @@ export class ReferenceRiderPuppet {
   hauled(chain, handArr, haul, own, full) {
     const a = worldPos(chain[0]);
     const o = a.distanceTo(worldPos(chain[1])) + worldPos(chain[1]).distanceTo(worldPos(chain[2]));
-    const s = own ? tmpVFrom(handArr).multiplyScalar(o) : tmpVFrom(handArr).sub(a);
-    const c = lerp(iB[0], 0.96, full) * o;
-    const l = lerp(iB[1], 0.99, full) * o;
+    const s = own ? tmpVFrom(handArr).multiplyScalar(o) : tmpVFrom(handArr).sub(a).multiplyScalar(this.armReachScale);
+    const c = lerp(iB[0], 0.94, full) * o;
+    const l = lerp(iB[1], 0.985, full) * o;
     const u = s.length();
     if (u > c) s.setLength(c + (l - c) * (1 - Math.exp((c - u) / (l - c))));
     const d = s.add(a);
     if (!haul || haul.k <= 0) return d;
-    return d.lerp(tmpVFrom(haul.to).sub(a).setLength(o * 0.985).add(a), haul.k);
+    return d.lerp(tmpVFrom(haul.to).sub(a).setLength(o * 0.96).add(a), haul.k);
   }
 
   hold(chain, tipDir, targetDir, grip = 0) {

@@ -51,13 +51,13 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       minClearance: 7.8,
     },
     close: {
-      // Heroic shoulder-level Cinematic View (press C): worm's colossal back fills bottom third, rider framed against horizon & storm!
-      distance: 8.6,
+      // Heroic shoulder-level Cinematic View (press C): worm's colossal back fills bottom third, rider & taut cables framed cleanly!
+      distance: 11.6,
       surgePullback: 2.2,
-      height: 4.6,
+      height: 5.0,
       surgeHeight: 0.35,
-      lookAhead: 26.0,
-      lookHeight: 4.2,
+      lookAhead: 24.0,
+      lookHeight: 4.0,
       baseFov: 62,
       surgeFov: 72,
       turnLerp: 11.5,

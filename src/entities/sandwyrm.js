@@ -1053,29 +1053,27 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
       cameraPos = null,
     } = {}
   ) {
-    // 1) Exact 1-to-1 xZ() waist-wrap polyline (44 nodes: [0..18] free span + [18..43] waist wrap during Drift spin!)
+    // 1) Exact 1-to-1 xZ() razor-taut straight/waist-wrap polyline (ZERO floppy spaghetti sag!)
+    //    In ARRAKEEN (EZ + xZ + De + eQ), the maker cables stay razor-taut from hook tip to flank armor pin,
+    //    bending ONLY over curved worm plates (convex hull) or around the rider's waist during a 360° Drift spin!
     const straightCount = buildWrappedRopePlaces(places, pinWorld, handWorld, wound, standMatrix);
 
-    // 2) Add subtle catenary sag & high-speed wind flutter ONLY on the free span [0..straightCount-1]
-    pTan.subVectors(places[straightCount - 1], pinWorld);
-    if (pTan.lengthSq() < 1e-6) pTan.set(0, 0, -1);
-    else pTan.normalize();
-    baseRight.crossVectors(pTan, refUp);
-    if (baseRight.lengthSq() < 1e-4) baseRight.set(1, 0, 0);
-    else baseRight.normalize();
-
-    const slack = Math.max(0.05, 1.0 - tension * 0.88);
-    const phase = sideSign * 1.7;
-    for (let i = 1; i < straightCount - 1; i++) {
-      const t = i / (straightCount - 1);
-      const env = 4.0 * t * (1.0 - t);
-      const wave1 = Math.sin(t * 9.5 - time * (13.0 + speedNorm * 9.0) + phase);
-      const wave2 = Math.sin(t * 17.0 - time * (22.0 + speedNorm * 14.0) - phase * 0.6);
-      const flutterAmp = (0.024 + speedNorm * 0.052) * slack * env;
-      const tautHum = Math.sin(t * 28.0 - time * 42.0 + phase) * 0.006 * tension * speedNorm * env;
-      const latOffset = (wave1 * 0.65 + wave2 * 0.35) * flutterAmp + tautHum + (-bank * 0.12) * slack * env;
-      places[i].addScaledVector(baseRight, latOffset);
-      places[i].y += -env * sagDepth + (wave1 * 0.45 - wave2 * 0.55) * flutterAmp * 0.55;
+    // Subtle high-tension cable hum only (never floppy catenary arcs!)
+    if (straightCount > 2 && sagDepth > 0.001) {
+      pTan.subVectors(places[straightCount - 1], pinWorld);
+      if (pTan.lengthSq() < 1e-6) pTan.set(0, 0, -1);
+      else pTan.normalize();
+      baseRight.crossVectors(pTan, refUp);
+      if (baseRight.lengthSq() < 1e-4) baseRight.set(1, 0, 0);
+      else baseRight.normalize();
+      const phase = sideSign * 1.7;
+      for (let i = 1; i < straightCount - 1; i++) {
+        const t = i / (straightCount - 1);
+        const env = 4.0 * t * (1.0 - t);
+        const hum = Math.sin(t * 24.0 - time * 38.0 + phase) * 0.005 * speedNorm * env;
+        places[i].addScaledVector(baseRight, hum);
+        places[i].y -= env * sagDepth * 0.15;
+      }
     }
 
     // 3) Armor cylinder clearance + Upper Convex Hull tautness (De + eQ):
@@ -1273,11 +1271,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
   scene.add(headGroup);
 
-  // Hero Rider: 100% custom procedural skeletal animation on the 41-bone rigged character
-  // Matching the reference wide A-frame power stance, dynamic turn weight-shift & rein hauling,
-  // deep Surge crouch, Drift carve lean, jump tuck, landing knee-absorption & zero foot sliding!
+  // Hero Rider scaled cleanly to ARRAKEEN's monumental proportions (2.75m hero atop giant desert leviathan!)
   const riderRoot = new THREE.Group();
-  const riderHeight = 3.25;
+  const riderHeight = 2.75;
   const riderScaleRatio = riderHeight / 2.45;
   const riderModelPivot = new THREE.Group();
   riderRoot.add(riderModelPivot);
@@ -1821,15 +1817,32 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   scene.add(leftRope.mesh);
   scene.add(rightRope.mesh);
 
-  // Subtle dark-iron grappling hooks gripped inside the rider's hands
-  const handHookGeo = new THREE.CylinderGeometry(0.022, 0.016, 0.42, 6);
-  const handHookMat = new THREE.MeshStandardMaterial({ color: 0x3a2e22, roughness: 0.72, metalness: 0.45 });
+  // Visible desert maker-hook shafts gripped in both hands (matching ARRAKEEN's distinct hook handles + cable tips!)
+  const handHookGeo = new THREE.CylinderGeometry(0.028, 0.020, 0.72, 6);
+  handHookGeo.translate(0, 0.28, 0);
+  const handHookMat = new THREE.MeshStandardMaterial({ color: 0x3b2c1d, roughness: 0.68, metalness: 0.48 });
   const leftHandHook = new THREE.Mesh(handHookGeo, handHookMat);
   const rightHandHook = new THREE.Mesh(handHookGeo, handHookMat);
   leftHandHook.frustumCulled = false;
   rightHandHook.frustumCulled = false;
   scene.add(leftHandHook);
   scene.add(rightHandHook);
+
+  // Scratch vectors for exact ARRAKEEN T$ (world-up spine frame, ZERO double segRoll!) and E$ (forward flank pins!)
+  const riderSpinePos = new THREE.Vector3();
+  const riderSpineFwd = new THREE.Vector3();
+  const riderSpineR = new THREE.Vector3();
+  const riderSpineU = new THREE.Vector3();
+  const riderFlankN = new THREE.Vector3();
+  const riderBasisX = new THREE.Vector3();
+  const riderBasisZ = new THREE.Vector3();
+  const riderBasisMat = new THREE.Matrix4();
+  const pinSpinePos = new THREE.Vector3();
+  const pinSpineFwd = new THREE.Vector3();
+  const pinSpineR = new THREE.Vector3();
+  const pinSpineU = new THREE.Vector3();
+  const tmpHookTip = new THREE.Vector3();
+  const segRiderScale = new THREE.Vector3(1, 1, 1);
 
   const ropeArmorClear = {
     spineA: new THREE.Vector3(),
@@ -2140,6 +2153,15 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         seg2Quat.copy(tmpQuat);
         seg2Scale.copy(tmpScale);
       }
+      if (i === 3) {
+        riderSpinePos.copy(tmpPos);
+        riderSpineFwd.copy(tmpForward);
+        segRiderScale.copy(tmpScale);
+      }
+      if (i === 0) {
+        pinSpinePos.copy(tmpPos);
+        pinSpineFwd.copy(tmpForward);
+      }
       tmpMat.compose(tmpPos, tmpQuat, tmpScale);
       if (i < HERO_MAX_SEGS) {
         bodyInstanced.setMatrixAt(i, tmpMat);
@@ -2161,29 +2183,61 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     rightHandHook.visible = riderVisible;
 
     if (riderVisible) {
-      // Exact 1-to-1 reference T$ flank-hang (±32° via wF/cF.flank)
+      // Exact 1-to-1 ARRAKEEN T$ surface frame on seg[4] (~7.5m behind nose):
+      // Uses WORLD DEFAULT_UP (0, 1, 0) so ZERO double segRoll stacks on top of ±32° flankRad + 37° lean!
       const flankAmt = getFlankFactor(riderSpring);
       const flankRad = flankAmt * RIDER_CFG.flank * Math.PI / 180.0;
       const cosPhi = Math.cos(flankRad);
       const sinPhi = Math.sin(flankRad);
 
-      const seg2TopY = segTopLocalY * seg2Scale.y * 0.93;
-      const seg2LatR = seg2Scale.x * 0.45;
-      tmpPos.set(
-        sinPhi * seg2LatR,
-        seg2TopY * (0.50 + 0.50 * cosPhi),
-        0
-      ).applyQuaternion(seg2Quat).add(seg2Pos);
+      riderSpineR.crossVectors(riderSpineFwd, upVec);
+      if (riderSpineR.lengthSq() < 1e-5) riderSpineR.set(1, 0, 0);
+      else riderSpineR.normalize();
+      riderSpineU.crossVectors(riderSpineR, riderSpineFwd).normalize();
 
-      riderRoot.position.copy(tmpPos);
-      rollQuat.setFromAxisAngle(zAxis, -flankRad);
-      riderRoot.quaternion.copy(seg2Quat).multiply(rollQuat);
+      const armorTopY = segTopLocalY * segRiderScale.y * 0.90;
+      const armorSideR = segRiderScale.x * 0.34;
+      riderRoot.position
+        .copy(riderSpinePos)
+        .addScaledVector(riderSpineU, armorTopY * cosPhi)
+        .addScaledVector(riderSpineR, armorSideR * sinPhi);
+
+      riderFlankN
+        .copy(riderSpineU)
+        .multiplyScalar(cosPhi)
+        .addScaledVector(riderSpineR, sinPhi)
+        .normalize();
+      riderBasisX.crossVectors(riderSpineFwd, riderFlankN).normalize();
+      riderBasisZ.copy(riderSpineFwd).negate();
+      riderBasisMat.makeBasis(riderBasisX, riderFlankN, riderBasisZ);
+      riderRoot.quaternion.setFromRotationMatrix(riderBasisMat);
+
       riderModelPivot.position.set(0, 0, 0);
       riderModelPivot.rotation.set(0, Math.PI, 0);
       riderRoot.updateMatrixWorld(true);
 
-      headAnchorLeftObj.getWorldPosition(tmpPinLeftW);
-      headAnchorRightObj.getWorldPosition(tmpPinRightW);
+      // Exact 1-to-1 ARRAKEEN E$ forward flank grappling pins embedded SOLIDLY into the armor scales (ZERO floating rings!)
+      pinSpineR.crossVectors(pinSpineFwd, upVec);
+      if (pinSpineR.lengthSq() < 1e-5) pinSpineR.set(1, 0, 0);
+      else pinSpineR.normalize();
+      pinSpineU.crossVectors(pinSpineR, pinSpineFwd).normalize();
+
+      const pinAng = 0.72;
+      const pinTopY = segTopLocalY * seg2Scale.y * 0.80;
+      const pinSideR = seg2Scale.x * 0.28;
+      const pinAheadOff = baseRadius * 0.42;
+      tmpPinLeftW
+        .copy(pinSpinePos)
+        .addScaledVector(pinSpineFwd, pinAheadOff)
+        .addScaledVector(pinSpineU, pinTopY * Math.cos(pinAng))
+        .addScaledVector(pinSpineR, -pinSideR * Math.sin(pinAng));
+      tmpPinRightW
+        .copy(pinSpinePos)
+        .addScaledVector(pinSpineFwd, pinAheadOff)
+        .addScaledVector(pinSpineU, pinTopY * Math.cos(pinAng))
+        .addScaledVector(pinSpineR, pinSideR * Math.sin(pinAng));
+      leftHook.visible = false;
+      rightHook.visible = false;
 
       // Transform armor pin world positions into 1.80m puppet space (lines[0]=Left, lines[1]=Right)
       tmpInvMountMat.copy(riderModelPivot.matrixWorld).invert();
@@ -2202,42 +2256,34 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           give: riderSpring.give,
           rush: Math.min(1, state.speed / 47.0),
           t: time,
-          R: Math.max(1.8, baseRadius / riderPuppetWorldScale),
-          slope: Math.max(-0.55, Math.min(0.55, terrainSlope)),
+          R: Math.max(2.0, baseRadius / riderPuppetWorldScale),
+          slope: Math.max(-0.50, Math.min(0.50, riderSpineFwd.y)),
           lines: riderLinePins,
         });
         riderRoot.updateMatrixWorld(true);
       }
 
-      // Physical 44-segment wrapped ropes (exact xZ waist-wrap + smooth armor convex-hull clearance!)
+      // Physical 44-segment razor-taut cables (exact xZ waist-wrap + convex-hull armor clearance over worm back!)
       const speedNorm = Math.min(1.4, state.speed / 42.0);
-      const baseSag = Math.max(0.02, 0.10 - state.surgeFactor * 0.08 - Math.abs(flankAmt) * 0.06 - (state.isAirborne ? 0.05 : 0));
-      const pullDir = flankAmt * 0.95 + riderSpring.tug * 0.45;
-      const leftSag = Math.max(0.01, baseSag - Math.max(0, pullDir) * 0.07 + Math.max(0, -pullDir) * 0.06);
-      const rightSag = Math.max(0.01, baseSag - Math.max(0, -pullDir) * 0.07 + Math.max(0, pullDir) * 0.06);
-      const leftTension = Math.max(0.45, Math.min(1.0, 0.62 + state.surgeFactor * 0.35 + Math.max(0, pullDir) * 0.35));
-      const rightTension = Math.max(0.45, Math.min(1.0, 0.62 + state.surgeFactor * 0.35 + Math.max(0, -pullDir) * 0.35));
-
-      ropeArmorClear.spineA.copy(headGroup.position);
-      ropeArmorClear.spineB.copy(seg2Pos);
-      ropeArmorClear.armorRadius = Math.max(baseRadius * 0.92, segTopLocalY * seg2Scale.y * 0.92);
-
-      riderRoot.getWorldQuaternion(tmpRootWorldQuat);
-      tmpHandTip.set(0, -0.02, -0.06).applyQuaternion(tmpRootWorldQuat);
+      ropeArmorClear.spineA.copy(pinSpinePos).addScaledVector(pinSpineFwd, pinAheadOff);
+      ropeArmorClear.spineB.copy(riderSpinePos);
+      ropeArmorClear.armorRadius = Math.max(baseRadius * 0.90, armorTopY * 0.94);
 
       if (riderBones.LeftHand) {
-        riderBones.LeftHand.getWorldPosition(tmpHandW).add(tmpHandTip);
+        riderBones.LeftHand.getWorldPosition(tmpHandW);
       } else {
         leftHandAnchor.getWorldPosition(tmpHandW);
       }
       leftHandHook.position.copy(tmpHandW);
       leftHandHook.lookAt(tmpPinLeftW);
       leftHandHook.rotateX(Math.PI * 0.5);
-      leftRope.updateRope(tmpPinLeftW, tmpHandW, {
-        sagDepth: leftSag,
+      // Cable attaches cleanly to the forward tip of the maker-hook shaft!
+      tmpHookTip.subVectors(tmpPinLeftW, tmpHandW).normalize().multiplyScalar(0.52).add(tmpHandW);
+      leftRope.updateRope(tmpPinLeftW, tmpHookTip, {
+        sagDepth: 0.03,
         time,
         speedNorm,
-        tension: leftTension,
+        tension: 0.95,
         sideSign: -1,
         bank: state.bank,
         wound: activeWound && activeWound.hand === 0 ? activeWound : null,
@@ -2247,18 +2293,19 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       });
 
       if (riderBones.RightHand) {
-        riderBones.RightHand.getWorldPosition(tmpHandW).add(tmpHandTip);
+        riderBones.RightHand.getWorldPosition(tmpHandW);
       } else {
         rightHandAnchor.getWorldPosition(tmpHandW);
       }
       rightHandHook.position.copy(tmpHandW);
       rightHandHook.lookAt(tmpPinRightW);
       rightHandHook.rotateX(Math.PI * 0.5);
-      rightRope.updateRope(tmpPinRightW, tmpHandW, {
-        sagDepth: rightSag,
+      tmpHookTip.subVectors(tmpPinRightW, tmpHandW).normalize().multiplyScalar(0.52).add(tmpHandW);
+      rightRope.updateRope(tmpPinRightW, tmpHookTip, {
+        sagDepth: 0.03,
         time,
         speedNorm,
-        tension: rightTension,
+        tension: 0.95,
         sideSign: 1,
         bank: state.bank,
         wound: activeWound && activeWound.hand === 1 ? activeWound : null,
