@@ -1,6 +1,14 @@
 import * as THREE from 'three';
 import { getTerrainHeight, getTerrainNormal, SUN_DIR } from '../world/terrain.js';
 import { PLAYER_SKINS } from '../assets/modelLoader.js';
+import {
+  RIDER_CFG,
+  createRiderSpringState,
+  stepRiderSpring,
+  getFlankFactor,
+  ReferenceRiderPuppet,
+  buildWrappedRopePlaces,
+} from './riderRig.js';
 
 /**
  * Noticeable, logical sandwyrm girth progression:
@@ -1040,64 +1048,15 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
       sideSign = 1,
       bank = 0,
       wound = null,
+      standMatrix = null,
       armorClear = null,
       cameraPos = null,
     } = {}
   ) {
-    // 1) Build base polyline (either straight/catenary OR waist-wrapped during 360° Drift spin!)
-    let straightCount = nodeCount;
-    const useWrap = wound && wound.belt > 0.01 && wound.round > 0.05;
-    if (useWrap) {
-      const wrapNodes = 26;
-      const straightNodes = nodeCount - wrapNodes + 1; // 19 nodes [0..18]
-      const handSign = wound.handSign;
-      wCenter.copy(wound.hipWorld);
-      wUp.copy(wound.upWorld);
-      wFwd.copy(wound.fwdWorld);
-      wSide.copy(wound.rightWorld).multiplyScalar(handSign);
+    // 1) Exact 1-to-1 xZ() waist-wrap polyline (44 nodes: [0..18] free span + [18..43] waist wrap during Drift spin!)
+    const straightCount = buildWrappedRopePlaces(places, pinWorld, handWorld, wound, standMatrix);
 
-      // Compute polar angle of hand around waist ellipse
-      tmpV.subVectors(handWorld, wCenter);
-      const hx = tmpV.dot(wSide);
-      const hz = tmpV.dot(wFwd);
-      const hy = tmpV.dot(wUp);
-      const handAng = Math.atan2(hx, hz);
-      const handR = Math.hypot(hx, hz);
-
-      const wide = wound.waistWide;
-      const deep = wound.waistDeep;
-      const ellipseR = (ang) => (wide * deep) / Math.max(1e-4, Math.hypot(deep * Math.sin(ang), wide * Math.cos(ang)));
-
-      const wrapSpan = Math.min(Math.PI * 1.45, wound.round * 0.78) * wound.belt;
-      const startAng = handAng - wrapSpan;
-
-      for (let k = 0; k < wrapNodes; k++) {
-        const u = k / (wrapNodes - 1);
-        const ang = startAng + wrapSpan * u;
-        const eR = ellipseR(ang);
-        const rad = eR + (handR - eR) * Math.pow(u, 2.2);
-        const yOff = hy * (0.35 + 0.65 * u);
-        places[straightNodes - 1 + k]
-          .copy(wCenter)
-          .addScaledVector(wSide, Math.sin(ang) * rad)
-          .addScaledVector(wFwd, Math.cos(ang) * rad)
-          .addScaledVector(wUp, yOff);
-      }
-
-      const tangentEntry = places[straightNodes - 1];
-      for (let i = 0; i < straightNodes; i++) {
-        const u = i / (straightNodes - 1);
-        places[i].lerpVectors(pinWorld, tangentEntry, u);
-      }
-      straightCount = straightNodes;
-    } else {
-      for (let i = 0; i < nodeCount; i++) {
-        const u = i / (nodeCount - 1);
-        places[i].lerpVectors(pinWorld, handWorld, u);
-      }
-    }
-
-    // 2) Add subtle catenary sag & high-speed wind flutter on the free span [0..straightCount-1]
+    // 2) Add subtle catenary sag & high-speed wind flutter ONLY on the free span [0..straightCount-1]
     pTan.subVectors(places[straightCount - 1], pinWorld);
     if (pTan.lengthSq() < 1e-6) pTan.set(0, 0, -1);
     else pTan.normalize();
@@ -1105,18 +1064,18 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
     if (baseRight.lengthSq() < 1e-4) baseRight.set(1, 0, 0);
     else baseRight.normalize();
 
-    const slack = Math.max(0.06, 1.0 - tension * 0.85);
+    const slack = Math.max(0.05, 1.0 - tension * 0.88);
     const phase = sideSign * 1.7;
     for (let i = 1; i < straightCount - 1; i++) {
       const t = i / (straightCount - 1);
       const env = 4.0 * t * (1.0 - t);
       const wave1 = Math.sin(t * 9.5 - time * (13.0 + speedNorm * 9.0) + phase);
       const wave2 = Math.sin(t * 17.0 - time * (22.0 + speedNorm * 14.0) - phase * 0.6);
-      const flutterAmp = (0.032 + speedNorm * 0.065) * slack * env;
-      const tautHum = Math.sin(t * 28.0 - time * 42.0 + phase) * 0.008 * tension * speedNorm * env;
-      const latOffset = (wave1 * 0.65 + wave2 * 0.35) * flutterAmp + tautHum + (-bank * 0.16) * slack * env;
+      const flutterAmp = (0.024 + speedNorm * 0.052) * slack * env;
+      const tautHum = Math.sin(t * 28.0 - time * 42.0 + phase) * 0.006 * tension * speedNorm * env;
+      const latOffset = (wave1 * 0.65 + wave2 * 0.35) * flutterAmp + tautHum + (-bank * 0.12) * slack * env;
       places[i].addScaledVector(baseRight, latOffset);
-      places[i].y += -env * sagDepth + (wave1 * 0.45 - wave2 * 0.55) * flutterAmp * 0.65;
+      places[i].y += -env * sagDepth + (wave1 * 0.45 - wave2 * 0.55) * flutterAmp * 0.55;
     }
 
     // 3) Armor cylinder clearance + Upper Convex Hull tautness (De + eQ):
@@ -1328,13 +1287,17 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   const riderBones = {};
   const riderBoneRestQuat = {};
   const riderBoneRestPos = {};
+  let riderPuppet = null;
+  const riderPuppetWorldScale = riderHeight / 1.80;
 
   if (riderAnimatedScene) {
-    // Mixamo character faces +Z in rest pose -> rotate 180 deg so rider faces strictly -Z (forward toward worm head!)
-    riderModelPivot.rotation.y = Math.PI;
+    // Exact 1-to-1 ReferenceRiderPuppet (lB): identity-space 1.80m Mixamo puppet facing +Z,
+    // mounted on riderModelPivot rotated 180° (facing -Z worm forward) & scaled to riderHeight!
+    riderPuppet = new ReferenceRiderPuppet(riderAnimatedScene);
+    riderModelPivot.rotation.set(0, Math.PI, 0);
+    riderModelPivot.scale.setScalar(riderPuppetWorldScale);
     riderModelPivot.add(riderAnimatedScene);
 
-    // Collect skeleton bones & exact T-pose rest quaternions/positions (NO Mixamo clip needed!)
     riderAnimatedScene.traverse((obj) => {
       if (obj.isBone) {
         const clean = obj.name.replace(/^mixamorig:?/i, '');
@@ -1344,14 +1307,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       }
     });
 
-    // Normalize skinned character height cleanly to riderHeight (2.45m) with feet at y = 0
-    riderAnimatedScene.updateMatrixWorld(true);
-    const rBox = new THREE.Box3().setFromObject(riderAnimatedScene);
-    const rawH = Math.max(0.001, rBox.max.y - rBox.min.y);
-    riderFitScale = riderHeight / rawH;
-    riderFootOffsetY = -rBox.min.y * riderFitScale;
-    riderAnimatedScene.scale.multiplyScalar(riderFitScale);
-    riderAnimatedScene.position.set(0, riderFootOffsetY, 0);
+    riderFitScale = riderPuppet.normScale;
+    riderFootOffsetY = riderPuppet.normFloorY;
+    riderAnimatedScene.scale.multiplyScalar(riderPuppet.normScale);
+    riderAnimatedScene.position.set(0, riderPuppet.normFloorY, 0);
     riderAnimatedScene.updateMatrixWorld(true);
   } else {
     const fallbackMesh = new THREE.Mesh(riderGeometry, riderMaterial);
@@ -1829,22 +1788,12 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     riderWound.rightWorld.set(1, 0, 0).applyQuaternion(tmpRootWorldQuat).normalize();
   }
 
-  // Exact reference xF 2nd-order spring-damper surfer rider kinematics (flank-hang + whip tug + held + give + tuck!)
-  const riderAnim = {
-    dir: 1,
-    at: 0,
-    atVel: 0,
-    tug: 0,
-    tugVel: 0,
-    held: 0,
-    tuck: 0,
-    crouch: 0,
-    give: 0,
-    smoothY: null,
-    wind: 0.4,
-    driftProgress: 0,
-    spinProgress: 0,
-  };
+  // Exact 1-to-1 reference xF 120 Hz spring-damper rider state machine
+  const riderSpring = createRiderSpringState();
+  const riderLinePins = [new THREE.Vector3(), new THREE.Vector3()];
+  const tmpInvMountMat = new THREE.Matrix4();
+  const tmpPinLeftW = new THREE.Vector3();
+  const tmpPinRightW = new THREE.Vector3();
 
   // Scratch vectors for exact cylindrical flank-surface basis (T$)
   const tmpRiderN = new THREE.Vector3();
@@ -2212,10 +2161,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     rightHandHook.visible = riderVisible;
 
     if (riderVisible) {
-      // Exact reference cF.flank = 32 deg cylindrical flank-hang on Drift & sharp turns!
-      const flankAmt = riderAnim.dir * Math.min(1.12, riderAnim.at);
-      const flankRad = flankAmt * (32.0 * Math.PI / 180.0)
-                     + state.bank * (1.0 - Math.min(1, riderAnim.at) * 0.85) * (8.0 * Math.PI / 180.0);
+      // Exact 1-to-1 reference T$ flank-hang (±32° via wF/cF.flank)
+      const flankAmt = getFlankFactor(riderSpring);
+      const flankRad = flankAmt * RIDER_CFG.flank * Math.PI / 180.0;
       const cosPhi = Math.cos(flankRad);
       const sinPhi = Math.sin(flankRad);
 
@@ -2228,33 +2176,43 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       ).applyQuaternion(seg2Quat).add(seg2Pos);
 
       riderRoot.position.copy(tmpPos);
-      // Align riderRoot directly to segment[2]'s exact surface normal rotated by flankRad around spine forward axis!
       rollQuat.setFromAxisAngle(zAxis, -flankRad);
       riderRoot.quaternion.copy(seg2Quat).multiply(rollQuat);
-
-      // Exact reference wX + dX + cX + iZ procedural 2-bone IK rider solver!
+      riderModelPivot.position.set(0, 0, 0);
+      riderModelPivot.rotation.set(0, Math.PI, 0);
       riderRoot.updateMatrixWorld(true);
-      poseCustomRiderSkeleton(
-        time,
-        state.bank,
-        state.surgeFactor,
-        state.driftFactor,
-        flankAmt,
-        riderAnim.tuck,
-        riderAnim.give,
-        state.isAirborne,
-        state.speed,
-        riderAnim.tug,
-        Math.max(-0.55, Math.min(0.55, terrainSlope))
-      );
 
-      // Guard against rare floating-point drift without canceling deliberate step-lifts
-      pinRiderBootsToArmor();
+      headAnchorLeftObj.getWorldPosition(tmpPinLeftW);
+      headAnchorRightObj.getWorldPosition(tmpPinRightW);
 
-      // Physical 44-segment wrapped ropes with worm-armor convex-hull clearance & 360° Drift waist-wrap!
+      // Transform armor pin world positions into 1.80m puppet space (lines[0]=Left, lines[1]=Right)
+      tmpInvMountMat.copy(riderModelPivot.matrixWorld).invert();
+      riderLinePins[0].copy(tmpPinLeftW).applyMatrix4(tmpInvMountMat);
+      riderLinePins[1].copy(tmpPinRightW).applyMatrix4(tmpInvMountMat);
+
+      let activeWound = null;
+      if (riderPuppet) {
+        activeWound = riderPuppet.applyInputs({
+          at: riderSpring.at,
+          dir: riderSpring.dir,
+          held: riderSpring.held,
+          tug: riderSpring.tug,
+          surge: state.surgeFactor,
+          tuck: Math.max(Math.min(1, state.sink / 0.6), riderSpring.tuck),
+          give: riderSpring.give,
+          rush: Math.min(1, state.speed / 47.0),
+          t: time,
+          R: Math.max(1.8, baseRadius / riderPuppetWorldScale),
+          slope: Math.max(-0.55, Math.min(0.55, terrainSlope)),
+          lines: riderLinePins,
+        });
+        riderRoot.updateMatrixWorld(true);
+      }
+
+      // Physical 44-segment wrapped ropes (exact xZ waist-wrap + smooth armor convex-hull clearance!)
       const speedNorm = Math.min(1.4, state.speed / 42.0);
-      const baseSag = Math.max(0.02, 0.11 - state.surgeFactor * 0.08 - Math.abs(flankAmt) * 0.06 - (state.isAirborne ? 0.05 : 0));
-      const pullDir = flankAmt * 0.95 + riderAnim.tug * 0.45;
+      const baseSag = Math.max(0.02, 0.10 - state.surgeFactor * 0.08 - Math.abs(flankAmt) * 0.06 - (state.isAirborne ? 0.05 : 0));
+      const pullDir = flankAmt * 0.95 + riderSpring.tug * 0.45;
       const leftSag = Math.max(0.01, baseSag - Math.max(0, pullDir) * 0.07 + Math.max(0, -pullDir) * 0.06);
       const rightSag = Math.max(0.01, baseSag - Math.max(0, -pullDir) * 0.07 + Math.max(0, pullDir) * 0.06);
       const leftTension = Math.max(0.45, Math.min(1.0, 0.62 + state.surgeFactor * 0.35 + Math.max(0, pullDir) * 0.35));
@@ -2272,18 +2230,18 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       } else {
         leftHandAnchor.getWorldPosition(tmpHandW);
       }
-      headAnchorLeftObj.getWorldPosition(tmpAnchorW);
       leftHandHook.position.copy(tmpHandW);
-      leftHandHook.lookAt(tmpAnchorW);
+      leftHandHook.lookAt(tmpPinLeftW);
       leftHandHook.rotateX(Math.PI * 0.5);
-      leftRope.updateRope(tmpAnchorW, tmpHandW, {
+      leftRope.updateRope(tmpPinLeftW, tmpHandW, {
         sagDepth: leftSag,
         time,
         speedNorm,
         tension: leftTension,
         sideSign: -1,
         bank: state.bank,
-        wound: riderWound.handSign < 0 ? riderWound : null,
+        wound: activeWound && activeWound.hand === 0 ? activeWound : null,
+        standMatrix: riderModelPivot.matrixWorld,
         armorClear: ropeArmorClear,
         cameraPos: lastCameraPos,
       });
@@ -2293,18 +2251,18 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       } else {
         rightHandAnchor.getWorldPosition(tmpHandW);
       }
-      headAnchorRightObj.getWorldPosition(tmpAnchorW);
       rightHandHook.position.copy(tmpHandW);
-      rightHandHook.lookAt(tmpAnchorW);
+      rightHandHook.lookAt(tmpPinRightW);
       rightHandHook.rotateX(Math.PI * 0.5);
-      rightRope.updateRope(tmpAnchorW, tmpHandW, {
+      rightRope.updateRope(tmpPinRightW, tmpHandW, {
         sagDepth: rightSag,
         time,
         speedNorm,
         tension: rightTension,
         sideSign: 1,
         bank: state.bank,
-        wound: riderWound.handSign > 0 ? riderWound : null,
+        wound: activeWound && activeWound.hand === 1 ? activeWound : null,
+        standMatrix: riderModelPivot.matrixWorld,
         armorClear: ropeArmorClear,
         cameraPos: lastCameraPos,
       });
@@ -2674,69 +2632,17 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     const appliedTurnNorm = Math.max(-1, Math.min(1, state.turnRate / Math.max(0.5, maxTurnRate)));
     state.bank += (appliedTurnNorm - state.bank) * (1 - Math.exp(-8.5 * dt));
 
-    // Exact reference xF 2nd-order spring-damper surfer kinematics (120 Hz sub-stepped for crisp spring snap!)
-    const wantSlide = state.driftActive && Math.abs(state.bank) > 0.14;
+    // Exact 1-to-1 reference xF 120 Hz spring-damper rider state machine!
+    const wantSlide = state.driftActive && Math.abs(state.bank) > 0.12;
     const steerDir = state.bank >= 0 ? 1 : -1;
-    // Fast clean 1-way 0.42s 360° pirouette when entering Drift, unwinding cleanly on exit (NEVER stuck at 180°!)
-    if (wantSlide && riderAnim.dir === steerDir) {
-      riderAnim.driftProgress = Math.min(1, riderAnim.driftProgress + dt * 2.2);
-      riderAnim.spinProgress = Math.min(1, riderAnim.spinProgress + dt / 0.42);
-    } else {
-      riderAnim.driftProgress = Math.max(0, riderAnim.driftProgress - dt * 3.0);
-      riderAnim.spinProgress = Math.max(0, riderAnim.spinProgress - dt / 0.36);
-    }
-    if (riderAnim.dir !== steerDir && riderAnim.at < 0.02) {
-      riderAnim.dir = steerDir;
-      riderAnim.at = 0;
-      riderAnim.atVel = 0;
-    }
-    const targetAt = (riderAnim.dir === steerDir)
-      ? (wantSlide ? sstep(0, 0.86, Math.min(1, state.driftFactor * 1.15)) : sstep(0.22, 1.0, state.driftFactor))
-      : 0;
-    const entryKick = (wantSlide && riderAnim.dir === steerDir)
-      ? 1.9 * sstep(0, 0.06, riderAnim.driftProgress) * (1 - sstep(0.12, 0.30, riderAnim.driftProgress))
-      : 0;
-    const targetTug = state.bank - riderAnim.dir * entryKick;
-
-    const pF = 12.5;
-    const mF = 0.70;
-    const hF = 10.5;
-    const gF = 0.42;
-    const subStep = 1 / 120;
-    for (let rem = Math.min(dt, 0.08); rem > 1e-6; rem -= subStep) {
-      const hDt = Math.min(rem, subStep);
-      riderAnim.atVel += (pF * pF * (targetAt - riderAnim.at) - 2 * mF * pF * riderAnim.atVel) * hDt;
-      riderAnim.at += riderAnim.atVel * hDt;
-      if (riderAnim.at < 0) {
-        riderAnim.tugVel += riderAnim.dir * riderAnim.atVel * 2.0;
-        riderAnim.at = 0;
-        riderAnim.atVel = 0;
-      }
-      riderAnim.tugVel += (hF * hF * (targetTug - riderAnim.tug) - 2 * gF * hF * riderAnim.tugVel) * hDt;
-      riderAnim.tug = Math.max(-1.25, Math.min(1.25, riderAnim.tug + riderAnim.tugVel * hDt));
-    }
-
-    riderAnim.held = (wantSlide && riderAnim.at > 0.82)
-      ? riderAnim.held + dt
-      : riderAnim.held * Math.exp(-6.0 * dt);
-
-    const targetCrouch = Math.min(1.0, state.surgeFactor * 0.78 + riderAnim.at * 0.55 + Math.abs(riderAnim.tug) * 0.25);
-    riderAnim.crouch += (targetCrouch - riderAnim.crouch) * (1 - Math.exp(-8.5 * dt));
-
-    const targetTuck = Math.max(sstep(0, 0.6, state.sink), state.isAirborne ? 0.50 * (1 - sstep(0, 0.5, state.surgeFactor)) : 0);
-    riderAnim.tuck += (targetTuck - riderAnim.tuck) * (1 - Math.exp(-8.0 * dt));
-
-    if (riderAnim.smoothY === null || Math.abs(riderAnim.smoothY - state.surfaceY) > 6) {
-      riderAnim.smoothY = state.surfaceY;
-    } else {
-      riderAnim.smoothY += (state.surfaceY - riderAnim.smoothY) * (1 - Math.exp(-7.0 * dt));
-    }
-    const targetGive = Math.max(-0.18, Math.min(0.14, (riderAnim.smoothY - state.surfaceY) * 0.35));
-    riderAnim.give += (targetGive - riderAnim.give) * (1 - Math.exp(-14.0 * dt));
-
-    const stormW = options.stormLevel || 0;
-    const targetWind = Math.min(2.4, (state.speed / 34) * 0.72 + state.surgeFactor * 0.85 + riderAnim.at * 0.55 + stormW * 1.25);
-    riderAnim.wind += (targetWind - riderAnim.wind) * (1 - Math.exp(-6.0 * dt));
+    stepRiderSpring(riderSpring, dt, {
+      slide: wantSlide,
+      steerDir,
+      lean: state.bank,
+      surgeA: state.surgeFactor,
+      air: state.isAirborne,
+      y: state.surfaceY,
+    });
 
     // Smooth critically-damped 2nd-order spring-damper vertical physics + trajectory-checked dune-crest jumps + exact 1.000m spine!
     const fwdX = Math.sin(state.heading);
