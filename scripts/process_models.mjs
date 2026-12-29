@@ -3,8 +3,8 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { NodeIO } from '@gltf-transform/core';
 import { ALL_EXTENSIONS, EXTMeshoptCompression, EXTTextureWebP } from '@gltf-transform/extensions';
-import { cloneDocument, simplify, weld, dedup, prune, quantize, meshopt, textureCompress } from '@gltf-transform/functions';
-import { MeshoptSimplifier, MeshoptEncoder } from 'meshoptimizer';
+import { cloneDocument, simplify, weld, dedup, prune, quantize, dequantize, meshopt, textureCompress } from '@gltf-transform/functions';
+import { MeshoptSimplifier, MeshoptEncoder, MeshoptDecoder } from 'meshoptimizer';
 
 const ASSETS_DIR = path.resolve('d:/dune/assets');
 const OUT_DIR = path.join(ASSETS_DIR, 'models');
@@ -12,11 +12,12 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 
 await MeshoptSimplifier.ready;
 await MeshoptEncoder.ready;
+await MeshoptDecoder.ready;
 
 const io = new NodeIO()
   .registerExtensions(ALL_EXTENSIONS)
   .registerDependencies({
-    'meshopt.decoder': MeshoptEncoder,
+    'meshopt.decoder': MeshoptDecoder,
     'meshopt.encoder': MeshoptEncoder,
   });
 
@@ -273,20 +274,20 @@ async function saveGlb(doc, outName, { decimateTo = null, maxTris = null, texSiz
 
   let currentTris = countTriangles(doc);
   if (decimateTo && currentTris > (maxTris || decimateTo)) {
-    await doc.transform(weld({ tolerance: 0.0002 }));
-    let errorBudget = 0.06;
-    for (let attempt = 0; attempt < 5 && currentTris > (maxTris || decimateTo); attempt++) {
-      const r = Math.min(1, (decimateTo * 0.96) / currentTris);
+    await doc.transform(dequantize(), weld({ tolerance: 0.002 }));
+    let errorBudget = 0.08;
+    for (let attempt = 0; attempt < 6 && currentTris > (maxTris || decimateTo); attempt++) {
+      const r = Math.min(1, (decimateTo * 0.92) / currentTris);
       await doc.transform(
         simplify({
           simplifier: MeshoptSimplifier,
           ratio: Math.max(0.01, r),
           error: errorBudget,
-          lockBorder: attempt < 1,
+          lockBorder: false,
         })
       );
       currentTris = countTriangles(doc);
-      errorBudget = Math.min(0.45, errorBudget * 2.0);
+      errorBudget = Math.min(1.0, errorBudget * 2.2);
     }
   }
 
@@ -354,7 +355,7 @@ async function main() {
     return [-rx, 0, -rz];
   }
 
-  console.log('\n--- Hero worm_head.glb (ZERO decimation, perpendicular Z=0 cut + exact X symmetry!) ---');
+  console.log('\n--- Hero worm_head.glb (~1,450 tris, 1024px WebP normal/color, exact X symmetry!) ---');
   const headRotY = wormBaseRotY + headYawCorrection;
   const headOffset = makeCenterOffset(HEAD_CUT_X, cutInfo.cz, headRotY);
   const headHeroSlice = sliceAndNormalize(wormSrc, {
@@ -367,9 +368,9 @@ async function main() {
     clampPostZ: [-2.0, 0.0],
     mirrorSymmetryX: true,
   });
-  const headMeta = await saveGlb(headHeroSlice.doc, 'worm_head.glb', { decimateTo: null, texSize: 1024 });
+  const headMeta = await saveGlb(headHeroSlice.doc, 'worm_head.glb', { decimateTo: 1450, maxTris: 1500, texSize: 1024 });
 
-  console.log('\n--- Hero worm_segment.glb (EXACTLY ONE circular armor ring, ZERO decimation) ---');
+  console.log('\n--- Hero worm_segment.glb (~270 tris, 1024px WebP normal/color) ---');
   const segMidX = (SEG_START_X + SEG_END_X) * 0.5;
   const segRotY = wormBaseRotY + segYawCorrection;
   const segOffset = makeCenterOffset(segMidX, segInfo.cz, segRotY);
@@ -384,9 +385,9 @@ async function main() {
     clampX: [SEG_START_X, SEG_END_X],
     tuckBack: segTuck,
   });
-  const segMeta = await saveGlb(segHeroSlice.doc, 'worm_segment.glb', { decimateTo: null, texSize: 1024 });
+  const segMeta = await saveGlb(segHeroSlice.doc, 'worm_segment.glb', { decimateTo: 270, maxTris: 300, texSize: 1024 });
 
-  console.log('\n--- Bot LOD worm_head_lod.glb (~5K tris, perpendicular Z=0 cut + exact X symmetry!) ---');
+  console.log('\n--- Bot LOD worm_head_lod.glb (~850 tris, 512px WebP, exact X symmetry!) ---');
   const headLodSlice = sliceAndNormalize(wormSrc, {
     name: 'worm_head_lod',
     predicate: (cx) => cx <= HEAD_CUT_X + 0.14,
@@ -397,9 +398,9 @@ async function main() {
     clampPostZ: [-2.0, 0.0],
     mirrorSymmetryX: true,
   });
-  const headLodMeta = await saveGlb(headLodSlice.doc, 'worm_head_lod.glb', { decimateTo: 5000, maxTris: 6000, texSize: 512 });
+  const headLodMeta = await saveGlb(headLodSlice.doc, 'worm_head_lod.glb', { decimateTo: 850, maxTris: 950, texSize: 512 });
 
-  console.log('\n--- Bot LOD worm_segment_lod.glb (~1.2K tris) ---');
+  console.log('\n--- Bot LOD worm_segment_lod.glb (~180 tris, 512px WebP) ---');
   const segLodSlice = sliceAndNormalize(wormSrc, {
     name: 'worm_segment_lod',
     predicate: (cx) => cx >= SEG_START_X - 0.002 && cx <= SEG_END_X + 0.002,
@@ -409,24 +410,24 @@ async function main() {
     clampX: [SEG_START_X, SEG_END_X],
     tuckBack: segTuck,
   });
-  const segLodMeta = await saveGlb(segLodSlice.doc, 'worm_segment_lod.glb', { decimateTo: 1200, maxTris: 1600, texSize: 512 });
+  const segLodMeta = await saveGlb(segLodSlice.doc, 'worm_segment_lod.glb', { decimateTo: 180, maxTris: 210, texSize: 512 });
 
-  // Preserve existing rider.glb metadata
+  // Also decimate bot rider.glb (12,544 -> ~750 tris, 512px WebP) so 8-11 bot riders cost only ~6K tris total!
   const metaPath = path.join(OUT_DIR, 'model_meta.json');
   const prevMeta = fs.existsSync(metaPath) ? JSON.parse(fs.readFileSync(metaPath, 'utf8')) : {};
   const riderPath = path.join(OUT_DIR, 'rider.glb');
-  const riderBytes = fs.statSync(riderPath).size;
-  const riderMeta = prevMeta.rider || {
-    file: 'rider.glb',
-    bytes: riderBytes,
-    mb: Number((riderBytes / 1048576).toFixed(3)),
-    tris: 12544,
-    handAnchors: { left: [-0.11, 0.50, -0.17], right: [0.11, 0.50, -0.17] },
+  console.log('\n--- Bot rider.glb (~750 tris, 512px WebP) ---');
+  const riderDoc = await io.read(riderPath);
+  const riderSaved = await saveGlb(riderDoc, 'rider.glb', { decimateTo: 750, maxTris: 850, texSize: 512 });
+  const riderMeta = {
+    ...(prevMeta.rider || {}),
+    ...riderSaved,
+    handAnchors: prevMeta.rider?.handAnchors || { left: [-0.11, 0.50, -0.17], right: [0.11, 0.50, -0.17] },
   };
 
   const meta = {
     generatedAt: new Date().toISOString(),
-    sourceWorm: 'new 50k worm.glb (49,990 tris, zero decimation on hero slices)',
+    sourceWorm: 'worm.glb (meshopt LOD decimated for <=180K scene budget)',
     head: headMeta,
     segment: segMeta,
     headLod: headLodMeta,
