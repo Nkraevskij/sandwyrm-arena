@@ -12,9 +12,9 @@ import { createNormalPuffTexture } from '../entities/sandwyrm.js';
  * - Premultiplied alpha blending handles volumetric clouds AND additive quartz glints in 1 pass.
  */
 export function createDesertSandParticles(scene, terrain) {
-  // Generous ring-buffer pools (1 draw call!) so falling sand NEVER gets overwritten in mid-air before hitting the dune!
-  const MAX_PUFFS = 1800;
-  const MAX_GRAINS = 3600;
+  // Generous ring-buffer pools (1 draw call!) for rich dense pouring sand grains & velvety dust plumes
+  const MAX_PUFFS = 2000;
+  const MAX_GRAINS = 5200;
   const TOTAL = MAX_PUFFS + MAX_GRAINS;
   const DESERT_L = terrain.tileSize || 1200.0;
 
@@ -80,10 +80,10 @@ export function createDesertSandParticles(scene, terrain) {
 
         vec3 fly = (viewMatrix * vec4(aV.xyz, 0.0)).xyz;
         if (aC.w > 0.5) {
-          // Crisp individual falling desert sand grains (gentle natural motion blur <= 1.4x, NEVER rigid hulls!)
-          vec2 dir = fly.xy * 0.0035;
+          // Crisp, clearly visible individual falling desert sand grains (gentle natural motion blur <= 1.4x)
+          vec2 dir = fly.xy * 0.0038;
           float len = length(dir) + 1e-4;
-          float w = max(aP.w * 0.92, -c.z * 0.00102);
+          float w = max(aP.w * 1.28, -c.z * 0.00145);
           dir /= len;
           float streak = min(len, w * 0.45);
           c.xy += dir * q.y * (w + streak) + vec2(-dir.y, dir.x) * q.x * w;
@@ -182,22 +182,22 @@ export function createDesertSandParticles(scene, terrain) {
         vec2 centered = localUv * 2.0 - 1.0;
         float r2 = dot(centered, centered);
         if (r2 >= 1.0) discard;
-        // Pure silky radial Gaussian falloff -> mathematically IMPOSSIBLE to look like flat cardboard cards!
-        float softRad = pow(1.0 - r2, 2.3);
+        // Pure silky radial Gaussian falloff -> rich velvety sand dust, zero cardboard edges!
+        float softRad = pow(1.0 - r2, 2.05);
         float n = texture2D(uRippleTex, localUv * 0.85 + vec2(vC.y * 0.31, vC.y * 0.17 - uTime * 0.02)).a;
-        float body = softRad * mix(0.55, 1.0, t.r) * mix(0.75, 1.15, n);
-        float groundFade = smoothstep(0.0, 0.24, localUv.y);
-        float a = body * groundFade * vC.x * 0.44 * smoothstep(1.5, 7.5, vZ);
+        float body = softRad * mix(0.60, 1.0, t.r) * mix(0.78, 1.18, n);
+        float groundFade = smoothstep(0.0, 0.22, localUv.y);
+        float a = body * groundFade * vC.x * 0.70 * smoothstep(1.2, 6.5, vZ);
         if (a < 0.003) discard;
 
-        // Warm ochre desert-sand dust matching dune albedo (NEVER bright white cream smoke cards!)
+        // Warm golden-ochre desert sand dust matching sunlit dunes
         vec3 N = vec3(t.ba * 2.0 - 1.0, 0.0);
         N.z = sqrt(max(1.0 - dot(N.xy, N.xy), 0.08));
         float wrap = clamp(dot(normalize(N), vL) * 0.5 + 0.5, 0.0, 1.0);
-        float lit = mix(0.24, 0.82, wrap * wrap) * (0.60 + 0.40 * t.g) * duneSh;
+        float lit = mix(0.26, 0.88, wrap * wrap) * (0.60 + 0.40 * t.g) * duneSh;
 
-        vec3 col = mix(vec3(0.24, 0.13, 0.065), vec3(0.72, 0.45, 0.23), lit);
-        col += vec3(0.62, 0.38, 0.18) * fs * duneSh * 0.22;
+        vec3 col = mix(vec3(0.26, 0.14, 0.068), vec3(0.82, 0.52, 0.26), lit);
+        col += vec3(0.72, 0.44, 0.20) * fs * duneSh * 0.28;
 
         col = applyFog(col, vW, vDir);
         gl_FragColor = vec4(col * a, a);
@@ -356,22 +356,21 @@ export function createDesertSandParticles(scene, terrain) {
             const vx0 = ca * outSpd + fx * speed * (isExitHole ? 0.18 : 0.08);
             const vz0 = sa * outSpd + fz * speed * (isExitHole ? 0.18 : 0.08);
 
-            // Soft, airy, small golden dust wisp (ZERO flat smoky wall-sheets!)
-            if (Math.random() < 0.55) {
+            // Soft velvety billowing sand dust + dense cascade of pouring grains
+            if (Math.random() < 0.78) {
               spawnPuff(
                 px0, py0, pz0,
-                vx0 * 0.72, upSpd * 0.75, vz0 * 0.72,
-                rnd(0.65, 1.18) * (R / 4.0),
-                rnd(1.3, 2.2),
-                rnd(1.5, 2.3),
-                isExitHole ? rnd(0.20, 0.34) : rnd(0.16, 0.28),
+                vx0 * 0.75, upSpd * 0.78, vz0 * 0.75,
+                rnd(0.95, 1.65) * (R / 4.0),
+                rnd(1.8, 3.0),
+                rnd(1.6, 2.5),
+                isExitHole ? rnd(0.32, 0.48) : rnd(0.26, 0.40),
                 0,
                 16.5,
                 0.22
               );
             }
-            // Dense cascade of fine real sand grains pouring & spraying out of the hole all the way to the ground!
-            for (let k = 0; k < 7; k++) {
+            for (let k = 0; k < 10; k++) {
               const jAng = ang + rnd(-0.32, 0.32);
               const jSpd = outSpd * rnd(0.65, 1.45);
               spawnGrain(
@@ -461,21 +460,21 @@ export function createDesertSandParticles(scene, terrain) {
         const fwdM = speed * (isDr ? 0.35 : (frontShoulder ? 0.54 : 0.46));
         const u = rx * side * latSpd + fx * fwdM;
         const w = rz * side * latSpd + fz * fwdM;
-        // Soft airy mist + dense fine sand grains (NO thick wall-like opaque puff sheets!)
-        if (Math.random() < 0.55) {
+        // Velvety golden sand plume + rich cascade of fine falling sand grains!
+        if (Math.random() < 0.78) {
           spawnPuff(
             sx, sy, sz,
             u * 0.85, upSpd * 0.82, w * 0.85,
-            rnd(0.55, 0.96),
-            rnd(1.3, 2.3),
-            rnd(1.45, 2.25),
-            isDr ? rnd(0.20, 0.34) : rnd(0.16, 0.28) * (0.92 + sg * 0.24),
+            rnd(0.85, 1.45),
+            rnd(2.0, 3.4),
+            rnd(1.55, 2.40),
+            isDr ? rnd(0.32, 0.48) : rnd(0.26, 0.42) * (0.92 + sg * 0.24),
             0,
             18.5,
             0.18
           );
         }
-        for (let k = 0; k < 5; k++) {
+        for (let k = 0; k < 8; k++) {
           spawnGrain(
             sx + rnd(-0.4, 0.4), sy + 0.15, sz + rnd(-0.4, 0.4),
             u * rnd(0.70, 1.32),
@@ -557,10 +556,10 @@ export function createDesertSandParticles(scene, terrain) {
     }
 
     // 5) Continuous Dense Ballistic Micro-Sand Grain Stream Scattering Off Both Outer Flanks
-    if (camDist < (isPlayer ? 115 : 165)) {
+    if (camDist < (isPlayer ? 130 : 180)) {
       const grainRate = isPlayer
-        ? (220 + 240 * driftFactor + surgeFactor * 145)
-        : (125 + 120 * driftFactor) * distFade;
+        ? (360 + 360 * driftFactor + surgeFactor * 220)
+        : (185 + 170 * driftFactor) * distFade;
       grainAcc[slot] += grainRate * dt;
       while (grainAcc[slot] >= 1) {
         grainAcc[slot] -= 1;
