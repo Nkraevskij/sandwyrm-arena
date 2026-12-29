@@ -234,22 +234,36 @@ async function init() {
     3000
   );
 
+  const tInitStart = performance.now();
   const maxAniso = Math.min(renderer.capabilities.getMaxAnisotropy(), 8);
+  const loadFill = document.getElementById('loading-bar-fill');
+  const setLoadPct = (pct) => { if (loadFill) loadFill.style.width = `${pct}%`; };
 
-  // Load compressed GLB models (worm, rider, real 3D mountains) first so terrain & world build cleanly!
-  const assets = await loadSandwyrmAssets(maxAniso);
+  // Start GLB downloads IMMEDIATELY so network transfer runs IN PARALLEL with CPU desert generation!
+  const assetsPromise = loadSandwyrmAssets(maxAniso);
+  setLoadPct(25);
+  await new Promise((r) => setTimeout(r, 0));
 
   const terrain = createDesertTerrain(undefined, maxAniso, renderer);
   scene.add(terrain.mesh);
+  const tAfterTerrain = performance.now();
+  setLoadPct(58);
 
   const sandParticles = createDesertSandParticles(scene, terrain);
-  const environment = createEnvironment(scene, renderer, maxAniso, assets.mountains, terrain.rippleNormalTex);
+  const environment = createEnvironment(scene, renderer, maxAniso, [], terrain.rippleNormalTex);
   const arena = createArenaBoundary(scene);
   const crystals = createCrystalsSystem(scene, environment.rockObstacles);
+  const wormRenderer = createProceduralWormRenderer(scene, terrain);
+  const tAfterEnv = performance.now();
+  setLoadPct(76);
+
+  const assets = await assetsPromise;
+  const tAfterAssets = performance.now();
+  setLoadPct(90);
 
   const sandwyrm = createSandwyrm(scene, environment.dustTexture, assets, sandParticles);
   const botsSystem = createBotsSystem(scene, assets, environment.rockObstacles, arena, crystals, environment.dustTexture, sandParticles);
-  const wormRenderer = createProceduralWormRenderer(scene, terrain);
+  const tAfterEntities = performance.now();
   // Track up to 12 live sunken funnel craters (locked in world XZ with silky ease-in/out -> ZERO popping or sliding in Overhead!)
   const activePierceHoles = [];
   const MAX_PIERCE_HOLES = 12;
@@ -1176,9 +1190,20 @@ async function init() {
     },
   };
 
-  // Pre-compile all WebGL shaders & warm up both LOD worm meshes during loading (ZERO 400ms mid-game shader freeze!)
+  // Render frame 0 to warm up ALL active WebGL shaders (terrain, sky, near+far wormRenderer, rider, post-FX)
+  // without stalling mobile startup with a redundant second renderer.compile() pass!
   stepSimulation(0.016, 0);
-  renderer.compile(scene, camera);
+  setLoadPct(100);
+  const tReady = performance.now();
+  window.__LOAD_PROFILE__ = {
+    moduleToInitMs: Math.round(tInitStart),
+    terrainMs: Math.round(tAfterTerrain - tInitStart),
+    envAndSystemsMs: Math.round(tAfterEnv - tAfterTerrain),
+    waitAssetsMs: Math.round(tAfterAssets - tAfterEnv),
+    entitiesMs: Math.round(tAfterEntities - tAfterAssets),
+    compileMs: Math.round(tReady - tAfterEntities),
+    totalMs: Math.round(tReady),
+  };
   if (loadingOverlay) loadingOverlay.classList.add('hidden');
 
   let lastTime = null;

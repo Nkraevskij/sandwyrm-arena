@@ -1223,11 +1223,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   bodySegGeo.setAttribute('aDissolve', bodyDissolveAttr);
 
   const bodyInstanced = new THREE.InstancedMesh(bodySegGeo, segmentMaterial, HERO_MAX_SEGS);
-  bodyInstanced.castShadow = true;
-  bodyInstanced.receiveShadow = true;
-  bodyInstanced.frustumCulled = false;
-  bodyInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  scene.add(bodyInstanced);
+  bodyInstanced.visible = false;
 
   const tailSegGeo = (segmentLodGeometry || segmentGeometry).clone();
   const tailDissolveArr = new Float32Array(TAIL_LOD_MAX_SEGS);
@@ -1235,22 +1231,14 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   tailSegGeo.setAttribute('aDissolve', tailDissolveAttr);
 
   const tailLodInstanced = new THREE.InstancedMesh(tailSegGeo, segmentMaterial, TAIL_LOD_MAX_SEGS);
-  tailLodInstanced.castShadow = true;
-  tailLodInstanced.receiveShadow = true;
-  tailLodInstanced.frustumCulled = false;
-  tailLodInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  scene.add(tailLodInstanced);
+  tailLodInstanced.visible = false;
 
-  // Inner core tube closes inter-segment gaps (no longer casts a skinny mismatched shadow!)
-  const coreTube = createSolidCoreTube(64, 10);
-  coreTube.mesh.castShadow = false;
-  scene.add(coreTube.mesh);
+  const coreTube = createSolidCoreTube(8, 6);
+  coreTube.mesh.visible = false;
 
-  // Symmetrical 6-petal jaw crown matching round body cross-section seamlessly (zero overhang!)
   const headGroup = new THREE.Group();
+  headGroup.visible = false;
   const headMesh = new THREE.Mesh(headGeometry, headMaterial);
-  headMesh.castShadow = true;
-  headMesh.receiveShadow = true;
   headGroup.add(headMesh);
 
   // Surface footing & forward brow anchor markers (re-scaled dynamically as worm girth grows!)
@@ -1287,8 +1275,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     rightHook.position.copy(headAnchorRightObj.position);
   }
   applyScaleFromLength(100);
-
-  scene.add(headGroup);
+  // Legacy headGroup stays detached from scene (worm is rendered 100% by procedural GPU wormRenderer!)
 
   // Hero Rider scaled proportionally to the colossal sandwyrm (3.25m base, scaling smoothly as worm thickens!)
   const riderRoot = new THREE.Group();

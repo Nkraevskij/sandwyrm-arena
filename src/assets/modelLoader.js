@@ -363,20 +363,14 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
       loader.load(url, resolve, undefined, reject);
     });
 
-  const [metaRes, headGltf, segGltf, headLodGltf, segLodGltf, riderGltf, riderAnimGltf] = await Promise.all([
-    fetch('./assets/models/model_meta.json'),
-    loadGlb('./assets/models/worm_head.glb'),
-    loadGlb('./assets/models/worm_segment.glb'),
-    loadGlb('./assets/models/worm_head_lod.glb'),
-    loadGlb('./assets/models/worm_segment_lod.glb'),
+  // Worms are 100% GPU-rendered procedurally by wormRenderer.js — ONLY load the 2 rider models!
+  // Saves ~850 KB of dead legacy GLB downloads + 4 unused PBR shader compiles on mobile!
+  const [riderGltf, riderAnimGltf] = await Promise.all([
     loadGlb('./assets/models/rider.glb'),
     loadGlb('./assets/models/rider_animated.glb'),
   ]);
 
-  if (!metaRes.ok) {
-    throw new Error(`Failed to load model_meta.json (${metaRes.status})`);
-  }
-  const meta = await metaRes.json();
+  const meta = { proceduralWorms: true };
 
   function tuneMaterial(mat, { doubleSide = false, minRoughness = 0.72, envIntensity = 0.18, normalBoost = 1.0 } = {}) {
     if (!mat) return mat;
@@ -440,39 +434,6 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
     return found;
   }
 
-  const sandstoneTex = createWormSandstoneDetailTexture(maxAnisotropy);
-
-  const headMesh = extractPrimaryMesh(headGltf, {
-    doubleSide: true,
-    minRoughness: 0.76,
-    envIntensity: 0.52,
-    normalBoost: 1.45,
-  });
-  applySandstoneWormMaterial(headMesh.material, sandstoneTex, true, true);
-
-  const segMesh = extractPrimaryMesh(segGltf, {
-    doubleSide: true,
-    minRoughness: 0.76,
-    envIntensity: 0.54,
-    normalBoost: 1.45,
-  });
-  applySandstoneWormMaterial(segMesh.material, sandstoneTex, false, true);
-
-  const headLodMesh = extractPrimaryMesh(headLodGltf, {
-    doubleSide: true,
-    minRoughness: 0.88,
-    envIntensity: 0.38,
-    normalBoost: 1.35,
-  });
-  applySandstoneWormMaterial(headLodMesh.material, sandstoneTex, true);
-
-  const segLodMesh = extractPrimaryMesh(segLodGltf, {
-    doubleSide: true,
-    minRoughness: 0.88,
-    envIntensity: 0.38,
-    normalBoost: 1.35,
-  });
-  applySandstoneWormMaterial(segLodMesh.material, sandstoneTex, false);
   const riderMesh = extractPrimaryMesh(riderGltf, {
     doubleSide: true,
     minRoughness: 0.82,
@@ -480,12 +441,12 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
     normalBoost: 1.0,
   });
 
-  // Tune animated skinned rider (keeps full Armature + 41-bone procedural IK rig intact!)
+  // Tune animated skinned rider (keeps full Armature + 65-bone procedural IK rig intact!)
   const riderAnimatedScene = riderAnimGltf.scene;
   const riderAnimatedClips = riderAnimGltf.animations || [];
   riderAnimatedScene.traverse((child) => {
     if (child.isMesh) {
-      // Worm armor beneath the rider casts the full shadow; skipping 14K skinned rider shadow saves 14K tris/frame!
+      // Worm armor beneath the rider casts the full shadow; skipping skinned rider shadow saves 14K tris/frame!
       child.castShadow = false;
       child.receiveShadow = true;
       child.frustumCulled = false;
@@ -499,72 +460,28 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
   });
   const mountains = [];
 
-  const headGeometry = headMesh.geometry;
-  const headMaterial = headMesh.material;
-  const segmentGeometry = segMesh.geometry;
-  const segmentMaterial = segMesh.material;
-  const headLodGeometry = headLodMesh.geometry;
-  const headLodMaterial = headLodMesh.material;
-  const segmentLodGeometry = segLodMesh.geometry;
-  const segmentLodMaterial = segLodMesh.material;
+  // Tiny zero-cost stubs for legacy hidden worm references (never added to scene or rendered!)
+  const stubGeo = new THREE.BufferGeometry();
+  stubGeo.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0.47, 0, 0, 0, 0], 3));
+  stubGeo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
+  stubGeo.computeBoundingBox();
+  const stubMat = new THREE.MeshBasicMaterial({ visible: false });
+
   const riderGeometry = riderMesh.geometry;
   const riderMaterial = riderMesh.material;
-
-  // Ensure smooth vertex normals exist (never overwrite original HY3D smooth normals!)
-  if (!headGeometry.attributes.normal) headGeometry.computeVertexNormals();
-  if (!segmentGeometry.attributes.normal) segmentGeometry.computeVertexNormals();
-  if (!headLodGeometry.attributes.normal) headLodGeometry.computeVertexNormals();
-  if (!segmentLodGeometry.attributes.normal) segmentLodGeometry.computeVertexNormals();
   if (!riderGeometry.attributes.normal) riderGeometry.computeVertexNormals();
-
-  headGeometry.computeBoundingBox();
-  segmentGeometry.computeBoundingBox();
-  headLodGeometry.computeBoundingBox();
-  segmentLodGeometry.computeBoundingBox();
   riderGeometry.computeBoundingBox();
-
-  // Center ALL worm slices vertically ONCE at load time (matches segment centerline)
-  const segBox = segmentGeometry.boundingBox;
-  const segCenterY = (segBox.min.y + segBox.max.y) * 0.5;
-  segmentGeometry.translate(0, -segCenterY, 0);
-  segmentLodGeometry.translate(0, -segCenterY, 0);
-  headGeometry.translate(0, -segCenterY, 0);
-  headLodGeometry.translate(0, -segCenterY, 0);
-  segmentGeometry.computeBoundingBox();
-  segmentLodGeometry.computeBoundingBox();
-  headGeometry.computeBoundingBox();
-  headLodGeometry.computeBoundingBox();
-
-  /**
-   * Centers the cleanly pre-aligned jaw-crown head geometry ONCE at load time:
-   * - Symmetrically centered on X = 0
-   * - Rear collar sits cleanly at Z = 0 so it plugs straight onto segment 0 with zero gap
-   * - Zero arbitrary yaw guesses (head is already straight-sliced along -Z in worm_head.glb!)
-   */
-  function normalizeHeadGeometry(geo, label) {
-    geo.computeBoundingBox();
-    const nb = geo.boundingBox;
-    const centerX = (nb.min.x + nb.max.x) * 0.5;
-    // Align rear collar cleanly to Z = 0.04 so it overlaps segment 0 cleanly
-    const shiftZ = 0.04 - nb.max.z;
-    geo.translate(-centerX, 0, shiftZ);
-    geo.computeBoundingBox();
-    console.log(`[modelLoader] ${label} centered cleanly: X=[${geo.boundingBox.min.x.toFixed(3)}, ${geo.boundingBox.max.x.toFixed(3)}] Z=[${geo.boundingBox.min.z.toFixed(3)}, ${geo.boundingBox.max.z.toFixed(3)}]`);
-  }
-
-  normalizeHeadGeometry(headGeometry, 'worm_head');
-  normalizeHeadGeometry(headLodGeometry, 'worm_head_lod');
 
   return {
     meta,
-    headGeometry,
-    headMaterial,
-    segmentGeometry,
-    segmentMaterial,
-    headLodGeometry,
-    headLodMaterial,
-    segmentLodGeometry,
-    segmentLodMaterial,
+    headGeometry: stubGeo,
+    headMaterial: stubMat,
+    segmentGeometry: stubGeo,
+    segmentMaterial: stubMat,
+    headLodGeometry: stubGeo,
+    headLodMaterial: stubMat,
+    segmentLodGeometry: stubGeo,
+    segmentLodMaterial: stubMat,
     riderGeometry,
     riderMaterial,
     riderAnimatedScene,

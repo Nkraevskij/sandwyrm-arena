@@ -69,12 +69,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   botHeadGeo.setAttribute('aDissolve', botHeadDissolveAttr);
 
   const headInstanced = new THREE.InstancedMesh(botHeadGeo, headLodMaterial, BOT_COUNT);
-  // Real directional sun shadows for nearby bot heads (only heads inside the 115m shadow frustum rasterize!)
-  headInstanced.castShadow = true;
-  headInstanced.receiveShadow = true;
-  headInstanced.frustumCulled = false;
-  headInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  scene.add(headInstanced);
+  headInstanced.visible = false;
 
   // Every nearby bot also carries its hooded rider in ONE InstancedMesh draw call!
   const riderInstanced = new THREE.InstancedMesh(riderGeometry, riderMaterial, BOT_COUNT);
@@ -90,48 +85,19 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   botSegGeo.setAttribute('aDissolve', botSegDissolveAttr);
 
   const segInstanced = new THREE.InstancedMesh(botSegGeo, segmentLodMaterial, TOTAL_SEG_SLOTS);
-  segInstanced.castShadow = false;
-  segInstanced.receiveShadow = true;
-  segInstanced.frustumCulled = false;
-  segInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  scene.add(segInstanced);
+  segInstanced.visible = false;
 
-  // Warm weathered sandstone-umber inner core closes every gap without ever turning tails black!
-  const botCoreGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.32, 8);
-  botCoreGeo.rotateX(Math.PI / 2);
-  const botCoreMat = new THREE.MeshStandardMaterial({
-    color: 0x6b5138,
-    roughness: 0.94,
-    metalness: 0.0,
-  });
-  const botCoreInstanced = new THREE.InstancedMesh(botCoreGeo, botCoreMat, TOTAL_SEG_SLOTS);
-  botCoreInstanced.castShadow = false;
-  botCoreInstanced.receiveShadow = false;
-  botCoreInstanced.frustumCulled = false;
-  botCoreInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  scene.add(botCoreInstanced);
+  const botCoreInstanced = new THREE.InstancedMesh(botSegGeo, segmentLodMaterial, 1);
+  botCoreInstanced.visible = false;
 
-  // Ultra-lightweight shadow-only capsule proxy (24 tris/seg, closest 3 bots within 155m!)
-  // Casts real soft directional sun shadows onto the dunes so giant rivals feel massive & grounded (~0.15ms GPU!)
-  const MAX_SHADOW_SEGS = 144;
-  const botShadowGeo = new THREE.CylinderGeometry(0.49, 0.49, 0.44, 6);
-  botShadowGeo.rotateX(Math.PI / 2);
-  const botShadowMat = new THREE.MeshBasicMaterial({
-    colorWrite: false,
-    depthWrite: false,
-  });
-  const botShadowInstanced = new THREE.InstancedMesh(botShadowGeo, botShadowMat, MAX_SHADOW_SEGS);
-  botShadowInstanced.castShadow = true;
-  botShadowInstanced.receiveShadow = false;
-  botShadowInstanced.frustumCulled = false;
-  botShadowInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  scene.add(botShadowInstanced);
+  const botShadowInstanced = new THREE.InstancedMesh(botSegGeo, segmentLodMaterial, 1);
+  botShadowInstanced.visible = false;
 
   const ZERO_MAT = new THREE.Matrix4().makeScale(0, 0, 0);
 
-  // ---- Shared volumetric 3D normal-lit 4-tile fractal dust wisps for nearby bots (1 draw call) ----
-  const MAX_BOT_DUST = 160;
-  const puffTex = createNormalPuffTexture();
+  // Skip legacy CPU puff texture & dust mesh completely when unified GPU sandParticles is active!
+  const MAX_BOT_DUST = sandParticles ? 1 : 160;
+  const puffTex = sandParticles ? null : createNormalPuffTexture();
   const qGeo = new THREE.PlaneGeometry(1, 1);
   const dOffsets = new Float32Array(MAX_BOT_DUST * 3);
   const dScales = new Float32Array(MAX_BOT_DUST);
