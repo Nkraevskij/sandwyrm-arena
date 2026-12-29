@@ -51,18 +51,19 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       minClearance: 7.8,
     },
     close: {
-      // Heroic shoulder-level Cinematic View (press C): worm's colossal back fills bottom third, rider & taut cables framed cleanly!
-      distance: 11.6,
-      surgePullback: 2.2,
-      height: 5.0,
-      surgeHeight: 0.35,
-      lookAhead: 24.0,
-      lookHeight: 4.0,
-      baseFov: 62,
-      surgeFov: 72,
-      turnLerp: 11.5,
-      posLerp: 22.0,
-      lookLerp: 20.0,
+      // Exact ARRAKEEN Cinematic View (press C): anchored directly to the RIDER at shoulder height (7.4m behind rider, +3.1m above boots)!
+      // Keeps rider & curved worm back centered in lower third even during tight 180° Drift carves!
+      distance: 7.4,
+      surgePullback: 1.6,
+      height: 3.1,
+      surgeHeight: 0.25,
+      lookAhead: 18.0,
+      lookHeight: 2.2,
+      baseFov: 60,
+      surgeFov: 69,
+      turnLerp: 10.5,
+      posLerp: 20.0,
+      lookLerp: 18.0,
       minClearance: 3.6,
     },
   };
@@ -157,30 +158,33 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     wormForward.set(Math.sin(heading), 0, -Math.cos(heading));
 
     const girthExtra = Math.max(0, radius - 3.55);
-    const girthDist = mode === 'chase' ? girthExtra * 13.5 : girthExtra * 5.6;
-    const girthHeight = mode === 'chase' ? girthExtra * 9.0 : girthExtra * 1.35;
+    const girthDist = mode === 'chase' ? girthExtra * 13.5 : girthExtra * 1.4;
+    const girthHeight = mode === 'chase' ? girthExtra * 9.0 : girthExtra * 0.65;
 
-    // Exact reference Dive & Jump framing (00:48 & 00:30/01:13):
-    // - When submerged (Dive), anchor rides ABOVE the sand while pulling back & lifting to frame the rolling +2.4m sand mound!
-    // - When airborne (Jump), pull back slightly & angle look down so both worm AND detached shadow on dune stay framed!
-    const groundAtHead = getTerrainHeight(position.x, position.z);
+    // Anchor Cinematic View directly to the RIDER (exact ARRAKEEN framing!), while High Chase View anchors to worm head!
+    const useRiderAnchor = mode === 'close' && target.riderWorldPos && !diveActive;
+    const baseAnchorX = useRiderAnchor ? target.riderWorldPos.x : position.x;
+    const baseAnchorY = useRiderAnchor ? target.riderWorldPos.y : position.y;
+    const baseAnchorZ = useRiderAnchor ? target.riderWorldPos.z : position.z;
+
+    const groundAtHead = getTerrainHeight(baseAnchorX, baseAnchorZ);
     const sstep = (e0, e1, v) => {
       const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
       return t * t * (3 - 2 * t);
     };
     const divePull = sstep(0.0, 6.0, groundAtHead - position.y);
     const airPull = sstep(2.5, 11.0, position.y - groundAtHead);
-    const anchorY = Math.max(position.y, groundAtHead + 1.4);
+    const anchorY = Math.max(baseAnchorY, groundAtHead + 1.4);
 
-    const dist = cfg.distance + girthDist + surgeFactor * cfg.surgePullback + divePull * 5.0 + airPull * 3.4;
-    const height = cfg.height + girthHeight + radius * 0.45 + surgeFactor * cfg.surgeHeight + divePull * 3.0 + airPull * 0.8 - (mode === 'close' ? driftFactor * 1.1 : 0);
+    const dist = cfg.distance + girthDist + surgeFactor * cfg.surgePullback + divePull * 6.5 + airPull * 3.0 + (mode === 'close' ? driftFactor * 1.4 : 0);
+    const height = cfg.height + girthHeight + (useRiderAnchor ? 0 : radius * 0.45) + surgeFactor * cfg.surgeHeight + divePull * 4.0 + airPull * 0.6;
 
-    // Expressive lateral shoulder swing on turns & Drift in heroic Cinematic View (shows rider leaning on the giant back!)
+    // Heroic 3/4 OUTSIDE shoulder orbit on turns & Drift (shows the rider carving out over the dunes without losing him off-screen!)
     const rightX = Math.cos(camHeading);
     const rightZ = Math.sin(camHeading);
-    const lateralSwing = mode === 'close' ? bank * (2.4 + driftFactor * 3.6) : 0;
+    const lateralSwing = mode === 'close' ? -bank * (1.35 + driftFactor * 1.85) : 0;
 
-    desiredPos.set(position.x, anchorY, position.z).addScaledVector(camForward, -dist);
+    desiredPos.set(baseAnchorX, anchorY, baseAnchorZ).addScaledVector(camForward, -dist);
     desiredPos.x += rightX * lateralSwing;
     desiredPos.z += rightZ * lateralSwing;
     const groundAtDesired = getTerrainHeight(desiredPos.x, desiredPos.z);
@@ -191,25 +195,25 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     // Keep Cinematic View camera strictly outside the rider's body (never clips inside rider shoulder on sharp Drift turns!)
     if (mode === 'close' && target.riderWorldPos) {
       const rx = desiredPos.x - target.riderWorldPos.x;
-      const ry = desiredPos.y - (target.riderWorldPos.y + 1.5);
+      const ry = desiredPos.y - (target.riderWorldPos.y + 1.6);
       const rz = desiredPos.z - target.riderWorldPos.z;
       const rd = Math.hypot(rx, ry, rz);
-      const minRiderDist = 5.6;
+      const minRiderDist = 6.0;
       if (rd < minRiderDist) {
         const push = minRiderDist - rd;
         if (rd > 0.05) {
           desiredPos.x += (rx / rd) * push;
-          desiredPos.y += Math.max(0.2, ry / rd) * push;
+          desiredPos.y += Math.max(0.25, ry / rd) * push;
           desiredPos.z += (rz / rd) * push;
         } else {
           desiredPos.addScaledVector(camForward, -minRiderDist);
-          desiredPos.y += 2.0;
+          desiredPos.y += 2.2;
         }
       }
     }
 
-    desiredLookAt.set(position.x, anchorY, position.z).addScaledVector(wormForward, cfg.lookAhead + girthExtra * 2.2);
-    desiredLookAt.y = anchorY + cfg.lookHeight + radius * 0.28 - airPull * 1.6;
+    desiredLookAt.set(baseAnchorX, anchorY, baseAnchorZ).addScaledVector(wormForward, cfg.lookAhead + girthExtra * 1.8);
+    desiredLookAt.y = anchorY + cfg.lookHeight + (useRiderAnchor ? 0 : radius * 0.28) - airPull * 1.4;
 
     const posAlpha = 1 - Math.exp(-cfg.posLerp * dt);
     const lookAlpha = 1 - Math.exp(-cfg.lookLerp * dt);

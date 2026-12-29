@@ -80,10 +80,10 @@ export function createRiderSpringState() {
 }
 
 export function stepRiderSpring(n, dt, { slide, steerDir, lean, surgeA, air, y }) {
-  // Exact reference poseDrift(dt): linear 0.95s ramp in, 0.38s/0.62s out!
+  // Crisp responsive poseDrift timing (0.76s spin-in, 0.34s/0.54s out)
   if (n.dA <= 0) n.wdir = steerDir;
   const want = slide && n.dir === steerDir;
-  n.dA = clamp(n.dA + (want ? dt / 0.95 : -dt / (slide ? 0.38 : 0.62)), 0, 1);
+  n.dA = clamp(n.dA + (want ? dt / 0.76 : -dt / (slide ? 0.34 : 0.54)), 0, 1);
 
   if (n.dir !== steerDir && n.at < 0.01) {
     n.dir = steerDir;
@@ -575,12 +575,12 @@ export function computeRiderPose(
     lineL.toArray(S.haul2.to);
   }
 
-  S.hip[0] -= 0.17 * w;
-  S.hip[1] -= 0.05 * D;
-  S.turn[0] -= 0.16 * w;
-  S.bank += 0.16 * w;
-  S.arch += 0.14 * w + SY * ee;
-  S.twist += xY * ee - 0.38 * w;
+  S.hip[0] -= 0.22 * w;
+  S.hip[1] -= 0.065 * D;
+  S.turn[0] -= 0.20 * w;
+  S.bank += 0.20 * w;
+  S.arch += 0.16 * w + SY * ee;
+  S.twist += xY * ee - 0.45 * w;
 
   for (let i = 0; i < 3; i++) {
     const sgn = i ? 1 : -1;
@@ -653,11 +653,12 @@ export function computeRiderPose(
     (m > 0 ? ie : lineL).toArray(S.haul2.to);
   }
 
-  // Living breathing, sway & high-speed desert rumble
-  S.hip[0] += (Math.sin(t * 1.7) * 0.01 + Math.sin(t * 3.9) * 0.004) * notDrift * (1 - surge);
-  S.hip[1] += (give + Math.sin(t * 5.3) * 0.008) * lerp(0.25, 1, notDrift) * (1 - 0.7 * surge);
-  S.bend += (-give * 0.8 + Math.sin(t * 2.3) * 0.012) * notDrift;
-  S.arch += Math.sin(t * 1.3 + 1) * 0.02;
+  // Living breathing, athletic dune-wave knee pump & high-speed desert rumble
+  const wavePump = Math.sin(t * 3.4) * 0.028 * notDrift * (1 - 0.5 * surge);
+  S.hip[0] += (Math.sin(t * 1.7) * 0.016 + Math.sin(t * 3.9) * 0.006) * notDrift * (1 - surge);
+  S.hip[1] += (give * 1.25 + wavePump + Math.sin(t * 5.3) * 0.010) * lerp(0.25, 1, notDrift) * (1 - 0.65 * surge);
+  S.bend += (-give * 0.95 - wavePump * 0.8 + Math.sin(t * 2.3) * 0.015) * notDrift;
+  S.arch += Math.sin(t * 1.3 + 1) * 0.026;
 
   const ae = rush * notDrift;
   const oe = Math.sin(t * 9.7) * 0.6 + Math.sin(t * 15.1 + 1) * 0.4;
