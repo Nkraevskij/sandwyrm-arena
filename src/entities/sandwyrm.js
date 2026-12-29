@@ -1366,34 +1366,33 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
    * - Dynamic weight-shift & torso lean into turns/Drift while outside leg reaches DOWN to brace on the spine!
    * - Arms reaching cleanly FORWARD (never T-posed!) with slightly bent elbows gripping both taut ropes
    */
-  function poseCustomRiderSkeleton(time, bank, surgeF, driftF, flankAmt, tuckAmt, giveAmt, isAir, speed) {
+  function poseCustomRiderSkeleton(time, bank, surgeF, driftF, flankAmt, tuckAmt, giveAmt, isAir, speed, tugAmt = 0) {
     if (!riderAnimatedScene) return;
 
     const rush = Math.min(1.0, speed / 46.0);
-    // Expressive, fluid full-body surfing kinematics synced to the worm's muscular wave (3.4 rad/s) & slither (3.1 rad/s)!
+    // Exact reference hL breathing/sway harmonics + worm wave sync
+    const breathPhase = (time / 3.6) * Math.PI * 2.0;
+    const breathWave = Math.sin(breathPhase) + 0.18 * Math.sin(breathPhase * 2.0 + 0.6);
     const wavePump = Math.sin(time * 3.4 - 0.68);
     const waveDeriv = Math.cos(time * 3.4 - 0.68);
     const slitherSway = Math.sin(time * 3.1 - 0.60);
-    const breath = Math.sin(time * 2.4) * 0.045;
-    const rumble = rush * (Math.sin(time * 11.4) * 0.55 + Math.sin(time * 17.8 + 0.8) * 0.45) * 0.025;
-    const landSquat = Math.max(0, Math.min(0.48, -giveAmt * 1.6));
+    const rumble = rush * (Math.sin(time * 11.4) * 0.55 + Math.sin(time * 17.8 + 0.8) * 0.45) * 0.032;
+    const landSquat = Math.max(0, Math.min(0.55, -giveAmt * 2.2));
 
-    // Unified turn/carve signal: > 0 turning RIGHT, < 0 turning LEFT
-    const turn = Math.max(-1.25, Math.min(1.25, bank * 0.88 + flankAmt * 0.72));
+    // Exact reference xF turn/carve + whip-tug impulse (lean: 37 deg = 0.645 rad!)
+    const turn = Math.max(-1.35, Math.min(1.35, bank * 0.82 + flankAmt * 0.95 + tugAmt * 0.52));
     const absTurn = Math.abs(turn);
-    // Live rhythmic knee-pump & crouch: visibly absorbs every worm undulation, dune bump, Surge & landing!
-    const pumpCrouch = (0.5 + 0.5 * wavePump) * (0.14 + surgeF * 0.08);
+    const pumpCrouch = (0.5 + 0.5 * wavePump) * (0.14 + surgeF * 0.09);
     const crouch = Math.max(0, Math.min(1.0,
-      0.26 + pumpCrouch + surgeF * 0.40 + driftF * 0.28 + absTurn * 0.18 + tuckAmt * 0.28 + landSquat + (isAir ? 0.24 : 0)
+      0.24 + pumpCrouch + surgeF * 0.36 + driftF * 0.34 + absTurn * 0.22 + tuckAmt * 0.42 + landSquat + (isAir ? 0.30 : 0)
     ));
 
-    // 1) Hips: move riderModelPivot directly in riderRoot space (100% guaranteed Y=up, X=right, Z=back!)
-    //    Scaled proportionally with riderScaleRatio so larger rider keeps identical athletic knee-pump & stance!
+    // 1) Hips: athletic weight shift onto the carving edge + springy knee-pump & landing give
     const foreAftShift = Math.sin(time * 2.8) * 0.10 * riderScaleRatio;
-    const kneePumpDrop = (0.5 + 0.5 * wavePump) * 0.18 * riderScaleRatio;
-    const hipDrop = Math.min(0.46 * riderScaleRatio, (0.16 + surgeF * 0.16 + driftF * 0.12 + landSquat * 0.16 + (isAir ? 0.10 : 0)) * riderScaleRatio + kneePumpDrop);
-    const hipShiftX = (turn * 0.22 + slitherSway * 0.12) * riderScaleRatio;
-    const hipShiftZ = -foreAftShift + surgeF * 0.05 * riderScaleRatio;
+    const kneePumpDrop = (0.5 + 0.5 * wavePump) * 0.16 * riderScaleRatio;
+    const hipDrop = Math.min(0.52 * riderScaleRatio, (0.16 + surgeF * 0.16 + driftF * 0.16 + tuckAmt * 0.22 + landSquat * 0.20 + (isAir ? 0.14 : 0)) * riderScaleRatio + kneePumpDrop);
+    const hipShiftX = (turn * 0.28 + slitherSway * 0.11) * riderScaleRatio;
+    const hipShiftZ = -foreAftShift + (surgeF * 0.06 + driftF * 0.10) * riderScaleRatio;
 
     if (riderBones.Hips && riderBoneRestPos.Hips) {
       riderBones.Hips.position.copy(riderBoneRestPos.Hips);
@@ -1401,57 +1400,50 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     riderModelPivot.position.set(hipShiftX, -hipDrop, hipShiftZ);
     riderAnimatedScene.position.set(0, riderFootOffsetY, 0);
     riderRoot.updateMatrixWorld(true);
-    const hipPitch = 0.15 + crouch * 0.16 + waveDeriv * 0.06 + rumble;
-    const hipYaw = -turn * 0.18 + slitherSway * 0.09;
-    const hipRoll = turn * 0.14 + slitherSway * 0.08;
+    const hipPitch = 0.16 + crouch * 0.20 + waveDeriv * 0.06 + rumble;
+    const hipYaw = -turn * 0.26 + slitherSway * 0.08;
+    const hipRoll = turn * 0.24 + slitherSway * 0.07;
     applyBoneLocalDelta('Hips', hipPitch, hipYaw, hipRoll);
 
-    // 2) Spine chain: fluid counter-balancing upper body (straight athletic back, lively shoulder rock & breathing!)
-    const spinePitch = 0.03 + surgeF * 0.065 + waveDeriv * 0.04 + breath * 0.55;
-    const spineYaw = -turn * 0.12 - slitherSway * 0.06;
-    const spineRoll = turn * 0.08 - slitherSway * 0.045;
+    // 2) Spine chain: expressive 37-deg carve lean, shoulder twist into reins, and reference hL breathing!
+    const spinePitch = 0.04 + surgeF * 0.08 + tuckAmt * 0.12 + waveDeriv * 0.045 - breathWave * 0.022;
+    const spineYaw = -turn * 0.18 - slitherSway * 0.05;
+    const spineRoll = turn * 0.14 - slitherSway * 0.04;
     applyBoneLocalDelta('Spine', spinePitch, spineYaw, spineRoll);
-    applyBoneLocalDelta('Spine1', spinePitch * 0.95, spineYaw * 1.05, spineRoll * 1.05);
-    applyBoneLocalDelta('Spine2', spinePitch * 0.8 + breath, spineYaw * 1.15, spineRoll * 0.9);
+    applyBoneLocalDelta('Spine1', spinePitch * 0.95 - breathWave * 0.018, spineYaw * 1.15, spineRoll * 1.12);
+    applyBoneLocalDelta('Spine2', spinePitch * 0.85 - breathWave * 0.024, spineYaw * 1.25, spineRoll * 1.05);
 
-    // 3) Neck & Head: gyro-stabilized looking ahead over the dunes + active look-into-turn!
-    const headCounterPitch = -(0.18 + crouch * 0.20 + surgeF * 0.12 + waveDeriv * 0.09);
-    const headLookYaw = -turn * 0.34 - slitherSway * 0.08;
-    const headCounterRoll = -turn * 0.18 - slitherSway * 0.07;
+    // 3) Neck & Head: gyro-stabilized looking straight into the turn & horizon
+    const headCounterPitch = -(0.20 + crouch * 0.22 + surgeF * 0.12 + waveDeriv * 0.08) + breathWave * 0.020;
+    const headLookYaw = -turn * 0.42 - slitherSway * 0.07;
+    const headCounterRoll = -turn * 0.26 - slitherSway * 0.06;
     applyBoneLocalDelta('Neck', headCounterPitch * 0.45, headLookYaw * 0.45, headCounterRoll * 0.45);
     applyBoneLocalDelta('Head', headCounterPitch * 0.55, headLookYaw * 0.55, headCounterRoll * 0.55);
 
-    // 4) EXACT 2-BONE ANALYTIC LEG IK:
-    //    - Wider dynamic athletic stance (widens visibly on Surge & turns so both legs read clearly from behind!)
-    //    - BOTH flat boots stay locked on segment[2]'s exact armor surface while knees visibly pump & shift weight!
-    const stanceW = (0.34 + absTurn * 0.06 + surgeF * 0.05) * riderScaleRatio;
+    // 4) EXACT 2-BONE ANALYTIC LEG IK (wide grounded surfer stance bracing against 32-deg flank hang!)
+    const stanceW = (0.36 + absTurn * 0.08 + surgeF * 0.05) * riderScaleRatio;
     const stepShift = Math.sin(time * 2.8) * 0.04 * riderScaleRatio;
-    ikTargetL.set(-stanceW, restAnkleY, -0.18 * riderScaleRatio + stepShift);
-    ikTargetR.set(stanceW, restAnkleY, 0.16 * riderScaleRatio - stepShift);
-    // Boot sole 100% flat horizontal (Mixamo ankle->toe slopes down at y = -0.62 when sole is flat!)
+    ikTargetL.set(-stanceW, restAnkleY, -0.20 * riderScaleRatio + stepShift);
+    ikTargetR.set(stanceW, restAnkleY, 0.18 * riderScaleRatio - stepShift);
     vFootL.set(-0.14, -0.62, -0.77).normalize();
     vFootR.set(0.18, -0.62, -0.76).normalize();
     solveLegIK('LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase', ikTargetL, ikPoleL, vFootL);
     solveLegIK('RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase', ikTargetR, ikPoleR, vFootR);
 
-    // 5) Shoulders & Arms: actively work the reins with rhythmic tug/flex + hauling back into turns!
-    if (riderBones.LeftShoulder && riderBoneRestQuat.LeftShoulder) {
-      riderBones.LeftShoulder.quaternion.copy(riderBoneRestQuat.LeftShoulder);
-      riderBones.LeftShoulder.updateMatrixWorld(true);
-    }
-    if (riderBones.RightShoulder && riderBoneRestQuat.RightShoulder) {
-      riderBones.RightShoulder.quaternion.copy(riderBoneRestQuat.RightShoulder);
-      riderBones.RightShoulder.updateMatrixWorld(true);
-    }
+    // 5) Shoulders & Arms: expressive asymmetric rein hauling (inside hand hauls back to hip, outside arm extends!)
+    applyBoneLocalDelta('LeftShoulder', 0, 0, 0.032 * breathWave);
+    applyBoneLocalDelta('RightShoulder', 0, 0, -0.032 * breathWave);
 
-    const reinPump = wavePump * 0.06;
-    const haulL = Math.max(0, -turn) * 0.36 + surgeF * 0.10 + Math.max(0, -slitherSway) * 0.07;
-    const haulR = Math.max(0, turn) * 0.36 + surgeF * 0.10 + Math.max(0, slitherSway) * 0.07;
+    const reinPump = wavePump * 0.065;
+    const haulL = Math.max(0, -turn) * 0.62 + surgeF * 0.14 + Math.max(0, -tugAmt) * 0.25;
+    const haulR = Math.max(0, turn) * 0.62 + surgeF * 0.14 + Math.max(0, tugAmt) * 0.25;
+    const reachL = Math.max(0, turn) * 0.22;
+    const reachR = Math.max(0, -turn) * 0.22;
 
-    vArmL.set(-0.24 - haulL * 0.10, -0.56 - crouch * 0.06 + reinPump, -0.78 + haulL * 0.30).normalize();
-    vForeL.set(-0.10, -0.18 - crouch * 0.05 - reinPump * 0.6, -0.97).normalize();
-    vArmR.set(0.24 + haulR * 0.10, -0.56 - crouch * 0.06 + reinPump, -0.78 + haulR * 0.30).normalize();
-    vForeR.set(0.10, -0.18 - crouch * 0.05 - reinPump * 0.6, -0.97).normalize();
+    vArmL.set(-0.26 - haulL * 0.14 + reachL * 0.08, -0.52 - crouch * 0.08 + reinPump + haulL * 0.14, -0.78 + haulL * 0.46 - reachL * 0.14).normalize();
+    vForeL.set(-0.12 - haulL * 0.08, -0.14 - crouch * 0.05 - reinPump * 0.6 + haulL * 0.20, -0.96 + haulL * 0.26).normalize();
+    vArmR.set(0.26 + haulR * 0.14 - reachR * 0.08, -0.52 - crouch * 0.08 + reinPump + haulR * 0.14, -0.78 + haulR * 0.46 - reachR * 0.14).normalize();
+    vForeR.set(0.12 + haulR * 0.08, -0.14 - crouch * 0.05 - reinPump * 0.6 + haulR * 0.20, -0.96 + haulR * 0.26).normalize();
 
     aimBoneShortestArc('LeftArm', 'LeftForeArm', vArmL);
     aimBoneShortestArc('LeftForeArm', 'LeftHand', vForeL);
@@ -1829,11 +1821,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     rightRope.mesh.visible = riderVisible;
 
     if (riderVisible) {
-      // Weld riderRoot DIRECTLY onto segment[2]'s exact 3D armor ring surface (same wave, pulse, slither, slope & roll!)
-      // Guarantees ZERO floating above armor and ZERO sinking into armor on hills, jumps, Drift & Surge!
-      const flankAmt = riderAnim.dir * Math.min(1.05, riderAnim.at);
-      const flankRad = flankAmt * (15.0 * Math.PI / 180.0)
-                     + state.bank * (1.0 - Math.min(1, riderAnim.at) * 0.85) * (5.0 * Math.PI / 180.0);
+      // Exact reference cF.flank = 32 deg cylindrical flank-hang on Drift & sharp turns!
+      const flankAmt = riderAnim.dir * Math.min(1.12, riderAnim.at);
+      const flankRad = flankAmt * (32.0 * Math.PI / 180.0)
+                     + state.bank * (1.0 - Math.min(1, riderAnim.at) * 0.85) * (8.0 * Math.PI / 180.0);
       const cosPhi = Math.cos(flankRad);
       const sinPhi = Math.sin(flankRad);
 
@@ -1850,7 +1841,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       rollQuat.setFromAxisAngle(zAxis, -flankRad);
       riderRoot.quaternion.copy(seg2Quat).multiply(rollQuat);
 
-      // 100% custom procedural skeletal animation with exact 2-bone leg IK
+      // Exact reference xF + hL procedural skeletal animation with 2-bone leg IK & asymmetric rein hauling!
       riderRoot.updateMatrixWorld(true);
       poseCustomRiderSkeleton(
         time,
@@ -1861,7 +1852,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         riderAnim.tuck,
         riderAnim.give,
         state.isAirborne,
-        state.speed
+        state.speed,
+        riderAnim.tug
       );
 
       // Pin lowest boot sole flush onto segment[2]'s exact armor surface (+0.02m -> zero clipping, zero floating!)
