@@ -2016,10 +2016,21 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     const i1 = (trHead - c) & TRAIL_MASK;
     const i2 = (trHead - c - 1) & TRAIL_MASK;
     const i3 = (trHead - c - 2) & TRAIL_MASK;
-    // Exact C1-continuous Catmull-Rom using live head as p0 when c === 0 (ZERO 1m neck kink!)
-    const p0x = c > 0 ? trX[(trHead - (c - 1)) & TRAIL_MASK] : state.x;
-    const p0y = c > 0 ? trY[(trHead - (c - 1)) & TRAIL_MASK] : state.surfaceY;
-    const p0z = c > 0 ? trZ[(trHead - (c - 1)) & TRAIL_MASK] : state.z;
+    // Exact unit-spaced C1-continuous Catmull-Rom (extrapolate p0 to exact 1.0m ahead of trHead when c === 0 -> ZERO 30-50Hz snout pulse!)
+    let p0x, p0y, p0z;
+    if (c > 0) {
+      const i0 = (trHead - (c - 1)) & TRAIL_MASK;
+      p0x = trX[i0]; p0y = trY[i0]; p0z = trZ[i0];
+    } else if (trAcc > 0.02) {
+      const invA = 1.0 / trAcc;
+      p0x = trX[i1] + (state.x - trX[i1]) * invA;
+      p0y = trY[i1] + (state.surfaceY - trY[i1]) * invA;
+      p0z = trZ[i1] + (state.z - trZ[i1]) * invA;
+    } else {
+      p0x = 2.0 * trX[i1] - trX[i2];
+      p0y = 2.0 * trY[i1] - trY[i2];
+      p0z = 2.0 * trZ[i1] - trZ[i2];
+    }
     const l2 = l * l;
     const l3 = l2 * l;
     const w0 = -0.5 * l + l2 - 0.5 * l3;

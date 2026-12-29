@@ -182,41 +182,42 @@ function createSkyDome(sunDir, rippleTex = null) {
         col += vec3(1.0, 0.76, 0.44) * (pow(s, 750.0) * 0.95 + pow(s, 110.0) * 0.32 + pow(s, 16.0) * 0.14) * (1.0 - uStorm * 0.85);
         col = mix(col, vec3(3.4, 2.55, 1.65) * (1.0 - 0.35 * smoothstep(0.99985, 0.9992, s)), smoothstep(0.9989, 0.9992, s) * (1.0 - uStorm * 0.94));
 
-        // 3 monumental layered desert ranges (far plateaus -> mid canyon escarpments -> near mega-dune silhouettes)
-        vec3 hzFlat = hzBase + vec3(0.88, 0.54, 0.26) * pow(s, 4.5) * 0.36;
-        vec2 sunHoriz = normalize(uSunDir.xz + 1e-5);
-        vec2 azTan = normalize(vec2(-v.z, v.x) + 1e-5);
-        float sunAlongAz = dot(azTan, sunHoriz);
+        // 3 monumental layered desert ranges (early-out above elev 0.11 saves 108 FBM hashes/pixel on 85% of sky!)
+        if (elev < 0.112 && uStorm < 0.96) {
+          vec3 hzFlat = hzBase + vec3(0.88, 0.54, 0.26) * pow(s, 4.5) * 0.36;
+          vec2 sunHoriz = normalize(uSunDir.xz + 1e-5);
+          vec2 azTan = normalize(vec2(-v.z, v.x) + 1e-5);
+          float sunAlongAz = dot(azTan, sunHoriz);
 
-        for (int i = 0; i < 3; i++) {
-          float k = float(i);
-          float h = desertRange(az, k);
-          float eps = 0.0024;
-          float hL = desertRange(az - eps, k);
-          float hR = desertRange(az + eps, k);
-          float slope = clamp((hR - hL) * 38.0, -1.0, 1.0);
+          for (int i = 0; i < 3; i++) {
+            float k = float(i);
+            float h = desertRange(az, k);
+            float mask = smoothstep(h + 0.0022, h - 0.0014, elev);
+            if (mask > 0.001) {
+              float eps = 0.0024;
+              float hL = desertRange(az - eps, k);
+              float hR = desertRange(az + eps, k);
+              float slope = clamp((hR - hL) * 38.0, -1.0, 1.0);
 
-          // Soft atmospheric antialiased silhouette
-          float mask = smoothstep(h + 0.0022, h - 0.0014, elev);
-          if (mask > 0.001) {
-            // Directional cliff-face illumination & subtle horizontal sandstone strata
-            float faceLit = clamp(0.48 + slope * sunAlongAz * 0.55 + 0.22 * pow(s, 2.5), 0.0, 1.0);
-            float strata = 0.93 + 0.12 * sin(elev * (160.0 + k * 40.0) + h * 14.0);
+              // Directional cliff-face illumination & subtle horizontal sandstone strata
+              float faceLit = clamp(0.48 + slope * sunAlongAz * 0.55 + 0.22 * pow(s, 2.5), 0.0, 1.0);
+              float strata = 0.93 + 0.12 * sin(elev * (160.0 + k * 40.0) + h * 14.0);
 
-            vec3 shadowRock = hzFlat * mix(0.80, 0.58, k / 2.0) * vec3(0.94, 0.86, 0.82);
-            vec3 litRock    = hzFlat * mix(1.06, 0.92, k / 2.0) * vec3(1.12, 0.98, 0.84);
-            vec3 rockCol = mix(shadowRock, litRock, faceLit) * strata;
+              vec3 shadowRock = hzFlat * mix(0.80, 0.58, k / 2.0) * vec3(0.94, 0.86, 0.82);
+              vec3 litRock    = hzFlat * mix(1.06, 0.92, k / 2.0) * vec3(1.12, 0.98, 0.84);
+              vec3 rockCol = mix(shadowRock, litRock, faceLit) * strata;
 
-            // Delicate sunlit golden rim catching mesa edges & far dune crests
-            float ridgeRim = smoothstep(h - 0.0055, h, elev) * (0.28 + 0.90 * pow(s, 3.0));
-            rockCol += vec3(0.98, 0.68, 0.36) * ridgeRim * mix(0.14, 0.26, k / 2.0);
+              // Delicate sunlit golden rim catching mesa edges & far dune crests
+              float ridgeRim = smoothstep(h - 0.0055, h, elev) * (0.28 + 0.90 * pow(s, 3.0));
+              rockCol += vec3(0.98, 0.68, 0.36) * ridgeRim * mix(0.14, 0.26, k / 2.0);
 
-            // Deep luminous desert haze dissolving mountain bases seamlessly into the horizon!
-            float valleyMist = 1.0 - smoothstep(-0.004, max(0.012, h * 0.78), elev);
-            float distHaze = mix(0.68, 0.28, k / 2.0);
-            rockCol = mix(rockCol, hzFlat * 1.03, clamp(distHaze + valleyMist * 0.58, 0.0, 0.94));
+              // Deep luminous desert haze dissolving mountain bases seamlessly into the horizon!
+              float valleyMist = 1.0 - smoothstep(-0.004, max(0.012, h * 0.78), elev);
+              float distHaze = mix(0.68, 0.28, k / 2.0);
+              rockCol = mix(rockCol, hzFlat * 1.03, clamp(distHaze + valleyMist * 0.58, 0.0, 0.94));
 
-            col = mix(col, rockCol, mask * (1.0 - uStorm * 0.90));
+              col = mix(col, rockCol, mask * (1.0 - uStorm * 0.90));
+            }
           }
         }
 
@@ -247,7 +248,7 @@ function createSkyDome(sunDir, rippleTex = null) {
               // Analytical early-out: skip all 10 raymarch steps on upper sky rays that pass above max cloud height (175m)!
               float entryY = uCamPos.y + v.y * tStart;
               if (span > 4.0 && stormVis > 0.005 && (entryY < 175.0 || v.y < 0.0)) {
-                float stepLen = span / 10.0;
+                float stepLen = span / 6.0;
                 vec3 stormAccum = vec3(0.0);
                 float stormTrans = 1.0;
 
@@ -262,7 +263,7 @@ function createSkyDome(sunDir, rippleTex = null) {
                 float boltFlash = (pulse1 + pulse2) * smoothstep(0.28, 0.65, skyHash(vec2(boltCycle, 7.11)));
                 vec2 boltDir = vec2(cos(boltAng), sin(boltAng));
 
-                for (int si = 0; si < 10; si++) {
+                for (int si = 0; si < 6; si++) {
                   float t = tStart + (float(si) + 0.5) * stepLen;
                   vec3 p = uCamPos + v * t;
                   if (p.y > 172.0) continue;

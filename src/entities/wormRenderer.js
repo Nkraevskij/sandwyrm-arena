@@ -290,55 +290,55 @@ const WORM_FRAG = /* glsl */ `
     float nearf = exp(-d * 0.0105);
 
     // 100% CONTINUOUS, INTEGER-PERIOD UVs around 360° circumference (ZERO longitudinal seam & ZERO mipmap blur!)
-    vec4 tCoarse = texture2D(uN, vec2(a * 5.0, s * 0.092));
-    vec4 tMed    = texture2D(uN, vec2(a * 12.0, s * 0.235) + vec2(0.31, 0.17));
+    vec4 tCoarse = texture2D(uN, vec2(a * 4.0, s * 0.085));
+    vec4 tMed    = texture2D(uN, vec2(a * 10.0, s * 0.22) + vec2(0.31, 0.17));
     float n1a = tCoarse.a;
     float n2a = tMed.a;
 
-    // 1) Analytic wavy overlapping ring groove + sun-worn beveled leading edge (0 extra texture taps!)
-    float fWavy = clamp(f + (n2a - 0.5) * 0.042, 0.0, 1.0);
-    float groove = smoothstep(0.0, 0.092, fWavy) * smoothstep(1.0, 0.915, fWavy);
-    float dGrooveDs = (smoothstep(0.0, 0.11, fWavy) * (1.0 - smoothstep(0.11, 0.24, fWavy)) * 1.25
-                     - smoothstep(0.84, 0.98, fWavy) * 1.55);
+    // 1) Analytic weathered overlapping chitin-plate ridge & dark shadowed seam (0 extra texture taps!)
+    float fWavy = clamp(f + (n2a - 0.5) * 0.028, 0.0, 1.0);
+    float groove = smoothstep(0.0, 0.085, fWavy) * smoothstep(1.0, 0.915, fWavy);
+    float dGrooveDs = (smoothstep(0.0, 0.10, fWavy) * (1.0 - smoothstep(0.10, 0.22, fWavy)) * 1.15
+                     - smoothstep(0.84, 0.98, fWavy) * 1.45);
 
-    // 2) Pre-baked organic Voronoi cellular armor plates (B channel) + baked per-pixel tangent normal gradients (RG channels)!
-    float plateCell = smoothstep(0.04, 0.52, tCoarse.b);
-    float subCell   = smoothstep(0.06, 0.55, tMed.b);
-    float browBoost = 1.0 + 0.26 * (1.0 - smoothstep(0.0, R * 2.5, s));
+    // 2) Weathered dry-stone & fibrous ancient chitin normal relief (subtle, realistic — ZERO bubbly cobblestone!)
+    float plateCell = smoothstep(0.02, 0.46, tCoarse.b);
+    float subCell   = smoothstep(0.04, 0.50, tMed.b);
+    float browBoost = 1.0 + 0.18 * (1.0 - smoothstep(0.0, R * 2.5, s));
 
-    vec2 gCoarse = (tCoarse.rg * 2.0 - 1.0) * 0.88;
-    vec2 gMed    = (tMed.rg * 2.0 - 1.0) * 0.54 * nearf;
+    vec2 gCoarse = (tCoarse.rg * 2.0 - 1.0) * 0.52;
+    vec2 gMed    = (tMed.rg * 2.0 - 1.0) * 0.34 * nearf;
     float dhda = (gCoarse.x + gMed.x) * browBoost;
-    float dhds = (gCoarse.y + gMed.y) * browBoost + dGrooveDs * 0.52;
+    float dhds = (gCoarse.y + gMed.y) * browBoost + dGrooveDs * 0.58;
 
     vec3 baseN = normalize(vNn);
     vec3 T = normalize(vTan);
     vec3 B = normalize(vBitan);
-    float reliefStrength = mix(0.88, 0.62, clamp(d / 180.0, 0.0, 1.0));
+    float reliefStrength = mix(0.56, 0.38, clamp(d / 180.0, 0.0, 1.0));
     vec3 n = normalize(baseN - (T * dhds + B * dhda) * reliefStrength);
 
-    // Rich ancient leviathan hide: dark volcanic crevices, weathered matte mineral-stone scales & dust settled in creases!
+    // Ancient weathered sandstone-chitin hide: broad dry matte plates, fine desert dust in plate joints!
     vec4 hSample = texture2D(uH, vW.xz / uTileSize);
     float terrainY = hSample.r;
     float horizonSh = mix(0.38, 1.0, hSample.a);
 
-    float crease = clamp((1.0 - plateCell) * 0.72 + (1.0 - subCell) * 0.36 * nearf, 0.0, 1.0);
-    float dust = smoothstep(0.38, 0.98, n.y * 0.76 + crease * 0.40 + n1a * 0.34 - 0.28) * (0.35 + 0.65 * n2a);
+    float crease = clamp((1.0 - plateCell) * 0.55 + (1.0 - subCell) * 0.28 * nearf + (1.0 - groove) * 0.65, 0.0, 1.0);
+    float dust = smoothstep(0.34, 0.96, n.y * 0.72 + crease * 0.45 + n1a * 0.34 - 0.24) * (0.38 + 0.62 * n2a);
 
-    vec3 darkHide = vec3(0.045, 0.026, 0.019) * mix(vec3(1.0), vSkin, 0.65);
-    vec3 midHide  = vec3(0.155, 0.088, 0.052) * vSkin;
-    vec3 wornDome = vec3(0.245, 0.146, 0.088) * vSkin;
-    vec3 alb = mix(darkHide, midHide, clamp(n1a * 0.45 + plateCell * 0.35 + n2a * 0.20, 0.0, 1.0));
-    float wornEdge = smoothstep(0.08, 0.22, f) * (1.0 - smoothstep(0.26, 0.58, f)) * (0.4 + 0.6 * plateCell);
-    alb = mix(alb, wornDome, wornEdge * 0.24 + plateCell * subCell * 0.10 * nearf);
-    alb = mix(alb, vec3(0.415, 0.212, 0.100), dust * (0.22 + 0.20 * crease));
+    vec3 darkHide = vec3(0.052, 0.032, 0.022) * mix(vec3(1.0), vSkin, 0.68);
+    vec3 midHide  = vec3(0.158, 0.094, 0.058) * vSkin;
+    vec3 wornDome = vec3(0.228, 0.144, 0.092) * vSkin;
+    vec3 alb = mix(darkHide, midHide, clamp(n1a * 0.48 + plateCell * 0.28 + n2a * 0.24, 0.0, 1.0));
+    float wornEdge = smoothstep(0.08, 0.22, f) * (1.0 - smoothstep(0.28, 0.62, f));
+    alb = mix(alb, wornDome, wornEdge * 0.22 + n2a * 0.08 * nearf);
+    alb = mix(alb, vec3(0.435, 0.235, 0.115), dust * (0.28 + 0.24 * crease));
 
     // Sand clings where the leviathan plows through dunes!
     float low = smoothstep(3.2, 0.2, vW.y - terrainY);
-    alb = mix(alb, vec3(0.40, 0.185, 0.082), low * (0.24 + 0.48 * n2a));
-    alb *= mix(0.13, 1.0, groove)
-         * mix(0.66, 1.03, plateCell)
-         * mix(1.0, mix(0.84, 1.03, subCell), nearf * 0.68);
+    alb = mix(alb, vec3(0.40, 0.185, 0.082), low * (0.26 + 0.48 * n2a));
+    alb *= mix(0.18, 1.0, groove)
+         * mix(0.84, 1.02, plateCell)
+         * mix(1.0, mix(0.92, 1.02, subCell), nearf * 0.55);
 
     // Ground-contact shadow darkening + real rider boot/hook contact AO!
     float rest = smoothstep(1.5, 0.0, vW.y - terrainY);
@@ -478,10 +478,11 @@ function createSmoothWormNoiseTexture() {
     };
   };
 
-  const vorCoarse = makePeriodicVoronoi(10); // Irregular coarse elephant/reptilian armor plates
-  const vorMed = makePeriodicVoronoi(20);    // Irregular medium dermal scales
+  const vorCoarse = makePeriodicVoronoi(7);  // Broad ancient weathered rock-plate fractures
+  const vorMed = makePeriodicVoronoi(14);    // Subtle secondary weathered cracks
 
-  // Pre-bake heightfield & analytical tangent-space normal map ONCE on CPU into fast RGBA8 (9x faster GPU sampling!)
+  // Pre-bake weathered desert stone/leather heightfield & gentle analytical normal map into RGBA8:
+  // Prioritizes fine longitudinal chitin grain & dry weathered sandstone over bubbly cobblestone!
   const hField = new Float32Array(N * N);
   const cellField = new Float32Array(N * N);
   const fbmField = new Float32Array(N * N);
@@ -490,16 +491,19 @@ function createSmoothWormNoiseTexture() {
     for (let ix = 0; ix < N; ix++) {
       const u = ix / N;
       const fbm = clamp01(0.5 + 0.36 * (n4(u, v) * 0.48 + n8(u, v) * 0.27 + n16(u, v) * 0.14 + n32(u, v) * 0.07 + n64(u, v) * 0.04));
-      const grain = clamp01(0.5 + 0.42 * (n16(u, v) * 0.35 + n32(u, v) * 0.40 + n64(u, v) * 0.25));
-      const wu = (u + n8(u, v) * 0.024 + 1.0) % 1.0;
-      const wv = (v + n8(v, u) * 0.024 + 1.0) % 1.0;
+      // Fine longitudinal chitin fibers stretched along spine (v) + dry micro-pitted desert stone grain
+      const fibers = clamp01(0.5 + 0.38 * (n32(u, v * 0.25) * 0.58 + n64(u, v * 0.5) * 0.42));
+      const grain = clamp01(0.5 + 0.40 * (n16(u, v) * 0.30 + n32(u, v) * 0.40 + n64(u, v) * 0.30));
+      const wu = (u + n8(u, v) * 0.020 + 1.0) % 1.0;
+      const wv = (v + n8(v, u) * 0.020 + 1.0) % 1.0;
       const vR = vorCoarse(wu, wv);
       const vG = vorMed(wu, wv);
-      const cell = smoothstep(0.02, 0.44, vR) * 0.72 + smoothstep(0.04, 0.48, vG) * 0.28;
+      // Shallow flat-topped weathered cracks (smoothstep 0.0..0.16) -> looks like dry cracked stone/hide, NOT puffy bubbles!
+      const cell = smoothstep(0.0, 0.16, vR) * 0.72 + smoothstep(0.0, 0.18, vG) * 0.28;
       const idx = iy * N + ix;
       cellField[idx] = cell;
       fbmField[idx] = fbm;
-      hField[idx] = cell * 0.62 + fbm * 0.24 + grain * 0.14;
+      hField[idx] = cell * 0.26 + fibers * 0.36 + fbm * 0.24 + grain * 0.14;
     }
   }
 
@@ -508,8 +512,8 @@ function createSmoothWormNoiseTexture() {
   for (let iy = 0; iy < N; iy++) {
     for (let ix = 0; ix < N; ix++) {
       const idx = iy * N + ix;
-      const du = (sampleH(ix + 1, iy) - sampleH(ix - 1, iy)) * 3.8;
-      const dv = (sampleH(ix, iy + 1) - sampleH(ix, iy - 1)) * 3.8;
+      const du = (sampleH(ix + 1, iy) - sampleH(ix - 1, iy)) * 1.95;
+      const dv = (sampleH(ix, iy + 1) - sampleH(ix, iy - 1)) * 1.95;
       const o = idx * 4;
       data[o]     = Math.round(clamp01(0.5 + du) * 255);
       data[o + 1] = Math.round(clamp01(0.5 + dv) * 255);

@@ -61,6 +61,7 @@ export function createDesertSandParticles(scene, terrain) {
     uniforms,
     vertexShader: /* glsl */ `
       uniform vec3 uSunDir;
+      uniform sampler2D uHeightTex;
       attribute vec4 aP; // xyz = world pos, w = radius/width
       attribute vec4 aC; // x = alpha, y = rot/seed, z = tileId + pull(fract), w = kind (0=puff, 0.15=dense sheet, 1=grain, 2=spark)
       attribute vec4 aV; // xyz = relative velocity, w = normalized age (0..1)
@@ -70,6 +71,9 @@ export function createDesertSandParticles(scene, terrain) {
       varying vec3 vL;
       varying float vZ;
       varying float vAge;
+      varying vec2 vTerrainInfo; // x = terrainH, y = duneSh (computed ONCE per vertex instead of per pixel!)
+
+      const float DESERT_L = ${DESERT_L.toFixed(1)};
 
       void main() {
         vec4 c = viewMatrix * vec4(aP.xyz, 1.0);
@@ -77,6 +81,8 @@ export function createDesertSandParticles(scene, terrain) {
         vC = aC;
         vAge = aV.w;
         vL = vec3(0.0, 0.5, 0.86);
+        vec4 hTexV = texture2D(uHeightTex, aP.xz / DESERT_L);
+        vTerrainInfo = vec2(hTexV.r, mix(0.34, 1.0, hTexV.a));
 
         vec3 fly = (viewMatrix * vec4(aV.xyz, 0.0)).xyz;
         if (aC.w > 0.5) {
@@ -132,6 +138,7 @@ export function createDesertSandParticles(scene, terrain) {
       varying vec3 vL;
       varying float vZ;
       varying float vAge;
+      varying vec2 vTerrainInfo;
 
       const float DESERT_L = ${DESERT_L.toFixed(1)};
 
@@ -154,9 +161,8 @@ export function createDesertSandParticles(scene, terrain) {
         vec3 vDir = normalize(vW - uCamPos);
         float toSun = max(dot(vDir, uSunDir), 0.0);
         float fs = pow(toSun, 3.0);
-        vec4 hTex = texture2D(uHeightTex, vW.xz / DESERT_L);
-        float terrainH = hTex.r;
-        float duneSh = mix(0.34, 1.0, hTex.a);
+        float terrainH = vTerrainInfo.x;
+        float duneSh = vTerrainInfo.y;
 
         // ---- Fine Natural Desert Sand Grit & Rare Sunlit Quartz Glints ----
         if (vC.w > 0.5) {

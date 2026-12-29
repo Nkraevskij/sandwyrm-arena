@@ -364,9 +364,20 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     const i1 = (tr.head - k1) & BOT_TRAIL_MASK;
     const i2 = (tr.head - k2) & BOT_TRAIL_MASK;
     const i3 = (tr.head - k3) & BOT_TRAIL_MASK;
-    const p0x = k > 0 ? tr.x[(tr.head - (k - 1)) & BOT_TRAIL_MASK] : tr.curX;
-    const p0y = k > 0 ? tr.y[(tr.head - (k - 1)) & BOT_TRAIL_MASK] : tr.curY;
-    const p0z = k > 0 ? tr.z[(tr.head - (k - 1)) & BOT_TRAIL_MASK] : tr.curZ;
+    let p0x, p0y, p0z;
+    if (k > 0) {
+      const i0 = (tr.head - (k - 1)) & BOT_TRAIL_MASK;
+      p0x = tr.x[i0]; p0y = tr.y[i0]; p0z = tr.z[i0];
+    } else if (tr.acc > 0.02) {
+      const invA = 1.0 / tr.acc;
+      p0x = tr.x[i1] + (tr.curX - tr.x[i1]) * invA;
+      p0y = tr.y[i1] + (tr.curY - tr.y[i1]) * invA;
+      p0z = tr.z[i1] + (tr.curZ - tr.z[i1]) * invA;
+    } else {
+      p0x = 2.0 * tr.x[i1] - tr.x[i2];
+      p0y = 2.0 * tr.y[i1] - tr.y[i2];
+      p0z = 2.0 * tr.z[i1] - tr.z[i2];
+    }
     const f2 = f * f;
     const f3 = f2 * f;
     const c0 = -0.5 * f3 + f2 - 0.5 * f;
@@ -1012,7 +1023,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
           desiredDiff = normalizeAngle(desiredDiff + weave);
         }
 
-        bot.wantSteer = Math.max(-1, Math.min(1, desiredDiff * 2.05));
+        const nextSteer = Math.max(-1, Math.min(1, desiredDiff * 2.05));
+        bot.wantSteer += (nextSteer - bot.wantSteer) * (avoiding ? 0.85 : 0.62);
         bot.wantDrift = wantCutDrift || Math.abs(desiredDiff) > 0.62;
         bot.wantSurge = wantSurge && bot.surgeEnergy > 0.26 && bot.length > 82;
         // Bots organically Dive both defensively (boxed in!) AND occasionally for desert ambush maneuvers
