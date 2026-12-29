@@ -110,23 +110,6 @@ const CinematicGradeShader = {
         col = max(texture2D(tDiffuse, baseUv).rgb, vec3(0.0));
       }
 
-      // Subtle out-of-focus sand grit specks on the lens during Drift / Dive / Breach
-      if (uGrit > 0.02) {
-        vec2 gUv = vUv * vec2(8.0, 5.0);
-        vec2 gid = floor(gUv);
-        float age = fract(uTime * 0.55 + grainHash(gid + 3.1) * 9.0);
-        vec2 ii = gid + floor(uTime * 0.55 + grainHash(gid + 3.1) * 9.0) * 17.0;
-        if (grainHash(ii) < uGrit * 0.34) {
-          vec2 o = vec2(grainHash(ii + 1.7), grainHash(ii + 4.1)) * 0.5 + 0.25;
-          o.y -= age * 0.14;
-          float q = length(fract(gUv) - o);
-          float rad = (0.05 + 0.10 * grainHash(ii + 9.2)) * (1.0 - age * 0.35);
-          float f0 = smoothstep(0.0, 0.06, age) * smoothstep(1.0, 0.65, age);
-          float spk = smoothstep(rad * 1.5, rad * 0.3, q) * f0 * 0.55;
-          col = mix(col, vec3(0.085, 0.032, 0.011), spk);
-        }
-      }
-
       // Cinema vignette -> ACES filmic tone map -> umber/gold split -> sRGB gamma -> exact rN film print!
       col *= 1.0 - smoothstep(0.12, 0.95, r2) * (uVignetteStrength + uSurgeFactor * 0.14);
       col = acesFilm(col * 0.90);

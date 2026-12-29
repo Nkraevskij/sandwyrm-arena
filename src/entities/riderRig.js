@@ -165,14 +165,15 @@ const BASE_POSE = {
   nod: -0.2,
   bank: 0,
   spin: 0,
-  hand: [-0.38, 0.94, 0.37],
-  blade: [0, 1, 0],
-  other: [0.39, 0.92, 0.41],
-  blade2: [0, 1, 0],
-  elbow: [-0.6, -0.7, -0.4],
-  elbow2: [0.6, -0.7, -0.4],
+  // Natural braced forward-pulling rein stance: fists at lower chest/ribcage pulling taut cables from brow hooks!
+  hand: [-0.34, 0.72, 0.54],
+  blade: [0, -0.18, 1],
+  other: [0.34, 0.71, 0.55],
+  blade2: [0, -0.18, 1],
+  elbow: [-0.44, -0.78, -0.42],
+  elbow2: [0.44, -0.78, -0.42],
   firm: 1,
-  grip: 1,
+  grip: 0.78,
   splay: 0.8,
   left: [0.42, 0, 0.23, 0.45, 0, 0],
   right: [-0.43, 0, -0.23, -0.6, 0, 0],
@@ -680,11 +681,12 @@ export function computeRiderPose(
   }
 
   iZ(S, puppet);
-  S.grip = 1 - re;
+  // Keep wrists firmly aligned straight along forearms (0.82 -> zero upward "hands-up" wrist bend!)
+  S.grip = 0.82 * (1 - re) + 0.55 * re;
 
   const ce = tmpV().set(0.62 * m, 0.7, 0.35).applyQuaternion(eB(S));
-  CX(S.hand, m < 0 && ie ? ie : lineR, m > 0 ? re : 0, ce, S.grip, S.blade);
-  CX(S.other, m > 0 && ie ? ie : lineL, m > 0 ? 0 : re, ce, S.grip, S.blade2);
+  CX(S.hand, m < 0 && ie ? ie : lineR, m > 0 ? re : 0, ce, 0.08 * (1 - re), S.blade);
+  CX(S.other, m > 0 && ie ? ie : lineL, m > 0 ? 0 : re, ce, 0.08 * (1 - re), S.blade2);
 
   S.wound.round = spinRad;
   S.wound.belt = re;
@@ -697,7 +699,7 @@ export function computeRiderPose(
 }
 
 // ---------- Exact 1-to-1 Puppet IK Class (lB) ----------
-const rB = 0.8;
+const rB = 0.28;
 const iB = [0.86, 0.96];
 const aB = 0.6;
 
@@ -813,15 +815,15 @@ export class ReferenceRiderPuppet {
       this.flat[idx].premultiply(new THREE.Quaternion().setFromAxisAngle(AXIS_Y, -Math.atan2(toeDir.x, toeDir.z)));
     });
 
-    // Precompute natural closed-fist finger grip quaternions so both hands firmly grip the maker-hooks!
+    // Precompute tight closed-fist finger grip quaternions so both hands firmly wrap around the ropes!
     this.fingerCurls = [];
     const fingerSpecs = [
-      { re: /^(Left|Right)Hand(Index|Middle|Ring|Pinky)1$/i, rx: 0.85 },
-      { re: /^(Left|Right)Hand(Index|Middle|Ring|Pinky)2$/i, rx: 1.05 },
-      { re: /^(Left|Right)Hand(Index|Middle|Ring|Pinky)3$/i, rx: 0.72 },
-      { re: /^(Left|Right)HandThumb1$/i, rx: 0.38, rz: 0.35 },
-      { re: /^(Left|Right)HandThumb2$/i, rx: 0.52 },
-      { re: /^(Left|Right)HandThumb3$/i, rx: 0.45 },
+      { re: /^(Left|Right)Hand(Index|Middle|Ring|Pinky)1$/i, rx: 1.15 },
+      { re: /^(Left|Right)Hand(Index|Middle|Ring|Pinky)2$/i, rx: 1.35 },
+      { re: /^(Left|Right)Hand(Index|Middle|Ring|Pinky)3$/i, rx: 0.95 },
+      { re: /^(Left|Right)HandThumb1$/i, rx: 0.55, rz: 0.45 },
+      { re: /^(Left|Right)HandThumb2$/i, rx: 0.75 },
+      { re: /^(Left|Right)HandThumb3$/i, rx: 0.65 },
     ];
     for (const p of this.bonePairs) {
       const clean = p.puppetBone.name.replace(/^mixamorig:?/i, '');

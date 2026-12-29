@@ -2283,16 +2283,22 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       ropeArmorClear.armorTopR = wormClearR(baseRadius, midS, 0.0) + 0.06;
       ropeArmorClear.armorSideR = wormSurfaceR(baseRadius, midS) + 0.05;
 
-      if (riderBones.LeftHand) {
+      // Weld each rope DIRECTLY into the center of each curled closed fist (palm midpoint between Middle1 & Middle2 -> ZERO gap!)
+      leftHandHook.visible = false;
+      rightHandHook.visible = false;
+
+      if (riderBones.LeftHandMiddle1) {
+        riderBones.LeftHandMiddle1.getWorldPosition(tmpHandW);
+        if (riderBones.LeftHandMiddle2) {
+          riderBones.LeftHandMiddle2.getWorldPosition(tmpPrev);
+          tmpHandW.lerp(tmpPrev, 0.35);
+        }
+      } else if (riderBones.LeftHand) {
         riderBones.LeftHand.getWorldPosition(tmpHandW);
       } else {
         leftHandAnchor.getWorldPosition(tmpHandW);
       }
-      leftHandHook.position.copy(tmpHandW);
-      leftHandHook.lookAt(tmpPinLeftW);
-      leftHandHook.rotateX(Math.PI * 0.5);
-      tmpHookTip.subVectors(tmpPinLeftW, tmpHandW).normalize().multiplyScalar(0.52).add(tmpHandW);
-      leftRope.updateRope(tmpPinLeftW, tmpHookTip, {
+      leftRope.updateRope(tmpPinLeftW, tmpHandW, {
         sagDepth: leftSag,
         time,
         speedNorm,
@@ -2305,16 +2311,18 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         cameraPos: lastCameraPos,
       });
 
-      if (riderBones.RightHand) {
+      if (riderBones.RightHandMiddle1) {
+        riderBones.RightHandMiddle1.getWorldPosition(tmpHandW);
+        if (riderBones.RightHandMiddle2) {
+          riderBones.RightHandMiddle2.getWorldPosition(tmpPrev);
+          tmpHandW.lerp(tmpPrev, 0.35);
+        }
+      } else if (riderBones.RightHand) {
         riderBones.RightHand.getWorldPosition(tmpHandW);
       } else {
         rightHandAnchor.getWorldPosition(tmpHandW);
       }
-      rightHandHook.position.copy(tmpHandW);
-      rightHandHook.lookAt(tmpPinRightW);
-      rightHandHook.rotateX(Math.PI * 0.5);
-      tmpHookTip.subVectors(tmpPinRightW, tmpHandW).normalize().multiplyScalar(0.52).add(tmpHandW);
-      rightRope.updateRope(tmpPinRightW, tmpHookTip, {
+      rightRope.updateRope(tmpPinRightW, tmpHandW, {
         sagDepth: rightSag,
         time,
         speedNorm,
