@@ -2376,13 +2376,13 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           }
         }
 
-        // 2) Solid lateral flank slide-off when circling parallel into own side (prevents texture-in-texture merging!)
+        // 2) Smooth lateral flank deflection when circling parallel into own side (NEVER pushes backward into a kink!)
         const minSep = segR + baseRadius * 1.04;
         const dxH = state.x - tmpPos.x;
         const dzH = state.z - tmpPos.z;
         const distH = Math.hypot(dxH, dzH);
         const dyH = Math.abs(state.surfaceY - tmpPos.y);
-        if (distH < minSep && dyH < baseRadius * 1.25 && (cosCross >= 0.55 || state.liftTime > 0.90)) {
+        if (distH < minSep && dyH < baseRadius * 1.25 && cosCross >= 0.65) {
           const pen = minSep - distH;
           if (pen > maxPen) {
             maxPen = pen;
@@ -2390,7 +2390,6 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
               penNx = dxH / distH;
               penNz = dzH / distH;
             } else {
-              // Fallback outward right normal
               penNx = Math.cos(state.heading);
               penNz = Math.sin(state.heading);
             }
@@ -2399,26 +2398,26 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       }
 
       if (bestFound && minGap < maxCheckGap) {
-        const crossMask = 1.0 - sstep(0.56, 0.84, bestCrossCos);
+        const crossMask = 1.0 - sstep(0.65, 0.88, bestCrossCos);
         if (crossMask > 0.05) {
           const gFrac = Math.max(0, Math.min(1, minGap / maxCheckGap));
           const gSmooth = gFrac * gFrac * (3 - 2 * gFrac);
-          const holdFade = 1.0 - sstep(0.95, 1.45, state.liftTime);
-          targetLift = 1.75 * baseRadius * (1.0 - gSmooth) * crossMask * holdFade;
+          targetLift = 1.90 * baseRadius * (1.0 - gSmooth) * crossMask;
         }
       }
 
-      if (maxPen > 0.01 && targetLift < baseRadius * 0.65) {
-        const stepPush = Math.min(maxPen * 0.85, 34.0 * dt);
-        pushX = penNx * stepPush;
-        pushZ = penNz * stepPush;
-        // Gently nudge heading away from the penetrated flank so the worm spirals smoothly outside its own coil!
-        const intoWall = -(fwdX * penNx + fwdZ * penNz);
-        if (intoWall > 0.02) {
-          const crossSide = fwdX * penNz - fwdZ * penNx;
-          const steerSign = crossSide >= 0 ? -1 : 1;
-          state.heading = wrapA(state.heading + steerSign * intoWall * 1.65 * dt);
-        }
+      if (maxPen > 0.01 && targetLift < baseRadius * 0.55) {
+        // Strictly perpendicular lateral nudge capped to <= 26% of forward speed -> mathematically IMPOSSIBLE to kink/fold!
+        const rX = Math.cos(state.heading);
+        const rZ = Math.sin(state.heading);
+        const latProj = penNx * rX + penNz * rZ;
+        const latSign = latProj >= 0 ? 1 : -1;
+        const stepPush = Math.min(maxPen * 0.35, state.speed * 0.26 * dt);
+        pushX = rX * latSign * stepPush;
+        pushZ = rZ * latSign * stepPush;
+        // Smoothly curve heading outward around own coil
+        const intoWall = Math.max(0.18, -(fwdX * penNx + fwdZ * penNz));
+        state.heading = wrapA(state.heading + latSign * intoWall * 2.1 * dt);
       }
     }
     if (targetLift > 0.4) {

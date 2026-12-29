@@ -1107,10 +1107,13 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
             botTargetLift = 1.75 * bot.radius * (1.0 - gSmooth) * crossMask * holdFade;
           }
         }
-        if (maxPen > 0.01 && botTargetLift < bot.radius * 0.65) {
-          const stepPush = Math.min(maxPen * 0.85, 32.0 * dt);
-          botPushX = penNx * stepPush;
-          botPushZ = penNz * stepPush;
+        if (maxPen > 0.01 && botTargetLift < bot.radius * 0.55) {
+          const rX = Math.cos(bot.heading);
+          const rZ = Math.sin(bot.heading);
+          const latSign = (penNx * rX + penNz * rZ) >= 0 ? 1 : -1;
+          const stepPush = Math.min(maxPen * 0.35, bot.speed * 0.25 * dt);
+          botPushX = rX * latSign * stepPush;
+          botPushZ = rZ * latSign * stepPush;
         }
       }
       if (botTargetLift > 0.4) {
