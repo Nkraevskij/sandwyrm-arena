@@ -179,9 +179,9 @@ const BASE_POSE = {
   right: [-0.43, 0, -0.23, -0.6, 0, 0],
 };
 
-const vY = { back: 0.58, down: 0.26 };
-const yY = { back: 0.62, down: 0.28 };
-const bY = [-0.58, -0.82, -0.78];
+const vY = { back: 0.44, down: 0.20 };
+const yY = { back: 0.48, down: 0.22 };
+const bY = [-0.60, -0.78, -0.68];
 const xY = 0.28;
 const SY = 0.16;
 const CY = [0, 1, 2].map((i) => ((i ? 1 : -1) * BASE_POSE.hand[i] + BASE_POSE.other[i]) * 0.5);
@@ -378,9 +378,9 @@ const xX = (x, z, R, slope) => -(x * x) / (2 * R) + z * slope;
 
 function SX(handArr, lineTarget, extend, pull, w, backAmt, downAmt) {
   const dir = tmpV().copy(lineTarget).sub(tmpVFrom(handArr)).normalize();
-  handArr[0] = handArr[0] - Math.sign(w) * (0.12 * pull + 0.2 * extend) + dir.x * fY * extend;
+  handArr[0] = handArr[0] - Math.sign(w) * (0.14 * pull + 0.10 * extend) + dir.x * fY * extend;
   handArr[1] = handArr[1] - downAmt * pull + dir.y * fY * extend;
-  handArr[2] = handArr[2] - backAmt * pull + dir.z * fY * extend;
+  handArr[2] = Math.max(0.06, handArr[2] - backAmt * pull + dir.z * fY * extend);
 }
 
 function CX(handArr, targetVec, wrapK, wrapDir, gripK, outArr) {
@@ -583,35 +583,33 @@ export function computeRiderPose(
     lineR.toArray(S.haul.to);
     lineL.toArray(S.haul2.to);
   } else if (D > 0.04 && O > 0.05) {
-    // Align the extended guiding arm cleanly forward along its cable while the pulling arm hauls hard back!
-    S.haul.k = clamp(E * 0.36 * O, 0, 0.42);
-    S.haul2.k = clamp(T * 0.36 * O, 0, 0.42);
+    // Gently align extended guiding arm forward along its cable without pulling across chest!
+    S.haul.k = clamp(E * 0.24 * O, 0, 0.28);
+    S.haul2.k = clamp(T * 0.24 * O, 0, 0.28);
     lineR.toArray(S.haul.to);
     lineL.toArray(S.haul2.to);
   }
 
-  // Heavy physical tug-of-war counterweight haul on normal turns:
-  // - Rider drops hips low & leans torso visibly BACKWARD against the giant leviathan's pull
-  // - Scapular shoulder retraction (S.shoulderPull) pulls the hauling shoulder back while guiding shoulder reaches forward
-  // - Entry yank impulse (tugSpeed) + slow muscular heave-and-settle while holding a turn
-  // - Dynamic boot edge-bracing & intentional lead-look into the turn
-  const turnVel = clamp(tugSpeed * 0.16, -0.50, 0.50) * notDrift * O;
-  const shiftBounce = Math.min(0.09, Math.abs(turnVel) * 0.20);
+  // 100% Symmetric heavy counterweight cable haul for BOTH left (w < 0) and right (w > 0) turns!
+  // Cancels out the asymmetric surfer-stance rest twist/arch as turn builds so left turns NEVER over-twist +90°!
+  const turnVel = clamp(tugSpeed * 0.14, -0.40, 0.40) * notDrift * O;
+  const shiftBounce = Math.min(0.08, Math.abs(turnVel) * 0.18);
   const struggleWave = (Math.sin(t * 2.35) * 0.72 + Math.sin(t * 4.4 + 0.9) * 0.28) * Math.min(1, D) * O;
-  const liveHaul = 1.0 + struggleWave * 0.18 + Math.abs(turnVel) * 0.28;
+  const liveHaul = 1.0 + struggleWave * 0.16 + Math.abs(turnVel) * 0.22;
 
-  S.hip[0] -= 0.36 * w + turnVel * 0.12;
-  S.hip[1] -= 0.175 * D + shiftBounce + struggleWave * 0.026;
-  S.hip[2] -= 0.24 * D + struggleWave * 0.036;
-  S.turn[0] -= 0.40 * w + turnVel * 0.18;
-  S.turn[1] -= 0.34 * D + struggleWave * 0.060;
-  S.bank += 0.38 * w + turnVel * 0.15;
-  S.bend -= 0.20 * D - struggleWave * 0.055;
-  S.arch += 0.28 * w + SY * ee + struggleWave * 0.035 * Math.sign(w || 1);
-  S.twist += xY * ee - 0.68 * w - turnVel * 0.24;
-  S.nod += 0.22 * D;
-  S.lookYaw = -0.36 * w * O;
-  S.shoulderPull = clamp(w * 1.15 + turnVel * 0.45, -1.2, 1.2) * O;
+  S.hip[0] -= 0.34 * w + turnVel * 0.10;
+  S.hip[1] -= 0.165 * D + shiftBounce + struggleWave * 0.024;
+  S.hip[2] -= 0.20 * D + struggleWave * 0.030;
+  S.turn[0] -= 0.30 * w + turnVel * 0.12;
+  S.turn[1] -= 0.30 * D + struggleWave * 0.050;
+  S.bank += 0.34 * w + turnVel * 0.12;
+  S.bend -= 0.18 * D - struggleWave * 0.045;
+  // Blend rest arch/twist smoothly to neutral during turn so left & right turns are mirror-clean!
+  S.arch = S.arch * (1 - 0.65 * ee) + 0.24 * w + struggleWave * 0.03 * Math.sign(w || 1);
+  S.twist = S.twist * (1 - 0.72 * ee) - 0.38 * w - turnVel * 0.14;
+  S.nod += 0.20 * D;
+  S.lookYaw = -0.32 * w * O;
+  S.shoulderPull = clamp(w * 0.85 + turnVel * 0.30, -0.95, 0.95) * O;
 
   // Dynamic boot edge-brace & weight transfer during normal steering turns
   if (D > 0.01 && O > 0.05) {
@@ -1078,8 +1076,8 @@ export class ReferenceRiderPuppet {
         this.turn(
           rSh,
           tmpQ()
-            .setFromAxisAngle(axisUp, -shPull * 0.24)
-            .multiply(tmpQ().setFromAxisAngle(AXIS_Z, Math.max(0, shPull) * 0.10))
+            .setFromAxisAngle(axisUp, -shPull * 0.15)
+            .multiply(tmpQ().setFromAxisAngle(AXIS_Z, Math.max(0, shPull) * 0.08))
         );
       }
       if (lSh) {
@@ -1087,8 +1085,8 @@ export class ReferenceRiderPuppet {
         this.turn(
           lSh,
           tmpQ()
-            .setFromAxisAngle(axisUp, -shPull * 0.24)
-            .multiply(tmpQ().setFromAxisAngle(AXIS_Z, -Math.max(0, -shPull) * 0.10))
+            .setFromAxisAngle(axisUp, -shPull * 0.15)
+            .multiply(tmpQ().setFromAxisAngle(AXIS_Z, -Math.max(0, -shPull) * 0.08))
         );
       }
     }
