@@ -210,10 +210,37 @@ async function init() {
 
   const sandwyrm = createSandwyrm(scene, environment.dustTexture, assets, sandParticles);
   const botsSystem = createBotsSystem(scene, assets, environment.rockObstacles, arena, crystals, environment.dustTexture, sandParticles);
-  // Sculpt real 3D sunken sand craters & raised rims right around every worm's Dive entry & Breach exit hole!
+  // Track up to 4 live 3D sunken funnel craters (with smooth fade-out after the tail passes!)
+  const activePierceHoles = [];
   const stampPierceCrater = (hx, hz, r, isExit) => {
     terrain.stampCarve(hx, hz, r * (isExit ? 2.45 : 2.15), isExit ? 1.15 : 1.0, 0.0, 0, 0, r * 0.85);
+    // Update existing nearby hole or add a new 3D funnel crater
+    for (let i = 0; i < activePierceHoles.length; i++) {
+      const h = activePierceHoles[i];
+      if (Math.hypot(h.x - hx, h.z - hz) < r * 2.2) {
+        h.x = h.x * 0.6 + hx * 0.4;
+        h.z = h.z * 0.6 + hz * 0.4;
+        h.r = Math.max(h.r, r * (isExit ? 1.12 : 1.02));
+        h.s = Math.min(1.0, h.s + 0.35);
+        h.life = 1.35;
+        return;
+      }
+    }
+    if (activePierceHoles.length >= 4) activePierceHoles.shift();
+    activePierceHoles.push({ x: hx, z: hz, r: r * (isExit ? 1.12 : 1.02), s: 0.85, life: 1.35 });
   };
+  function stepPierceHoles(dt) {
+    for (let i = activePierceHoles.length - 1; i >= 0; i--) {
+      const h = activePierceHoles[i];
+      h.life -= dt;
+      if (h.life <= 0) {
+        activePierceHoles.splice(i, 1);
+      } else if (h.life < 0.75) {
+        h.s = Math.max(0, h.life / 0.75);
+      }
+    }
+    terrain.setPierceHoles(activePierceHoles);
+  }
   for (const b of botsSystem.bots) b._onPierceCb = stampPierceCrater;
   const sound = createSoundEngine();
   const chaseCamera = createChaseCamera(camera, terrain.getHeight, environment.rockObstacles);
@@ -577,6 +604,7 @@ async function init() {
       const previewBotDive = botsSystem.getDiveWaveNodes(camera.position, 2);
       for (let i = 0; i < Math.min(8, previewBotDive.length); i++) diveNodesBuf[4 + i] = previewBotDive[i];
       terrain.setDiveWave(diveNodesBuf);
+      stepPierceHoles(dt);
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, 0.00195, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, 0.00195, stormLevel);
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
@@ -693,6 +721,7 @@ async function init() {
       const botDive = botsSystem.getDiveWaveNodes(camera.position, 2);
       for (let i = 0; i < Math.min(8, botDive.length); i++) diveNodesBuf[4 + i] = botDive[i];
       terrain.setDiveWave(diveNodesBuf);
+      stepPierceHoles(dt);
       const camFog = chaseCamera.getMode() === 'close' ? 0.0038 : 0.0029;
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, camFog, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, camFog, stormLevel);

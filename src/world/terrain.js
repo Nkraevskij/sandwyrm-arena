@@ -594,6 +594,10 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     uDiveNodes: {
       value: Array.from({ length: 12 }, () => new THREE.Vector4(0, -1e5, 6, 0)),
     },
+    // Live 3D sunken funnel craters & raised sand rims right where worms pierce into/out of the dune!
+    uPierceHoles: {
+      value: Array.from({ length: 4 }, () => new THREE.Vector4(0, -1e5, 6, 0)),
+    },
   };
 
   const geometry = buildGeoClipmapGeometry();
@@ -610,6 +614,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
   uniform sampler2D uHeightTex;
   uniform sampler2D uCarveMap;
   uniform vec4 uDiveNodes[12];
+  uniform vec4 uPierceHoles[4];
   const float DESERT_L = ${DESERT_TILE.toFixed(1)};
   const float STORM_WALL = 558.0;
 
@@ -660,6 +665,42 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
       }
     }
     return vec4(maxH, maxGrad.x, maxGrad.y, clamp(mask, 0.0, 1.0));
+  }
+
+  // Real 3D sunken sand-funnel crater + raised rim bank right where a worm dives into or breaches out of a dune!
+  // Returns vec4(heightOffset, dh/dx, dh/dz, cavityDarkness)
+  vec4 evalPierceCraters(vec2 p) {
+    float hOut = 0.0;
+    vec2 gOut = vec2(0.0);
+    float darkOut = 0.0;
+    for (int i = 0; i < 4; i++) {
+      vec4 h = uPierceHoles[i];
+      if (h.w <= 0.01) continue;
+      vec2 d = p - h.xy;
+      float R = max(h.z, 3.5);
+      float outerR = R * 2.55;
+      float r2 = dot(d, d);
+      if (r2 >= outerR * outerR) continue;
+      float r = sqrt(r2);
+      float u = r / outerR; // 0 = crater throat center, ~0.48 = crater wall, ~0.72 = raised rim peak, 1.0 = flat dune
+      // Deep sunken funnel throat (-4.2m) surrounded by a raised displaced sand lip (+2.1m)!
+      float pit = -4.2 * (1.0 - smoothstep(0.08, 0.56, u));
+      float rim = 2.1 * exp(-pow((u - 0.66) / 0.19, 2.0));
+      float dh = (pit + rim) * h.w;
+      // Analytical radial derivative for steep shadowed funnel-wall normals
+      float eps = 0.025;
+      float u2 = min(1.0, u + eps);
+      float dh2 = (-4.2 * (1.0 - smoothstep(0.08, 0.56, u2)) + 2.1 * exp(-pow((u2 - 0.66) / 0.19, 2.0))) * h.w;
+      float dr = (dh2 - dh) / (eps * outerR);
+      if (r > 0.05) {
+        gOut += (d / r) * dr;
+      }
+      hOut += dh;
+      // Deep pitch-dark sand pit shadow inside the throat where the worm pierces the dune (ZERO flat-texture clipping!)
+      float throat = (1.0 - smoothstep(0.24, 0.56, u)) * h.w;
+      darkOut = max(darkOut, throat);
+    }
+    return vec4(hOut, gOut.x, gOut.y, clamp(darkOut, 0.0, 1.0));
   }
 
   // Rich, warm bronze-amber desert haze (NEVER bleached white!) matching sky dome & storm base 1:1
@@ -724,6 +765,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     shader.uniforms.uFogDensity = uniforms.uFogDensity;
     shader.uniforms.uStorm = uniforms.uStorm;
     shader.uniforms.uDiveNodes = uniforms.uDiveNodes;
+    shader.uniforms.uPierceHoles = uniforms.uPierceHoles;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -772,6 +814,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         if (diveWaveFade > 0.0) {
           vec4 dwV = evalDiveWave(clipAt, uTime);
           sandH += dwV.x * diveWaveFade;
+          vec4 crV = evalPierceCraters(clipAt);
+          sandH += crV.x * diveWaveFade;
         }
         // Tuck the 1-ring inner safety overlap (ix/iz == CLIPMAP_HALF/2 - 1) cleanly below the finer ring
         if (clipC > 1.5 && max(abs(position.x), abs(position.z)) < ${(CLIPMAP_HALF * 0.5 - 0.5).toFixed(1)}) {
@@ -853,10 +897,14 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           }
         }
 
-        // Live analytical 3D traveling sand bulge right over submerged worm (bold rolling mound + churned crest shading!)
+        // Live analytical 3D traveling sand bulge + sunken 3D entry/exit funnel craters!
         vec4 diveW = evalDiveWave(sandXZ, uTime);
         if (diveW.w > 0.005) {
           g += diveW.yz * 1.60;
+        }
+        vec4 pierceCr = evalPierceCraters(sandXZ);
+        if (pierceCr.w > 0.002 || abs(pierceCr.x) > 0.02) {
+          g += pierceCr.yz * 1.45;
         }
 
         vec4 lay = texture2D(uLayTex, hUV);
@@ -931,6 +979,11 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         alb *= (1.0 - 0.20 * T.g);
         float turnedSand = max(smoothstep(0.30, 0.90, T.b), diveW.w);
         alb *= (1.0 - 0.54 * turnedSand * (0.45 + 0.55 * grain));
+        // Deep dark shadowed crater cavity right where a worm pierces into/out of the sand (ZERO flat-texture clipping!)
+        if (pierceCr.w > 0.005) {
+          alb *= mix(1.0, 0.09, pierceCr.w);
+          sh *= (1.0 - pierceCr.w * 0.88);
+        }
         // Subtle dark grains in ripple troughs (silky photographic texture, never harsh zebra stripes!)
         alb *= (1.0 - 0.11 * lee);
 
@@ -1017,6 +1070,17 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     }
   }
 
+  function setPierceHoles(holes = null) {
+    const arr = uniforms.uPierceHoles.value;
+    for (let i = 0; i < 4; i++) {
+      if (holes && i < holes.length && holes[i]) {
+        arr[i].set(holes[i].x, holes[i].z, holes[i].r, holes[i].s);
+      } else {
+        arr[i].set(0, -1e5, 6, 0);
+      }
+    }
+  }
+
   function update(time, focusX, focusZ, cameraPos, dt = 0.016, fogDensity = 0.0029, stormAmt = 0.0) {
     uniforms.uTime.value = time;
     uniforms.uCameraPos.value.copy(cameraPos);
@@ -1029,6 +1093,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     mesh,
     update,
     setDiveWave,
+    setPierceHoles,
     stampCarve: trailSys.stamp,
     clearCarve: trailSys.clear,
     getHeight: getTerrainHeight,

@@ -364,27 +364,27 @@ export function createDesertSandParticles(scene, terrain) {
             const vx0 = ca * outSpd + fx * speed * (isExitHole ? 0.20 : 0.10);
             const vz0 = sa * outSpd + fz * speed * (isExitHole ? 0.20 : 0.10);
 
-            // Dense golden-amber falling sand curtain completely hiding the hard polygon intersection!
+            // Dense golden-amber falling sand curtain that arcs up and falls ALL THE WAY onto the dune!
             spawnPuff(
               px0, py0, pz0,
               vx0, upSpd, vz0,
-              rnd(1.15, 2.05) * (R / 4.0),
-              rnd(2.2, 3.8),
-              rnd(0.72, 1.25),
-              isExitHole ? rnd(0.42, 0.64) : rnd(0.36, 0.56),
+              rnd(1.25, 2.20) * (R / 4.0),
+              rnd(2.4, 4.0),
+              rnd(1.65, 2.55),
+              isExitHole ? rnd(0.46, 0.68) : rnd(0.40, 0.60),
               0.5,
-              14.5,
+              19.5,
               0.52
             );
-            // Cascading ballistic sand grains & sunlit sparks erupting from the collar!
+            // Cascading ballistic sand grains & sunlit sparks that fall all the way to the ground!
             for (let k = 0; k < 3; k++) {
               spawnGrain(
                 px0, py0 + 0.3, pz0,
                 vx0 * rnd(0.85, 1.45),
-                upSpd * rnd(0.90, 1.55),
+                upSpd * rnd(0.90, 1.45),
                 vz0 * rnd(0.85, 1.45),
-                rnd(0.016, 0.038),
-                rnd(0.55, 1.15),
+                rnd(0.018, 0.040),
+                rnd(1.55, 2.40),
                 k === 0 && isExitHole ? 1 : 0,
                 0.6
               );
@@ -470,20 +470,20 @@ export function createDesertSandParticles(scene, terrain) {
           u, upSpd, w,
           rnd(0.72, 1.22),
           rnd(1.9, 3.5),
-          rnd(0.85, 1.45),
+          rnd(1.45, 2.25),
           isDr ? rnd(0.36, 0.56) : rnd(0.30, 0.46) * (0.92 + sg * 0.24),
           0.5,
-          13.5,
+          18.5,
           0.26
         );
         for (let k = 0; k < 3; k++) {
           spawnGrain(
             sx, sy + 0.15, sz,
             u * rnd(0.75, 1.28),
-            upSpd * rnd(0.85, 1.40),
+            upSpd * rnd(0.85, 1.35),
             w * rnd(0.75, 1.28),
-            rnd(0.011, 0.028),
-            rnd(0.55, 1.15)
+            rnd(0.013, 0.030),
+            rnd(1.35, 2.20)
           );
         }
         if ((sg > 0.35 || Math.random() < 0.22) && !isDr) {
@@ -655,10 +655,10 @@ export function createDesertSandParticles(scene, terrain) {
         Math.sin(ang) * spd,
         rnd(1.0, 2.2) * radiusScale,
         rnd(3.5, 7.5) * radiusScale,
-        rnd(1.0, 2.0),
+        rnd(1.8, 2.8),
         heavy ? rnd(0.52, 0.78) : rnd(0.28, 0.46),
         heavy ? 0.5 : 0,
-        heavy ? 14.0 : 0,
+        heavy ? 19.5 : 0,
         heavy ? 0.80 : 0
       );
       for (let g = 0; g < 3; g++) {
@@ -671,8 +671,8 @@ export function createDesertSandParticles(scene, terrain) {
           Math.cos(ga) * gs,
           rnd(9.0, 21.0) * power,
           Math.sin(ga) * gs,
-          rnd(0.016, 0.048),
-          rnd(0.65, 1.55),
+          rnd(0.018, 0.050),
+          rnd(1.75, 2.75),
           g === 0 && Math.random() < 0.25 ? 1 : 0
         );
       }
@@ -769,11 +769,25 @@ export function createDesertSandParticles(scene, terrain) {
         vz[i] = vz[i] * drag + 5.0 * dt;
         vy[i] = vy[i] * drag + (0.4 - gravArr[i]) * dt;
       } else {
-        vy[i] -= (kindArr[i] > 0.5 ? 3.5 : 13.0) * dt;
+        vy[i] -= (kindArr[i] > 0.5 ? 4.5 : 19.5) * dt;
       }
       px[i] += vx[i] * dt;
       py[i] += vy[i] * dt;
       pz[i] += vz[i] * dt;
+
+      // Real physical ground-landing: falling sand NEVER vanishes in mid-air — it lands on the dune & settles cleanly!
+      if ((i >= MAX_PUFFS || gravArr[i] > 2.0) && vy[i] < 0) {
+        const gH = getTerrainHeight(px[i], pz[i]);
+        if (py[i] <= gH + 0.12) {
+          py[i] = gH + 0.08;
+          vy[i] = 0;
+          vx[i] *= 0.65;
+          vz[i] *= 0.65;
+          // Settle smoothly into the sand over ~0.18s after landing
+          const settleAge = life[i] - 0.18;
+          if (age[i] < settleAge) age[i] = settleAge;
+        }
+      }
       const dx = px[i] - cx;
       const dy = py[i] - cy;
       const dz = pz[i] - cz;
@@ -804,9 +818,13 @@ export function createDesertSandParticles(scene, terrain) {
       pArr[o + 2] = pz[i];
       pArr[o + 3] = size0[i] + grow[i] * Math.sqrt(t);
 
-      const fadeIn = Math.min(1, t / 0.10);
+      const fadeIn = Math.min(1, t / 0.08);
       const smoothIn = fadeIn * fadeIn * (3 - 2 * fadeIn);
-      cArr[o] = alpha0[i] * smoothIn * Math.pow(1 - t, 1.4);
+      // Heavy falling sand curtains stay visibly dense all the way to ground impact, fading smoothly on landing!
+      const fadeOut = gravArr[i] > 2.0
+        ? (1.0 - smoothstep(0.76, 1.0, t))
+        : Math.pow(1 - t, 1.4);
+      cArr[o] = alpha0[i] * smoothIn * fadeOut;
       cArr[o + 1] = rot0[i] + t * 0.55 * ((tileId[i] & 1) ? 1 : -1);
       cArr[o + 2] = tileId[i] + pullArr[i];
       cArr[o + 3] = kindArr[i] * 0.30;
@@ -827,7 +845,8 @@ export function createDesertSandParticles(scene, terrain) {
       pArr[o + 2] = pz[i];
       pArr[o + 3] = size0[i];
 
-      cArr[o] = (1 - t) * Math.min(1, t * 8.0);
+      // Ballistic sand grains stay crisp & visible all the way until they hit the dune surface!
+      cArr[o] = (1.0 - smoothstep(0.82, 1.0, t)) * Math.min(1, t * 10.0);
       cArr[o + 1] = rot0[i];
       cArr[o + 2] = 0;
       cArr[o + 3] = kindArr[i] > 0.5 ? 2.0 : 1.0;
