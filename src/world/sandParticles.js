@@ -80,12 +80,12 @@ export function createDesertSandParticles(scene, terrain) {
 
         vec3 fly = (viewMatrix * vec4(aV.xyz, 0.0)).xyz;
         if (aC.w > 0.5) {
-          // Crisp individual falling desert sand grains (gentle natural motion blur <= 1.45x, NEVER rigid hull/capsule streaks!)
-          vec2 dir = fly.xy * 0.004;
+          // Crisp individual falling desert sand grains (gentle natural motion blur <= 1.4x, NEVER rigid hulls!)
+          vec2 dir = fly.xy * 0.0035;
           float len = length(dir) + 1e-4;
-          float w = max(aP.w * 0.78, -c.z * 0.00088);
+          float w = max(aP.w * 0.92, -c.z * 0.00102);
           dir /= len;
-          float streak = min(len, w * 0.52);
+          float streak = min(len, w * 0.45);
           c.xy += dir * q.y * (w + streak) + vec2(-dir.y, dir.x) * q.x * w;
           vU = q;
         } else {
@@ -176,36 +176,28 @@ export function createDesertSandParticles(scene, terrain) {
           return;
         }
 
-        // ---- Volumetric Normal-Shaded Fine Desert Sand Powder & Soft Falling Sand Sheets ----
+        // ---- Ultra-Soft Translucent Sand-Dust Haze (ZERO sharp cardboard cutout edges!) ----
         vec4 t = texture2D(uPuff, vU);
-        float body = t.r;
-
-        // Higher-frequency powdery wind erosion (silky desert dust, zero coarse water-splash clumps!)
-        float n = texture2D(uRippleTex, vU * 1.15 + vec2(vC.y * 0.31, vC.y * 0.17 - uTime * 0.018)).a;
-        body *= smoothstep(-0.08, 0.48, body + 0.24 - vAge * 0.88 * (1.35 - n) - (0.62 - n) * 0.48);
-
-        // Soft bottom contact fade so clouds melt seamlessly into dune slopes
         vec2 localUv = fract(vU * 2.0);
-        float groundFade = smoothstep(0.0, 0.20, localUv.y);
-        float a = body * groundFade * vC.x * smoothstep(1.0, 6.5, vZ);
+        vec2 centered = localUv * 2.0 - 1.0;
+        float r2 = dot(centered, centered);
+        if (r2 >= 1.0) discard;
+        // Pure silky radial Gaussian falloff -> mathematically IMPOSSIBLE to look like flat cardboard cards!
+        float softRad = pow(1.0 - r2, 2.3);
+        float n = texture2D(uRippleTex, localUv * 0.85 + vec2(vC.y * 0.31, vC.y * 0.17 - uTime * 0.02)).a;
+        float body = softRad * mix(0.55, 1.0, t.r) * mix(0.75, 1.15, n);
+        float groundFade = smoothstep(0.0, 0.24, localUv.y);
+        float a = body * groundFade * vC.x * 0.44 * smoothstep(1.5, 7.5, vZ);
         if (a < 0.003) discard;
 
-        // 3D normal-wrapped sunlit volume + dune shadow integration (NEVER glowing pale in shadow!)
+        // Warm ochre desert-sand dust matching dune albedo (NEVER bright white cream smoke cards!)
         vec3 N = vec3(t.ba * 2.0 - 1.0, 0.0);
-        N.z = sqrt(max(1.0 - dot(N.xy, N.xy), 0.05));
+        N.z = sqrt(max(1.0 - dot(N.xy, N.xy), 0.08));
         float wrap = clamp(dot(normalize(N), vL) * 0.5 + 0.5, 0.0, 1.0);
-        float lit = mix(0.18, 1.0, wrap * wrap) * (0.52 + 0.48 * t.g) * duneSh;
+        float lit = mix(0.24, 0.82, wrap * wrap) * (0.60 + 0.40 * t.g) * duneSh;
 
-        vec3 col = mix(vec3(0.22, 0.11, 0.055), vec3(1.06, 0.58, 0.27), lit);
-        // Warm golden backlit forward-scatter through thin sunlit sand veil edges
-        col += vec3(0.95, 0.58, 0.28) * fs * duneSh * (0.18 + 0.82 * (1.0 - body)) * (0.35 + 0.65 * t.g);
-
-        // Dense heavy thrown-up sand curtain variant (vC.w ~ 0.15): soft powdery golden veil, rich shadow undersides!
-        if (vC.w > 0.10 && vC.w < 0.22) {
-          vec3 curtainCol = mix(vec3(0.26, 0.13, 0.058), vec3(1.36, 0.78, 0.38), smoothstep(0.24, 0.92, wrap * (0.45 + 0.55 * t.g)) * duneSh);
-          col = mix(col, curtainCol, 0.65);
-          a = 1.0 - pow(1.0 - min(a, 1.0), 1.35);
-        }
+        vec3 col = mix(vec3(0.24, 0.13, 0.065), vec3(0.72, 0.45, 0.23), lit);
+        col += vec3(0.62, 0.38, 0.18) * fs * duneSh * 0.22;
 
         col = applyFog(col, vW, vDir);
         gl_FragColor = vec4(col * a, a);
