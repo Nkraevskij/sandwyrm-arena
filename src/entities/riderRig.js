@@ -125,13 +125,14 @@ export function getFlankFactor(n) {
 }
 
 // ---------- Scratch math helpers for puppet & pose solver ----------
-const _vPool = Array.from({ length: 16 }, () => new THREE.Vector3());
+// Large 128-slot pools reset every applyInputs() call so nested IK/pose vectors & quaternions NEVER alias/overwrite!
+const _vPool = Array.from({ length: 128 }, () => new THREE.Vector3());
 let _vIdx = 0;
-const tmpV = () => _vPool[(_vIdx++) & 15];
+const tmpV = () => _vPool[(_vIdx++) & 127];
 const tmpVFrom = (arr) => tmpV().set(arr[0], arr[1], arr[2]);
-const _qPool = Array.from({ length: 12 }, () => new THREE.Quaternion());
+const _qPool = Array.from({ length: 128 }, () => new THREE.Quaternion());
 let _qIdx = 0;
-const tmpQ = () => _qPool[(_qIdx++) & 11];
+const tmpQ = () => _qPool[(_qIdx++) & 127];
 const worldPos = (obj) => tmpV().setFromMatrixPosition(obj.matrixWorld);
 
 const AXIS_X = new THREE.Vector3(1, 0, 0);
@@ -774,7 +775,8 @@ export class ReferenceRiderPuppet {
     this.normScale = normScale;
     this.normFloorY = normFloorY;
     this.bonePairs = bonePairs;
-    this.tip = new THREE.Vector3(0, 1, 0);
+    // In native Mixamo hands, +Y points down the fingers and +Z points forward/palm-out; use +Z as perpendicular grip tip!
+    this.tip = new THREE.Vector3(0, 0, 1);
     this.hips = getBone('Hips');
     this.back = ['Spine', 'Spine1', 'Spine2'].map(getBone).filter(Boolean);
     this.neck = getBone('Neck') || getBone('Head');
@@ -982,6 +984,8 @@ export class ReferenceRiderPuppet {
    * directly onto the rendered SkinnedMesh (1-to-1 r$/a$ pattern). Returns S.wound!
    */
   applyInputs(inputs) {
+    _vIdx = 0;
+    _qIdx = 0;
     const S = computeRiderPose(inputs, this, this.poseBuf);
     this.pose(S);
     for (const p of this.bonePairs) {

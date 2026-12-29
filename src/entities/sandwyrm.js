@@ -2215,6 +2215,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       riderModelPivot.position.set(0, 0, 0);
       riderModelPivot.rotation.set(0, Math.PI, 0);
       riderRoot.updateMatrixWorld(true);
+      if (!state.riderWorldPos) state.riderWorldPos = new THREE.Vector3();
+      state.riderWorldPos.copy(riderRoot.position);
 
       // Exact 1-to-1 ARRAKEEN E$ forward flank grappling pins embedded SOLIDLY into the armor scales (ZERO floating rings!)
       pinSpineR.crossVectors(pinSpineFwd, upVec);

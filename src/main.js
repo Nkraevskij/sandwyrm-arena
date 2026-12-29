@@ -697,6 +697,7 @@ async function init() {
       if (mode === 'playing') {
         chaseCamera.update(dt, {
           position: sandwyrm.state.position,
+          riderWorldPos: sandwyrm.state.riderWorldPos,
           heading: sandwyrm.state.heading,
           steer,
           surgeFactor: sandwyrm.state.surgeFactor,

@@ -157,7 +157,7 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     wormForward.set(Math.sin(heading), 0, -Math.cos(heading));
 
     const girthExtra = Math.max(0, radius - 3.55);
-    const girthDist = mode === 'chase' ? girthExtra * 13.5 : girthExtra * 2.1;
+    const girthDist = mode === 'chase' ? girthExtra * 13.5 : girthExtra * 5.6;
     const girthHeight = mode === 'chase' ? girthExtra * 9.0 : girthExtra * 1.35;
 
     // Exact reference Dive & Jump framing (00:48 & 00:30/01:13):
@@ -187,6 +187,26 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     desiredPos.y = Math.max(anchorY + height, groundAtDesired + cfg.minClearance + girthExtra * 1.2);
     enforceWormClearance(desiredPos, sampleTrail, radius);
     enforceRockClearance(desiredPos);
+
+    // Keep Cinematic View camera strictly outside the rider's body (never clips inside rider shoulder on sharp Drift turns!)
+    if (mode === 'close' && target.riderWorldPos) {
+      const rx = desiredPos.x - target.riderWorldPos.x;
+      const ry = desiredPos.y - (target.riderWorldPos.y + 1.5);
+      const rz = desiredPos.z - target.riderWorldPos.z;
+      const rd = Math.hypot(rx, ry, rz);
+      const minRiderDist = 5.6;
+      if (rd < minRiderDist) {
+        const push = minRiderDist - rd;
+        if (rd > 0.05) {
+          desiredPos.x += (rx / rd) * push;
+          desiredPos.y += Math.max(0.2, ry / rd) * push;
+          desiredPos.z += (rz / rd) * push;
+        } else {
+          desiredPos.addScaledVector(camForward, -minRiderDist);
+          desiredPos.y += 2.0;
+        }
+      }
+    }
 
     desiredLookAt.set(position.x, anchorY, position.z).addScaledVector(wormForward, cfg.lookAhead + girthExtra * 2.2);
     desiredLookAt.y = anchorY + cfg.lookHeight + radius * 0.28 - airPull * 1.6;
