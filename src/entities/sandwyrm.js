@@ -935,13 +935,55 @@ function createSandSprayChunks(maxGrains = 1000) {
   return { mesh, spawnSideSpray, spawnFountain, update, clear };
 }
 
-function createSaggingRope(radius = 0.026, segs = 18, radialSegs = 5) {
+/**
+ * Exact reference upper convex-hull tautness pass (eQ):
+ * Given radial push-out depths along a rope's nodes, computes the upper concave envelope
+ * so the rope stretches tautly over curved armor plates like a real cable over a log (zero kinks, zero clipping!).
+ */
+const _hullStack = new Int32Array(48);
+function applyUpperConvexHull(arr, count) {
+  const n = count - 1;
+  if (n <= 1) return arr;
+  let r = 0;
+  _hullStack[0] = 0;
+  arr[0] = 0;
+  arr[n] = 0;
+  for (let i = 1; i <= n; i++) {
+    while (r > 0) {
+      const a = _hullStack[r - 1];
+      const b = _hullStack[r];
+      if ((arr[b] - arr[a]) * (i - a) > (arr[i] - arr[a]) * (b - a)) break;
+      r--;
+    }
+    _hullStack[++r] = i;
+  }
+  for (let k = 1; k <= r; k++) {
+    const a = _hullStack[k - 1];
+    const b = _hullStack[k];
+    const span = b - a;
+    for (let i = a + 1; i < b; i++) {
+      const t = (i - a) / span;
+      arr[i] = arr[a] + (arr[b] - arr[a]) * t;
+    }
+  }
+  return arr;
+}
+
+/**
+ * Physical 44-node 6-sided 3D wrapped rope (matching reference pQ + xZ + De + eQ):
+ * - 44 nodes from worm shoulder armor pin (node 0) to rider hand (node 43)
+ * - Elliptical waist-wrap during Drift 360° spin (nodes 18..43 wrap smoothly around the rider's hips!)
+ * - Worm armor cylinder clearance + upper convex hull so ropes stretch taut over curved scales without ever clipping
+ * - Subtle living wind flutter on free spans + distance-adaptive thickness so ropes stay crisp at any camera angle
+ */
+function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSegs = 6) {
   const ropeMat = new THREE.MeshStandardMaterial({
-    color: 0x4b3624,
-    roughness: 0.94,
-    metalness: 0.02,
+    color: 0x3f2c1c,
+    roughness: 0.90,
+    metalness: 0.06,
   });
-  const vertCount = (segs + 1) * radialSegs;
+  const segs = nodeCount - 1;
+  const vertCount = nodeCount * radialSegs;
   const positions = new Float32Array(vertCount * 3);
   const normals = new Float32Array(vertCount * 3);
   const indices = [];
@@ -955,21 +997,17 @@ function createSaggingRope(radius = 0.026, segs = 18, radialSegs = 5) {
     }
   }
   const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3).setUsage(THREE.DynamicDrawUsage));
   geo.setIndex(indices);
   const mesh = new THREE.Mesh(geo, ropeMat);
-  mesh.castShadow = true;
+  mesh.castShadow = false;
   mesh.frustumCulled = false;
 
-  const pCur = new THREE.Vector3();
-  const pPrev = new THREE.Vector3();
-  const pNext = new THREE.Vector3();
-  const pTan = new THREE.Vector3();
-  const pRight = new THREE.Vector3();
-  const pUp = new THREE.Vector3();
-  const baseRight = new THREE.Vector3();
-  const refUp = new THREE.Vector3(0, 1, 0);
+  const places = Array.from({ length: nodeCount }, () => new THREE.Vector3());
+  const radDirs = Array.from({ length: nodeCount }, () => new THREE.Vector3());
+  const pushDepths = new Float64Array(nodeCount);
+
   const cosAng = new Float32Array(radialSegs);
   const sinAng = new Float32Array(radialSegs);
   for (let j = 0; j < radialSegs; j++) {
@@ -978,71 +1016,187 @@ function createSaggingRope(radius = 0.026, segs = 18, radialSegs = 5) {
     sinAng[j] = Math.sin(ang);
   }
 
-  function evalRopePoint(out, start, end, t, sagDepth, time, speedNorm, tension, sideSign, bank) {
-    out.lerpVectors(start, end, t);
-    const env = 4.0 * t * (1.0 - t); // strictly 0 at t=0 (hand) and t=1 (armor hook) -> 100% locked endpoints!
-    const slack = Math.max(0.08, 1.0 - tension * 0.82);
+  const pTan = new THREE.Vector3();
+  const pRight = new THREE.Vector3();
+  const pUp = new THREE.Vector3();
+  const baseRight = new THREE.Vector3();
+  const refUp = new THREE.Vector3(0, 1, 0);
+  const wCenter = new THREE.Vector3();
+  const wUp = new THREE.Vector3();
+  const wFwd = new THREE.Vector3();
+  const wSide = new THREE.Vector3();
+  const tmpV = new THREE.Vector3();
+  const tmpCyl = new THREE.Vector3();
+  const tmpAxis = new THREE.Vector3();
 
-    // 1) Gravity catenary sag + slight wind lift
-    out.y -= env * sagDepth;
+  function updateRope(
+    pinWorld,
+    handWorld,
+    {
+      sagDepth = 0.14,
+      time = 0,
+      speedNorm = 0.6,
+      tension = 0.5,
+      sideSign = 1,
+      bank = 0,
+      wound = null,
+      armorClear = null,
+      cameraPos = null,
+    } = {}
+  ) {
+    // 1) Build base polyline (either straight/catenary OR waist-wrapped during 360° Drift spin!)
+    let straightCount = nodeCount;
+    const useWrap = wound && wound.belt > 0.01 && wound.round > 0.05;
+    if (useWrap) {
+      const wrapNodes = 26;
+      const straightNodes = nodeCount - wrapNodes + 1; // 19 nodes [0..18]
+      const handSign = wound.handSign;
+      wCenter.copy(wound.hipWorld);
+      wUp.copy(wound.upWorld);
+      wFwd.copy(wound.fwdWorld);
+      wSide.copy(wound.rightWorld).multiplyScalar(handSign);
 
-    // 2) Living traveling wind-whip wave & high-speed flutter down the rope!
-    const phase = sideSign * 1.7;
-    const wave1 = Math.sin(t * 9.5 - time * (13.0 + speedNorm * 9.0) + phase);
-    const wave2 = Math.sin(t * 17.0 - time * (22.0 + speedNorm * 14.0) - phase * 0.6);
-    const flutterAmp = (0.045 + speedNorm * 0.085) * slack * env;
-    const tautHum = Math.sin(t * 28.0 - time * 42.0 + phase) * 0.012 * tension * speedNorm * env;
+      // Compute polar angle of hand around waist ellipse
+      tmpV.subVectors(handWorld, wCenter);
+      const hx = tmpV.dot(wSide);
+      const hz = tmpV.dot(wFwd);
+      const hy = tmpV.dot(wUp);
+      const handAng = Math.atan2(hx, hz);
+      const handR = Math.hypot(hx, hz);
 
-    // 3) Lateral wind bow & centrifugal turn sway
-    const latOffset = (wave1 * 0.65 + wave2 * 0.35) * flutterAmp
-                    + tautHum
-                    + (-bank * 0.24 + sideSign * 0.06 * speedNorm) * slack * env;
-    const vertOffset = (wave1 * 0.45 - wave2 * 0.55) * flutterAmp * 0.72 + tautHum * 0.6;
+      const wide = wound.waistWide;
+      const deep = wound.waistDeep;
+      const ellipseR = (ang) => (wide * deep) / Math.max(1e-4, Math.hypot(deep * Math.sin(ang), wide * Math.cos(ang)));
 
-    out.addScaledVector(baseRight, latOffset);
-    out.y += vertOffset;
-  }
+      const wrapSpan = Math.min(Math.PI * 1.45, wound.round * 0.78) * wound.belt;
+      const startAng = handAng - wrapSpan;
 
-  function setEndpoints(start, end, sagDepth, time = 0, speedNorm = 0.6, tension = 0.4, sideSign = 1, bank = 0) {
-    const pos = geo.attributes.position;
-    const norm = geo.attributes.normal;
+      for (let k = 0; k < wrapNodes; k++) {
+        const u = k / (wrapNodes - 1);
+        const ang = startAng + wrapSpan * u;
+        const eR = ellipseR(ang);
+        const rad = eR + (handR - eR) * Math.pow(u, 2.2);
+        const yOff = hy * (0.35 + 0.65 * u);
+        places[straightNodes - 1 + k]
+          .copy(wCenter)
+          .addScaledVector(wSide, Math.sin(ang) * rad)
+          .addScaledVector(wFwd, Math.cos(ang) * rad)
+          .addScaledVector(wUp, yOff);
+      }
 
-    pTan.subVectors(end, start);
+      const tangentEntry = places[straightNodes - 1];
+      for (let i = 0; i < straightNodes; i++) {
+        const u = i / (straightNodes - 1);
+        places[i].lerpVectors(pinWorld, tangentEntry, u);
+      }
+      straightCount = straightNodes;
+    } else {
+      for (let i = 0; i < nodeCount; i++) {
+        const u = i / (nodeCount - 1);
+        places[i].lerpVectors(pinWorld, handWorld, u);
+      }
+    }
+
+    // 2) Add subtle catenary sag & high-speed wind flutter on the free span [0..straightCount-1]
+    pTan.subVectors(places[straightCount - 1], pinWorld);
     if (pTan.lengthSq() < 1e-6) pTan.set(0, 0, -1);
     else pTan.normalize();
     baseRight.crossVectors(pTan, refUp);
     if (baseRight.lengthSq() < 1e-4) baseRight.set(1, 0, 0);
     else baseRight.normalize();
 
-    for (let i = 0; i <= segs; i++) {
-      const t = i / segs;
-      evalRopePoint(pCur, start, end, t, sagDepth, time, speedNorm, tension, sideSign, bank);
-      evalRopePoint(pPrev, start, end, Math.max(0, t - 0.04), sagDepth, time, speedNorm, tension, sideSign, bank);
-      evalRopePoint(pNext, start, end, Math.min(1, t + 0.04), sagDepth, time, speedNorm, tension, sideSign, bank);
+    const slack = Math.max(0.06, 1.0 - tension * 0.85);
+    const phase = sideSign * 1.7;
+    for (let i = 1; i < straightCount - 1; i++) {
+      const t = i / (straightCount - 1);
+      const env = 4.0 * t * (1.0 - t);
+      const wave1 = Math.sin(t * 9.5 - time * (13.0 + speedNorm * 9.0) + phase);
+      const wave2 = Math.sin(t * 17.0 - time * (22.0 + speedNorm * 14.0) - phase * 0.6);
+      const flutterAmp = (0.032 + speedNorm * 0.065) * slack * env;
+      const tautHum = Math.sin(t * 28.0 - time * 42.0 + phase) * 0.008 * tension * speedNorm * env;
+      const latOffset = (wave1 * 0.65 + wave2 * 0.35) * flutterAmp + tautHum + (-bank * 0.16) * slack * env;
+      places[i].addScaledVector(baseRight, latOffset);
+      places[i].y += -env * sagDepth + (wave1 * 0.45 - wave2 * 0.55) * flutterAmp * 0.65;
+    }
 
-      pTan.subVectors(pNext, pPrev);
-      if (pTan.lengthSq() < 1e-6) pTan.set(0, 0, -1);
+    // 3) Armor cylinder clearance + Upper Convex Hull tautness (De + eQ):
+    //    Push any node inside the worm's curved armor radially outward & pull taut over the plates!
+    if (armorClear && straightCount > 2) {
+      const { spineA, spineB, armorRadius } = armorClear;
+      tmpAxis.subVectors(spineB, spineA);
+      const axisLenSq = Math.max(1e-5, tmpAxis.lengthSq());
+      const axisLen = Math.sqrt(axisLenSq);
+      tmpAxis.multiplyScalar(1.0 / axisLen);
+
+      let anyHit = false;
+      for (let i = 0; i < straightCount; i++) {
+        const pt = places[i];
+        tmpV.subVectors(pt, spineA);
+        const proj = Math.max(0, Math.min(axisLen, tmpV.dot(tmpAxis)));
+        tmpCyl.copy(spineA).addScaledVector(tmpAxis, proj);
+        radDirs[i].subVectors(pt, tmpCyl);
+        const dist = radDirs[i].length();
+        if (dist > 1e-5) radDirs[i].multiplyScalar(1.0 / dist);
+        else radDirs[i].set(0, 1, 0);
+        const need = armorRadius + 0.08 - dist;
+        pushDepths[i] = need > 0 ? need : 0;
+        if (need > 0 && i > 0 && i < straightCount - 1) anyHit = true;
+      }
+      if (anyHit) {
+        applyUpperConvexHull(pushDepths, straightCount);
+        for (let i = 1; i < straightCount - 1; i++) {
+          if (pushDepths[i] > 1e-4) {
+            places[i].addScaledVector(radDirs[i], pushDepths[i]);
+          }
+        }
+      }
+    }
+
+    // 4) Build smooth parallel-transported 6-sided tube mesh with camera-distance readable thickness
+    const pos = geo.attributes.position.array;
+    const norm = geo.attributes.normal.array;
+    pRight.set(0.31, 0.9, 0.3);
+    for (let i = 0; i < nodeCount; i++) {
+      const pt = places[i];
+      const prev = places[Math.max(0, i - 1)];
+      const next = places[Math.min(nodeCount - 1, i + 1)];
+      pTan.subVectors(next, prev);
+      if (pTan.lengthSq() < 1e-8) pTan.set(0, 0, -1);
       else pTan.normalize();
 
-      pRight.crossVectors(pTan, refUp);
-      if (pRight.lengthSq() < 1e-4) pRight.set(1, 0, 0);
-      else pRight.normalize();
-      pUp.crossVectors(pRight, pTan).normalize();
+      // Parallel transport normal frame along the 44 nodes (zero twist-pinch even around 360° waist wrap!)
+      pRight.addScaledVector(pTan, -pRight.dot(pTan));
+      if (pRight.lengthSq() < 1e-6) {
+        pRight.set(Math.abs(pTan.y) < 0.9 ? 0 : 1, Math.abs(pTan.y) < 0.9 ? 1 : 0, 0);
+        pRight.addScaledVector(pTan, -pRight.dot(pTan));
+      }
+      pRight.normalize();
+      pUp.crossVectors(pTan, pRight);
+
+      let rad = baseRadius;
+      if (cameraPos) {
+        const camD = pt.distanceTo(cameraPos);
+        rad = Math.min(0.068, Math.max(baseRadius, camD * 0.00145));
+      }
 
       for (let j = 0; j < radialSegs; j++) {
         const nx = pRight.x * cosAng[j] + pUp.x * sinAng[j];
         const ny = pRight.y * cosAng[j] + pUp.y * sinAng[j];
         const nz = pRight.z * cosAng[j] + pUp.z * sinAng[j];
-        const vi = i * radialSegs + j;
-        pos.setXYZ(vi, pCur.x + nx * radius, pCur.y + ny * radius, pCur.z + nz * radius);
-        norm.setXYZ(vi, nx, ny, nz);
+        const idx = (i * radialSegs + j) * 3;
+        norm[idx] = nx;
+        norm[idx + 1] = ny;
+        norm[idx + 2] = nz;
+        pos[idx] = pt.x + nx * rad;
+        pos[idx + 1] = pt.y + ny * rad;
+        pos[idx + 2] = pt.z + nz * rad;
       }
     }
-    pos.needsUpdate = true;
-    norm.needsUpdate = true;
+    geo.attributes.position.needsUpdate = true;
+    geo.attributes.normal.needsUpdate = true;
   }
 
-  return { mesh, setEndpoints };
+  return { mesh, updateRope };
 }
 
 export function createSandwyrm(scene, dustTexture, assets, sandParticles = null) {
@@ -1226,7 +1380,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   const vArmR = new THREE.Vector3();
   const vForeR = new THREE.Vector3();
 
-  // Exact 2-bone analytic IK scratch vectors (keeps BOTH boots 100% planted & flat on the worm armor!)
+  // Exact 2-bone analytic IK scratch vectors for BOTH legs AND arms (matching reference wX + iZ + dX + cX!)
   const ikHipR = new THREE.Vector3();
   const ikKneeR = new THREE.Vector3();
   const ikFootR = new THREE.Vector3();
@@ -1238,14 +1392,32 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   const ikShinDir = new THREE.Vector3();
   const ikTargetL = new THREE.Vector3();
   const ikTargetR = new THREE.Vector3();
-  const ikPoleL = new THREE.Vector3(-0.22, 0.05, -0.97).normalize();
-  const ikPoleR = new THREE.Vector3(0.22, 0.05, -0.97).normalize();
+  const ikHandL = new THREE.Vector3();
+  const ikHandR = new THREE.Vector3();
+  const ikElbowPoleL = new THREE.Vector3();
+  const ikElbowPoleR = new THREE.Vector3();
+  const ikKneePoleL = new THREE.Vector3();
+  const ikKneePoleR = new THREE.Vector3();
+  const ikSocketL = new THREE.Vector3();
+  const ikSocketR = new THREE.Vector3();
+  const ikPelvisPos = new THREE.Vector3();
+  const ikSpinQuat = new THREE.Quaternion();
+  const ikBankQuat = new THREE.Quaternion();
+  const ikPivotVec = new THREE.Vector3();
+  const ikReachDiff = new THREE.Vector3();
+  const ikYAxis = new THREE.Vector3(0, 1, 0);
+  const ikZAxis = new THREE.Vector3(0, 0, 1);
 
-  // Measure exact thigh (L1), shin (L2), rest ankle Y & Hips-parent-to-riderRoot scale once at init
+  // Measure exact thigh (legL1), shin (legL2), upper arm (armL1), forearm (armL2),
+  // rest ankle Y, rest hip height & hip socket offsets ONCE at init!
   let legL1 = 0.56;
   let legL2 = 0.52;
+  let armL1 = 0.36;
+  let armL2 = 0.34;
   let restAnkleY = 0.16;
-  let hipsLocalPerMeter = 1.0;
+  let restHipY = 1.18;
+  const restSocketOffL = new THREE.Vector3(-0.14, -0.06, 0);
+  const restSocketOffR = new THREE.Vector3(0.14, -0.06, 0);
   if (riderAnimatedScene && riderBones.LeftUpLeg && riderBones.LeftLeg && riderBones.LeftFoot) {
     riderRoot.updateMatrixWorld(true);
     tmpInvRootMat.copy(riderRoot.matrixWorld).invert();
@@ -1255,66 +1427,102 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     legL1 = Math.max(0.1, ikHipR.distanceTo(ikKneeR));
     legL2 = Math.max(0.1, ikKneeR.distanceTo(ikFootR));
     restAnkleY = Math.max(0.08, ikFootR.y);
-    if (riderBones.Hips && riderBones.Hips.parent) {
-      const ws = new THREE.Vector3();
-      riderBones.Hips.parent.getWorldScale(ws);
-      hipsLocalPerMeter = 1.0 / Math.max(1e-4, ws.y);
+    if (riderBones.Hips) {
+      riderBones.Hips.getWorldPosition(ikPelvisPos).applyMatrix4(tmpInvRootMat);
+      restHipY = ikPelvisPos.y;
+      restSocketOffL.subVectors(ikHipR, ikPelvisPos);
+      if (riderBones.RightUpLeg) {
+        riderBones.RightUpLeg.getWorldPosition(ikKneeR).applyMatrix4(tmpInvRootMat);
+        restSocketOffR.subVectors(ikKneeR, ikPelvisPos);
+      }
+    }
+    if (riderBones.LeftArm && riderBones.LeftForeArm && riderBones.LeftHand) {
+      riderBones.LeftArm.getWorldPosition(ikHipR).applyMatrix4(tmpInvRootMat);
+      riderBones.LeftForeArm.getWorldPosition(ikKneeR).applyMatrix4(tmpInvRootMat);
+      riderBones.LeftHand.getWorldPosition(ikFootR).applyMatrix4(tmpInvRootMat);
+      armL1 = Math.max(0.1, ikHipR.distanceTo(ikKneeR));
+      armL2 = Math.max(0.1, ikKneeR.distanceTo(ikFootR));
     }
   }
 
-  function solveLegIK(upLegName, legName, footName, toeName, footTargetInRoot, kneePoleInRoot, footDirInRoot) {
-    const upBone = riderBones[upLegName];
-    const legBone = riderBones[legName];
-    const footBone = riderBones[footName];
-    if (!upBone || !legBone || !footBone) return;
+  function solveTwoBoneIK(upperName, lowerName, endName, L1, L2, endTargetInRoot, poleDirInRoot) {
+    const upBone = riderBones[upperName];
+    const loBone = riderBones[lowerName];
+    const endBone = riderBones[endName];
+    if (!upBone || !loBone || !endBone) return;
 
     riderRoot.updateMatrixWorld(true);
     tmpInvRootMat.copy(riderRoot.matrixWorld).invert();
     upBone.getWorldPosition(ikHipR).applyMatrix4(tmpInvRootMat);
 
-    // Vector from hip to planted ankle target (clamped safely inside reachable [|L1-L2|+0.04, L1+L2-0.02])
-    ikToFoot.subVectors(footTargetInRoot, ikHipR);
+    ikToFoot.subVectors(endTargetInRoot, ikHipR);
     const rawD = ikToFoot.length();
-    const minD = Math.abs(legL1 - legL2) + 0.05;
-    const maxD = legL1 + legL2 - 0.025;
+    const minD = Math.abs(L1 - L2) + 0.04;
+    const maxD = L1 + L2 - 0.015;
     const d = Math.max(minD, Math.min(maxD, rawD));
     ikAxisU.copy(ikToFoot).multiplyScalar(1.0 / Math.max(1e-5, rawD));
 
-    // Law of cosines for exact knee position in the hip-foot-pole plane
-    const cosA = Math.max(-1, Math.min(1, (legL1 * legL1 + d * d - legL2 * legL2) / (2 * legL1 * d)));
-    const a = legL1 * cosA;
-    const h = legL1 * Math.sqrt(Math.max(0, 1 - cosA * cosA));
+    const cosA = Math.max(-1, Math.min(1, (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d)));
+    const a = L1 * cosA;
+    const h = L1 * Math.sqrt(Math.max(0, 1 - cosA * cosA));
 
-    // Orthogonalize forward knee pole vector against hip->foot axis
-    const poleDot = kneePoleInRoot.dot(ikAxisU);
-    ikPoleProj.copy(kneePoleInRoot).addScaledVector(ikAxisU, -poleDot);
+    const poleDot = poleDirInRoot.dot(ikAxisU);
+    ikPoleProj.copy(poleDirInRoot).addScaledVector(ikAxisU, -poleDot);
     if (ikPoleProj.lengthSq() < 1e-5) ikPoleProj.set(0, 0, -1);
     else ikPoleProj.normalize();
 
     ikKneeTarget.copy(ikHipR).addScaledVector(ikAxisU, a).addScaledVector(ikPoleProj, h);
     ikThighDir.subVectors(ikKneeTarget, ikHipR).normalize();
-    ikShinDir.subVectors(footTargetInRoot, ikKneeTarget).normalize();
+    ikShinDir.subVectors(endTargetInRoot, ikKneeTarget).normalize();
 
-    aimBoneShortestArc(upLegName, legName, ikThighDir);
-    aimBoneShortestArc(legName, footName, ikShinDir);
-    // Mixamo Foot->ToeBase naturally slopes DOWN at ~-39 deg (y = -0.62) when boot sole is 100% FLAT!
+    aimBoneShortestArc(upperName, lowerName, ikThighDir);
+    aimBoneShortestArc(lowerName, endName, ikShinDir);
+  }
+
+  function solveLegIK(upLegName, legName, footName, toeName, footTargetInRoot, kneePoleInRoot, footDirInRoot) {
+    solveTwoBoneIK(upLegName, legName, footName, legL1, legL2, footTargetInRoot, kneePoleInRoot);
     aimBoneShortestArc(footName, toeName, footDirInRoot);
   }
 
+  function solveArmIK(armName, foreArmName, handName, handTargetInRoot, elbowPoleInRoot) {
+    solveTwoBoneIK(armName, foreArmName, handName, armL1, armL2, handTargetInRoot, elbowPoleInRoot);
+  }
+
+  // Exact reference xX(x, z, R, slope): cylindrical worm-back height under a boot at (x, z)
+  function wormBackDropY(x, z, curveR, slope) {
+    return -(x * x) / (2.0 * Math.max(1.5, curveR)) - z * slope * 0.45;
+  }
+
+  // Exact reference wound state for Drift 360° waist-wrapping rope solver (xZ)
+  const riderWound = {
+    round: 0,
+    belt: 0,
+    handSign: 1,
+    hipWorld: new THREE.Vector3(),
+    upWorld: new THREE.Vector3(0, 1, 0),
+    fwdWorld: new THREE.Vector3(0, 0, -1),
+    rightWorld: new THREE.Vector3(1, 0, 0),
+    waistWide: 0.28 * riderScaleRatio,
+    waistDeep: 0.23 * riderScaleRatio,
+  };
+
   function pinRiderBootsToArmor() {
+    // Feet are already analytically placed onto wormBackDropY(x, z, R, slope) with 12-iteration pelvis reach clamping (iZ),
+    // so only guard against rare floating-point drift > 4cm above armor without ever canceling deliberate step-lifts!
     if (!riderAnimatedScene) return;
     riderRoot.updateMatrixWorld(true);
     tmpInvRootMat.copy(riderRoot.matrixWorld).invert();
-    let minFootY = Infinity;
+    let minErr = Infinity;
     for (let i = 0; i < FOOT_BONE_NAMES.length; i++) {
       const b = riderBones[FOOT_BONE_NAMES[i]];
       if (!b) continue;
       b.getWorldPosition(tmpFootPos).applyMatrix4(tmpInvRootMat);
-      if (tmpFootPos.y < minFootY) minFootY = tmpFootPos.y;
+      const surf = wormBackDropY(tmpFootPos.x, tmpFootPos.z, baseRadius * 0.96, 0);
+      const err = tmpFootPos.y - surf;
+      if (err < minErr) minErr = err;
     }
-    if (Number.isFinite(minFootY)) {
-      // Press boot soles firmly onto the armor surface (eliminates the 15-18cm air gap under the boots!)
-      riderModelPivot.position.y -= (minFootY + 0.02);
+    if (Number.isFinite(minErr) && (minErr > 0.05 || minErr < -0.04)) {
+      riderModelPivot.position.y -= (minErr - 0.01);
       riderRoot.updateMatrixWorld(true);
     }
   }
@@ -1359,96 +1567,242 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   }
 
   /**
-   * 100% custom procedural skeletal animation:
-   * - Natural, upright-athletic snowboard/surfer power stance (straight back, chest forward, NEVER hunched!)
-   * - BOTH boots stay planted firmly on the worm armor at all times (ZERO floating outside foot on Drift!)
-   * - Clear front-to-back + left-to-right stance width so both side and behind silhouettes look 100% natural
-   * - Dynamic weight-shift & torso lean into turns/Drift while outside leg reaches DOWN to brace on the spine!
-   * - Arms reaching cleanly FORWARD (never T-posed!) with slightly bent elbows gripping both taut ropes
+   * Full reference-grade procedural rider solver (wX + dX + cX + iZ):
+   * - Exact 2-bone IK on BOTH legs AND BOTH arms
+   * - Feet conform to the cylindrical curvature of the worm back (xX) + step-lift during Surge & Drift!
+   * - 12-iteration pelvis reach constraint (iZ) so boots NEVER float off the armor
+   * - 360° Drift spin (dX) with waist-wrapping hand & 37°+ pivot lean around the supporting outer boot (cX)
+   * - Surge lean-back bracing against taut reins, Dive low aerodynamic tuck, and asymmetric rein hauling (tug)
    */
-  function poseCustomRiderSkeleton(time, bank, surgeF, driftF, flankAmt, tuckAmt, giveAmt, isAir, speed, tugAmt = 0) {
+  function poseCustomRiderSkeleton(time, bank, surgeF, driftF, flankAmt, tuckAmt, giveAmt, isAir, speed, tugAmt = 0, spineSlope = 0) {
     if (!riderAnimatedScene) return;
 
+    const sstep = (e0, e1, v) => {
+      const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+
+    const S = riderScaleRatio;
     const rush = Math.min(1.0, speed / 46.0);
-    // Exact reference hL breathing/sway harmonics + worm wave sync
+    const g = Math.max(0, Math.min(1, riderAnim.at));
+    const dir = riderAnim.dir >= 0 ? 1 : -1;
+    const notDrift = 1.0 - sstep(0.0, 0.50, g);
+    const tuck = Math.max(0, Math.min(1, tuckAmt)) * notDrift;
+
+    // Reference hL breathing + high-speed rumble + worm wave sway
     const breathPhase = (time / 3.6) * Math.PI * 2.0;
     const breathWave = Math.sin(breathPhase) + 0.18 * Math.sin(breathPhase * 2.0 + 0.6);
-    const wavePump = Math.sin(time * 3.4 - 0.68);
-    const waveDeriv = Math.cos(time * 3.4 - 0.68);
-    const slitherSway = Math.sin(time * 3.1 - 0.60);
-    const rumble = rush * (Math.sin(time * 11.4) * 0.55 + Math.sin(time * 17.8 + 0.8) * 0.45) * 0.032;
-    const landSquat = Math.max(0, Math.min(0.55, -giveAmt * 2.2));
+    const rumble = rush * notDrift * (Math.sin(time * 9.7) * 0.6 + Math.sin(time * 15.1 + 1.0) * 0.4);
+    const swayX = (Math.sin(time * 1.7) * 0.022 + Math.sin(time * 3.9) * 0.009) * notDrift * (1.0 - surgeF) * S;
+    const swayY = (giveAmt * 0.35 + Math.sin(time * 5.3) * 0.015) * (0.25 + 0.75 * notDrift) * (1.0 - 0.6 * surgeF) * S;
 
-    // Exact reference xF turn/carve + whip-tug impulse (lean: 37 deg = 0.645 rad!)
-    const turn = Math.max(-1.35, Math.min(1.35, bank * 0.82 + flankAmt * 0.95 + tugAmt * 0.52));
-    const absTurn = Math.abs(turn);
-    const pumpCrouch = (0.5 + 0.5 * wavePump) * (0.14 + surgeF * 0.09);
-    const crouch = Math.max(0, Math.min(1.0,
-      0.24 + pumpCrouch + surgeF * 0.36 + driftF * 0.34 + absTurn * 0.22 + tuckAmt * 0.42 + landSquat + (isAir ? 0.30 : 0)
-    ));
+    // Effective lateral rein tug (suppressed smoothly during full drift/tuck)
+    const w = Math.max(-1.25, Math.min(1.25, (tugAmt * 0.85 + bank * 0.45) * notDrift * (1.0 - 0.45 * surgeF) * (1.0 - 0.6 * tuck)));
+    const pullR = Math.max(0, w);
+    const pullL = Math.max(0, -w);
+    const absW = pullR + pullL;
 
-    // 1) Hips: athletic weight shift onto the carving edge + springy knee-pump & landing give
-    const foreAftShift = Math.sin(time * 2.8) * 0.10 * riderScaleRatio;
-    const kneePumpDrop = (0.5 + 0.5 * wavePump) * 0.16 * riderScaleRatio;
-    const hipDrop = Math.min(0.52 * riderScaleRatio, (0.16 + surgeF * 0.16 + driftF * 0.16 + tuckAmt * 0.22 + landSquat * 0.20 + (isAir ? 0.14 : 0)) * riderScaleRatio + kneePumpDrop);
-    const hipShiftX = (turn * 0.28 + slitherSway * 0.11) * riderScaleRatio;
-    const hipShiftZ = -foreAftShift + (surgeF * 0.06 + driftF * 0.10) * riderScaleRatio;
+    // 1) Base surfer stance feet (wide A-frame, staggered front-to-back, stepping dynamically!)
+    const surgeStepL = surgeF > 0.01 ? Math.sin(Math.PI * sstep(0.0, 0.55, surgeF)) * 0.12 * S : 0;
+    const surgeStepR = surgeF > 0.01 ? Math.sin(Math.PI * sstep(0.40, 0.95, surgeF)) * 0.12 * S : 0;
+    const driftStep = g > 0.02 ? Math.sin(Math.PI * sstep(0.05, 0.78, g)) * 0.14 * S : 0;
 
+    let footLX = (-0.34 - absW * 0.05 - surgeF * 0.04) * S;
+    let footLZ = (-0.18 + surgeF * 0.08) * S;
+    let footLY = restAnkleY + surgeStepL + (dir > 0 ? driftStep : 0);
+
+    let footRX = (0.34 + absW * 0.05 + surgeF * 0.04) * S;
+    let footRZ = (0.16 - surgeF * 0.06) * S;
+    let footRY = restAnkleY + surgeStepR + (dir < 0 ? driftStep : 0);
+
+    // 2) Pelvis (hips) offset + Torso angles (normal -> surge lean-back -> dive tuck -> drift carve!)
+    let hipX = -0.22 * w * S + swayX;
+    let hipY = (-0.14 - 0.08 * absW - 0.36 * tuck + rumble * 0.025) * S + swayY;
+    let hipZ = (0.04 + 0.24 * surgeF + 0.10 * tuck) * S;
+
+    let hipPitch = 0.14 - 0.38 * surgeF + 0.44 * tuck + rumble * 0.03;
+    let hipYaw = -0.26 * w;
+    let hipRoll = 0.18 * w;
+
+    let spinePitch = 0.04 - 0.24 * surgeF + 0.28 * tuck - breathWave * 0.022;
+    let spineYaw = -0.34 * w;
+    let spineRoll = 0.16 * w;
+
+    // 3) 3D Hand targets & Elbow pole vectors in riderRoot space (before drift spin & pivot lean)
+    //    Left hand pulls back on left turn (pullL), Right hand pulls back on right turn (pullR),
+    //    Both haul back at chest height on Surge, and drop low & forward on Dive tuck!
+    let handLX = (-0.34 - pullL * 0.14 + pullR * 0.10 + surgeF * 0.06) * S;
+    let handLY = (1.16 - pullL * 0.16 - tuck * 0.44 + surgeF * 0.10 + Math.sin(time * 7.1) * 0.014) * S;
+    let handLZ = (-0.54 + pullL * 0.42 - pullR * 0.16 + surgeF * 0.48 - tuck * 0.16) * S;
+
+    let handRX = (0.34 + pullR * 0.14 - pullL * 0.10 - surgeF * 0.06) * S;
+    let handRY = (1.16 - pullR * 0.16 - tuck * 0.44 + surgeF * 0.10 - Math.sin(time * 7.1) * 0.014) * S;
+    let handRZ = (-0.54 + pullR * 0.42 - pullL * 0.16 + surgeF * 0.48 - tuck * 0.16) * S;
+
+    ikElbowPoleL.set(-0.62 - pullL * 0.22, -0.45 - pullL * 0.35, 0.55 + pullL * 0.25);
+    ikElbowPoleR.set(0.62 + pullR * 0.22, -0.45 - pullR * 0.35, 0.55 + pullR * 0.25);
+
+    // 4) EXACT REFERENCE DRIFT 360° SPIN (dX) + WAIST-WRAP + 37° PIVOT LEAN AROUND SUPPORTING FOOT (cX)!
+    let spinRad = 0;
+    let beltWrap = 0;
+    let pivotLeanRad = 0;
+    if (g > 0.005) {
+      // Full 360° spin during drift entry (0.06 .. 0.78), winding the outside rein around the waist!
+      const spinT = sstep(0.06, 0.78, g);
+      spinRad = spinT * Math.PI * 2.0 * dir;
+      beltWrap = sstep(0.03, 0.24, g);
+      const carveHold = sstep(0.42, 1.0, spinT);
+
+      // 37° base carve lean + extra 6° the longer Drift is held!
+      pivotLeanRad = dir * ((37.0 * Math.PI / 180.0) + 0.11 * (1.0 - Math.exp(-riderAnim.held / 2.0))) * sstep(0.18, 0.92, g);
+
+      // Drop hips slightly on spin launch, then brace hard onto the outer boot
+      hipY -= (0.14 * Math.sin(Math.PI * sstep(0.0, 0.28, g)) + 0.10 * carveHold) * S;
+      footLX = footLX * (1 - carveHold) + (-0.28 * dir * S) * carveHold;
+      footRX = footRX * (1 - carveHold) + (0.28 * dir * S) * carveHold;
+
+      // Wrapping hand sweeps cleanly across front of hip/waist to wind the rope; bracing hand holds active rein high & taut!
+      const wrapProgress = sstep(0.45, 0.98, spinT);
+      const wrapLocalX = dir * (-0.06 - 0.18 * wrapProgress) * S;
+      const wrapLocalY = (restHipY + hipY + 0.08 * (1 - wrapProgress)) * 0.95;
+      const wrapLocalZ = (-0.24 + 0.08 * wrapProgress) * S;
+
+      const braceLocalX = -dir * 0.44 * S;
+      const braceLocalY = (1.28 + 0.08 * carveHold) * S;
+      const braceLocalZ = (-0.42 - 0.12 * carveHold) * S;
+
+      if (dir > 0) {
+        handRX = handRX + (wrapLocalX - handRX) * beltWrap;
+        handRY = handRY + (wrapLocalY - handRY) * beltWrap;
+        handRZ = handRZ + (wrapLocalZ - handRZ) * beltWrap;
+        handLX = handLX + (braceLocalX - handLX) * beltWrap;
+        handLY = handLY + (braceLocalY - handLY) * beltWrap;
+        handLZ = handLZ + (braceLocalZ - handLZ) * beltWrap;
+      } else {
+        handLX = handLX + (wrapLocalX - handLX) * beltWrap;
+        handLY = handLY + (wrapLocalY - handLY) * beltWrap;
+        handLZ = handLZ + (wrapLocalZ - handLZ) * beltWrap;
+        handRX = handRX + (braceLocalX - handRX) * beltWrap;
+        handRY = handRY + (braceLocalY - handRY) * beltWrap;
+        handRZ = handRZ + (braceLocalZ - handRZ) * beltWrap;
+      }
+
+      // Rotate pelvis, hands, elbows & feet around Y by spinRad (dX!)
+      if (Math.abs(spinRad) > 1e-4) {
+        const cs = Math.cos(spinRad);
+        const sn = Math.sin(spinRad);
+        const rotXZ = (x, z) => [x * cs - z * sn, x * sn + z * cs];
+        [hipX, hipZ] = rotXZ(hipX, hipZ);
+        [handLX, handLZ] = rotXZ(handLX, handLZ);
+        [handRX, handRZ] = rotXZ(handRX, handRZ);
+        [footLX, footLZ] = rotXZ(footLX, footLZ);
+        [footRX, footRZ] = rotXZ(footRX, footRZ);
+        const eLx = ikElbowPoleL.x, eLz = ikElbowPoleL.z;
+        ikElbowPoleL.x = eLx * cs - eLz * sn;
+        ikElbowPoleL.z = eLx * sn + eLz * cs;
+        const eRx = ikElbowPoleR.x, eRz = ikElbowPoleR.z;
+        ikElbowPoleR.x = eRx * cs - eRz * sn;
+        ikElbowPoleR.z = eRx * sn + eRz * cs;
+      }
+
+      // Pivot lean (cX) around the supporting outer boot!
+      if (Math.abs(pivotLeanRad) > 1e-4) {
+        const pivX = dir > 0 ? footRX : footLX;
+        const pivY = restAnkleY;
+        const cb = Math.cos(pivotLeanRad);
+        const sb = Math.sin(pivotLeanRad);
+        const rotXY = (x, y) => [
+          pivX + (x - pivX) * cb - (y - pivY) * sb,
+          pivY + (x - pivX) * sb + (y - pivY) * cb,
+        ];
+        let fullHipY = restHipY + hipY;
+        [hipX, fullHipY] = rotXY(hipX, fullHipY);
+        hipY = fullHipY - restHipY;
+        [handLX, handLY] = rotXY(handLX, handLY);
+        [handRX, handRY] = rotXY(handRX, handRY);
+        const eLx = ikElbowPoleL.x, eLy = ikElbowPoleL.y;
+        ikElbowPoleL.x = eLx * cb - eLy * sb;
+        ikElbowPoleL.y = eLx * sb + eLy * cb;
+        const eRx = ikElbowPoleR.x, eRy = ikElbowPoleR.y;
+        ikElbowPoleR.x = eRx * cb - eRy * sb;
+        ikElbowPoleR.y = eRx * sb + eRy * cb;
+      }
+    }
+
+    // 5) Conform BOTH boots to the cylindrical worm-back curvature & dune slope (xX)!
+    const curveR = baseRadius * 0.96;
+    footLY += wormBackDropY(footLX, footLZ, curveR, spineSlope);
+    footRY += wormBackDropY(footRX, footRZ, curveR, spineSlope);
+    ikTargetL.set(footLX, footLY, footLZ);
+    ikTargetR.set(footRX, footRY, footRZ);
+
+    // 6) Exact reference 12-iteration pelvis reach solver (iZ) so boots NEVER detach from the worm back!
+    const maxLegReach = (legL1 + legL2) * 0.975;
+    ikSpinQuat.setFromAxisAngle(ikYAxis, -spinRad);
+    ikBankQuat.setFromAxisAngle(ikZAxis, -pivotLeanRad);
+    ikSpinQuat.premultiply(ikBankQuat);
+    ikSocketL.copy(restSocketOffL).applyQuaternion(ikSpinQuat);
+    ikSocketR.copy(restSocketOffR).applyQuaternion(ikSpinQuat);
+    ikPelvisPos.set(hipX, restHipY + hipY, hipZ);
+
+    for (let iter = 0; iter < 12; iter++) {
+      let maxPull = 0;
+      for (let side = 0; side < 2; side++) {
+        const footT = side === 0 ? ikTargetL : ikTargetR;
+        const sock = side === 0 ? ikSocketL : ikSocketR;
+        ikReachDiff.subVectors(footT, ikPelvisPos).sub(sock);
+        const over = ikReachDiff.length() - maxLegReach;
+        if (over > 0) {
+          ikPelvisPos.addScaledVector(ikReachDiff.normalize(), over);
+          if (over > maxPull) maxPull = over;
+        }
+      }
+      if (maxPull < 1e-4) break;
+    }
+    hipX = ikPelvisPos.x;
+    hipY = ikPelvisPos.y - restHipY;
+    hipZ = ikPelvisPos.z;
+
+    // Apply pelvis placement & full spin/lean/tug orientation
     if (riderBones.Hips && riderBoneRestPos.Hips) {
       riderBones.Hips.position.copy(riderBoneRestPos.Hips);
     }
-    riderModelPivot.position.set(hipShiftX, -hipDrop, hipShiftZ);
+    riderModelPivot.position.set(hipX, hipY, hipZ);
     riderAnimatedScene.position.set(0, riderFootOffsetY, 0);
     riderRoot.updateMatrixWorld(true);
-    const hipPitch = 0.16 + crouch * 0.20 + waveDeriv * 0.06 + rumble;
-    const hipYaw = -turn * 0.26 + slitherSway * 0.08;
-    const hipRoll = turn * 0.24 + slitherSway * 0.07;
-    applyBoneLocalDelta('Hips', hipPitch, hipYaw, hipRoll);
 
-    // 2) Spine chain: expressive 37-deg carve lean, shoulder twist into reins, and reference hL breathing!
-    const spinePitch = 0.04 + surgeF * 0.08 + tuckAmt * 0.12 + waveDeriv * 0.045 - breathWave * 0.022;
-    const spineYaw = -turn * 0.18 - slitherSway * 0.05;
-    const spineRoll = turn * 0.14 - slitherSway * 0.04;
+    applyBoneLocalDelta('Hips', hipPitch, hipYaw - spinRad, hipRoll + pivotLeanRad);
+
+    // 7) Spine chain + Neck/Head (gyro-stabilized looking into the turn/horizon!)
     applyBoneLocalDelta('Spine', spinePitch, spineYaw, spineRoll);
-    applyBoneLocalDelta('Spine1', spinePitch * 0.95 - breathWave * 0.018, spineYaw * 1.15, spineRoll * 1.12);
-    applyBoneLocalDelta('Spine2', spinePitch * 0.85 - breathWave * 0.024, spineYaw * 1.25, spineRoll * 1.05);
+    applyBoneLocalDelta('Spine1', spinePitch * 0.92 - breathWave * 0.018, spineYaw * 1.12, spineRoll * 1.08);
+    applyBoneLocalDelta('Spine2', spinePitch * 0.84 - breathWave * 0.022, spineYaw * 1.18, spineRoll * 1.02);
 
-    // 3) Neck & Head: gyro-stabilized looking straight into the turn & horizon
-    const headCounterPitch = -(0.20 + crouch * 0.22 + surgeF * 0.12 + waveDeriv * 0.08) + breathWave * 0.020;
-    const headLookYaw = -turn * 0.42 - slitherSway * 0.07;
-    const headCounterRoll = -turn * 0.26 - slitherSway * 0.06;
+    const headCounterPitch = -(hipPitch * 0.65 + spinePitch * 1.8) + breathWave * 0.020;
+    const headLookYaw = -w * 0.36 + (g > 0.01 ? -dir * 0.35 * sstep(0.35, 1.0, g) : 0);
+    const headCounterRoll = -(hipRoll + pivotLeanRad) * 0.55;
     applyBoneLocalDelta('Neck', headCounterPitch * 0.45, headLookYaw * 0.45, headCounterRoll * 0.45);
     applyBoneLocalDelta('Head', headCounterPitch * 0.55, headLookYaw * 0.55, headCounterRoll * 0.55);
 
-    // 4) EXACT 2-BONE ANALYTIC LEG IK (wide grounded surfer stance bracing against 32-deg flank hang!)
-    const stanceW = (0.36 + absTurn * 0.08 + surgeF * 0.05) * riderScaleRatio;
-    const stepShift = Math.sin(time * 2.8) * 0.04 * riderScaleRatio;
-    ikTargetL.set(-stanceW, restAnkleY, -0.20 * riderScaleRatio + stepShift);
-    ikTargetR.set(stanceW, restAnkleY, 0.18 * riderScaleRatio - stepShift);
-    vFootL.set(-0.14, -0.62, -0.77).normalize();
-    vFootR.set(0.18, -0.62, -0.76).normalize();
-    solveLegIK('LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase', ikTargetL, ikPoleL, vFootL);
-    solveLegIK('RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase', ikTargetR, ikPoleR, vFootR);
+    // 8) Solve BOTH Legs with 2-bone analytic IK + forward knee poles rotated by spinRad!
+    const kneeCS = Math.cos(spinRad);
+    const kneeSN = Math.sin(spinRad);
+    ikKneePoleL.set(-0.22 * kneeCS + 0.97 * kneeSN, 0.06, -0.22 * kneeSN - 0.97 * kneeCS).normalize();
+    ikKneePoleR.set(0.22 * kneeCS + 0.97 * kneeSN, 0.06, 0.22 * kneeSN - 0.97 * kneeCS).normalize();
+    vFootL.set(-0.14 * kneeCS + 0.77 * kneeSN, -0.62 - spineSlope * 0.25, -0.14 * kneeSN - 0.77 * kneeCS).normalize();
+    vFootR.set(0.18 * kneeCS + 0.76 * kneeSN, -0.62 - spineSlope * 0.25, 0.18 * kneeSN - 0.76 * kneeCS).normalize();
 
-    // 5) Shoulders & Arms: expressive asymmetric rein hauling (inside hand hauls back to hip, outside arm extends!)
+    solveLegIK('LeftUpLeg', 'LeftLeg', 'LeftFoot', 'LeftToeBase', ikTargetL, ikKneePoleL, vFootL);
+    solveLegIK('RightUpLeg', 'RightLeg', 'RightFoot', 'RightToeBase', ikTargetR, ikKneePoleR, vFootR);
+
+    // 9) Solve BOTH Arms with 2-bone analytic IK targeting exact 3D rein hand positions!
     applyBoneLocalDelta('LeftShoulder', 0, 0, 0.032 * breathWave);
     applyBoneLocalDelta('RightShoulder', 0, 0, -0.032 * breathWave);
 
-    const reinPump = wavePump * 0.065;
-    const haulL = Math.max(0, -turn) * 0.62 + surgeF * 0.14 + Math.max(0, -tugAmt) * 0.25;
-    const haulR = Math.max(0, turn) * 0.62 + surgeF * 0.14 + Math.max(0, tugAmt) * 0.25;
-    const reachL = Math.max(0, turn) * 0.22;
-    const reachR = Math.max(0, -turn) * 0.22;
-
-    vArmL.set(-0.26 - haulL * 0.14 + reachL * 0.08, -0.52 - crouch * 0.08 + reinPump + haulL * 0.14, -0.78 + haulL * 0.46 - reachL * 0.14).normalize();
-    vForeL.set(-0.12 - haulL * 0.08, -0.14 - crouch * 0.05 - reinPump * 0.6 + haulL * 0.20, -0.96 + haulL * 0.26).normalize();
-    vArmR.set(0.26 + haulR * 0.14 - reachR * 0.08, -0.52 - crouch * 0.08 + reinPump + haulR * 0.14, -0.78 + haulR * 0.46 - reachR * 0.14).normalize();
-    vForeR.set(0.12 + haulR * 0.08, -0.14 - crouch * 0.05 - reinPump * 0.6 + haulR * 0.20, -0.96 + haulR * 0.26).normalize();
-
-    aimBoneShortestArc('LeftArm', 'LeftForeArm', vArmL);
-    aimBoneShortestArc('LeftForeArm', 'LeftHand', vForeL);
-    aimBoneShortestArc('RightArm', 'RightForeArm', vArmR);
-    aimBoneShortestArc('RightForeArm', 'RightHand', vForeR);
+    ikHandL.set(handLX, handLY, handLZ);
+    ikHandR.set(handRX, handRY, handRZ);
+    solveArmIK('LeftArm', 'LeftForeArm', 'LeftHand', ikHandL, ikElbowPoleL.normalize());
+    solveArmIK('RightArm', 'RightForeArm', 'RightHand', ikHandR, ikElbowPoleR.normalize());
 
     if (riderBones.LeftHand && riderBoneRestQuat.LeftHand) {
       riderBones.LeftHand.quaternion.copy(riderBoneRestQuat.LeftHand);
@@ -1458,6 +1812,22 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       riderBones.RightHand.quaternion.copy(riderBoneRestQuat.RightHand);
       riderBones.RightHand.updateMatrixWorld(true);
     }
+
+    // 10) Export exact world-space waist frame for the 44-segment waist-wrapping rope solver (xZ)!
+    riderWound.round = Math.abs(spinRad);
+    riderWound.belt = beltWrap;
+    riderWound.handSign = dir;
+    riderRoot.updateMatrixWorld(true);
+    if (riderBones.Hips) {
+      riderBones.Hips.getWorldPosition(riderWound.hipWorld);
+    } else {
+      riderRoot.getWorldPosition(riderWound.hipWorld);
+      riderWound.hipWorld.y += restHipY;
+    }
+    riderRoot.getWorldQuaternion(tmpRootWorldQuat);
+    riderWound.upWorld.set(0, 1, 0).applyQuaternion(tmpRootWorldQuat).normalize();
+    riderWound.fwdWorld.set(0, 0, -1).applyQuaternion(tmpRootWorldQuat).normalize();
+    riderWound.rightWorld.set(1, 0, 0).applyQuaternion(tmpRootWorldQuat).normalize();
   }
 
   // Exact reference xF 2nd-order spring-damper surfer rider kinematics (flank-hang + whip tug + held + give + tuck!)
@@ -1496,11 +1866,28 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
   scene.add(riderRoot);
 
-  // World-space living wind-whipped sagging ropes (18 segs for smooth dynamic waves & taut snap!)
-  const leftRope = createSaggingRope(0.026, 18, 5);
-  const rightRope = createSaggingRope(0.026, 18, 5);
+  // World-space physical 44-node 6-sided wrapped ropes (convex-hull armor clearance + 360° waist wrap!)
+  const leftRope = createPhysicalWrappedRope(0.025, 44, 6);
+  const rightRope = createPhysicalWrappedRope(0.025, 44, 6);
   scene.add(leftRope.mesh);
   scene.add(rightRope.mesh);
+
+  // Subtle dark-iron grappling hooks gripped inside the rider's hands
+  const handHookGeo = new THREE.CylinderGeometry(0.022, 0.016, 0.42, 6);
+  const handHookMat = new THREE.MeshStandardMaterial({ color: 0x3a2e22, roughness: 0.72, metalness: 0.45 });
+  const leftHandHook = new THREE.Mesh(handHookGeo, handHookMat);
+  const rightHandHook = new THREE.Mesh(handHookGeo, handHookMat);
+  leftHandHook.frustumCulled = false;
+  rightHandHook.frustumCulled = false;
+  scene.add(leftHandHook);
+  scene.add(rightHandHook);
+
+  const ropeArmorClear = {
+    spineA: new THREE.Vector3(),
+    spineB: new THREE.Vector3(),
+    armorRadius: 3.6,
+  };
+  let lastCameraPos = null;
 
   const wake = createSandWake(86);
   scene.add(wake.mesh);
@@ -1688,6 +2075,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       riderRoot.visible = false;
       leftRope.mesh.visible = false;
       rightRope.mesh.visible = false;
+      leftHandHook.visible = false;
+      rightHandHook.visible = false;
       wake.mesh.visible = false;
       return;
     }
@@ -1814,11 +2203,13 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
     coreTube.update(sampleTrail, curDist, baseRadius, time, computeProfileByT);
 
-    // Hide rider & ropes cleanly whenever the worm is buried underground so the rider NEVER pokes through the sand!
+      // Hide rider & ropes cleanly whenever the worm is buried underground so the rider NEVER pokes through the sand!
     const riderVisible = state.diveDepth < 2.8;
     riderRoot.visible = riderVisible;
     leftRope.mesh.visible = riderVisible;
     rightRope.mesh.visible = riderVisible;
+    leftHandHook.visible = riderVisible;
+    rightHandHook.visible = riderVisible;
 
     if (riderVisible) {
       // Exact reference cF.flank = 32 deg cylindrical flank-hang on Drift & sharp turns!
@@ -1841,7 +2232,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       rollQuat.setFromAxisAngle(zAxis, -flankRad);
       riderRoot.quaternion.copy(seg2Quat).multiply(rollQuat);
 
-      // Exact reference xF + hL procedural skeletal animation with 2-bone leg IK & asymmetric rein hauling!
+      // Exact reference wX + dX + cX + iZ procedural 2-bone IK rider solver!
       riderRoot.updateMatrixWorld(true);
       poseCustomRiderSkeleton(
         time,
@@ -1853,23 +2244,28 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         riderAnim.give,
         state.isAirborne,
         state.speed,
-        riderAnim.tug
+        riderAnim.tug,
+        Math.max(-0.55, Math.min(0.55, terrainSlope))
       );
 
-      // Pin lowest boot sole flush onto segment[2]'s exact armor surface (+0.02m -> zero clipping, zero floating!)
+      // Guard against rare floating-point drift without canceling deliberate step-lifts
       pinRiderBootsToArmor();
 
-      // Independent per-side rope tension & living wind-whip physics:
+      // Physical 44-segment wrapped ropes with worm-armor convex-hull clearance & 360° Drift waist-wrap!
       const speedNorm = Math.min(1.4, state.speed / 42.0);
-      const baseSag = Math.max(0.05, 0.32 - state.surgeFactor * 0.22 - Math.abs(flankAmt) * 0.14 - (state.isAirborne ? 0.12 : 0));
+      const baseSag = Math.max(0.04, 0.24 - state.surgeFactor * 0.18 - Math.abs(flankAmt) * 0.12 - (state.isAirborne ? 0.10 : 0));
       const pullDir = flankAmt * 0.95 + riderAnim.tug * 0.45;
-      const leftSag = Math.max(0.02, baseSag - Math.max(0, pullDir) * 0.24 + Math.max(0, -pullDir) * 0.18);
-      const rightSag = Math.max(0.02, baseSag - Math.max(0, -pullDir) * 0.24 + Math.max(0, pullDir) * 0.18);
-      const leftTension = Math.max(0.15, Math.min(1.0, 0.35 + state.surgeFactor * 0.45 + Math.max(0, pullDir) * 0.55));
-      const rightTension = Math.max(0.15, Math.min(1.0, 0.35 + state.surgeFactor * 0.45 + Math.max(0, -pullDir) * 0.55));
+      const leftSag = Math.max(0.015, baseSag - Math.max(0, pullDir) * 0.18 + Math.max(0, -pullDir) * 0.12);
+      const rightSag = Math.max(0.015, baseSag - Math.max(0, -pullDir) * 0.18 + Math.max(0, pullDir) * 0.12);
+      const leftTension = Math.max(0.20, Math.min(1.0, 0.40 + state.surgeFactor * 0.45 + Math.max(0, pullDir) * 0.50));
+      const rightTension = Math.max(0.20, Math.min(1.0, 0.40 + state.surgeFactor * 0.45 + Math.max(0, -pullDir) * 0.50));
+
+      ropeArmorClear.spineA.copy(headGroup.position);
+      ropeArmorClear.spineB.copy(seg2Pos);
+      ropeArmorClear.armorRadius = Math.max(baseRadius * 0.92, segTopLocalY * seg2Scale.y * 0.92);
 
       riderRoot.getWorldQuaternion(tmpRootWorldQuat);
-      tmpHandTip.set(0, -0.02, -0.07).applyQuaternion(tmpRootWorldQuat);
+      tmpHandTip.set(0, -0.02, -0.06).applyQuaternion(tmpRootWorldQuat);
 
       if (riderBones.LeftHand) {
         riderBones.LeftHand.getWorldPosition(tmpHandW).add(tmpHandTip);
@@ -1877,7 +2273,20 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         leftHandAnchor.getWorldPosition(tmpHandW);
       }
       headAnchorLeftObj.getWorldPosition(tmpAnchorW);
-      leftRope.setEndpoints(tmpHandW, tmpAnchorW, leftSag, time, speedNorm, leftTension, -1, state.bank);
+      leftHandHook.position.copy(tmpHandW);
+      leftHandHook.lookAt(tmpAnchorW);
+      leftHandHook.rotateX(Math.PI * 0.5);
+      leftRope.updateRope(tmpAnchorW, tmpHandW, {
+        sagDepth: leftSag,
+        time,
+        speedNorm,
+        tension: leftTension,
+        sideSign: -1,
+        bank: state.bank,
+        wound: riderWound.handSign < 0 ? riderWound : null,
+        armorClear: ropeArmorClear,
+        cameraPos: lastCameraPos,
+      });
 
       if (riderBones.RightHand) {
         riderBones.RightHand.getWorldPosition(tmpHandW).add(tmpHandTip);
@@ -1885,7 +2294,20 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         rightHandAnchor.getWorldPosition(tmpHandW);
       }
       headAnchorRightObj.getWorldPosition(tmpAnchorW);
-      rightRope.setEndpoints(tmpHandW, tmpAnchorW, rightSag, time, speedNorm, rightTension, 1, state.bank);
+      rightHandHook.position.copy(tmpHandW);
+      rightHandHook.lookAt(tmpAnchorW);
+      rightHandHook.rotateX(Math.PI * 0.5);
+      rightRope.updateRope(tmpAnchorW, tmpHandW, {
+        sagDepth: rightSag,
+        time,
+        speedNorm,
+        tension: rightTension,
+        sideSign: 1,
+        bank: state.bank,
+        wound: riderWound.handSign > 0 ? riderWound : null,
+        armorClear: ropeArmorClear,
+        cameraPos: lastCameraPos,
+      });
     }
   }
 
@@ -1990,6 +2412,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     riderRoot.visible = false;
     leftRope.mesh.visible = false;
     rightRope.mesh.visible = false;
+    leftHandHook.visible = false;
+    rightHandHook.visible = false;
     coreTube.mesh.visible = false;
     wake.mesh.visible = false;
     headGroup.visible = true;
@@ -2547,6 +2971,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     if (headMaterial?.userData?.uSandCling) headMaterial.userData.uSandCling.value = state.sandCling;
     if (segmentMaterial?.userData?.uSandCling) segmentMaterial.userData.uSandCling.value = state.sandCling;
 
+    if (options.cameraPos) lastCameraPos = options.cameraPos;
     updateVisuals(time, steer, dt);
     const activeBodyLen = state.segmentCount * segSpacing + 28;
     if (sandParticles) {
