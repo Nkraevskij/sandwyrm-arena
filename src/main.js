@@ -11,6 +11,7 @@ import { createDesertSandParticles } from './world/sandParticles.js';
 import { createEnvironment } from './world/environment.js';
 import { createArenaBoundary } from './world/arena.js';
 import { createSandwyrm } from './entities/sandwyrm.js';
+import { createProceduralWormRenderer } from './entities/wormRenderer.js';
 import { createCrystalsSystem } from './entities/crystals.js';
 import { createBotsSystem } from './entities/bots.js';
 import { checkCollisions } from './game/collision.js';
@@ -210,6 +211,7 @@ async function init() {
 
   const sandwyrm = createSandwyrm(scene, environment.dustTexture, assets, sandParticles);
   const botsSystem = createBotsSystem(scene, assets, environment.rockObstacles, arena, crystals, environment.dustTexture, sandParticles);
+  const wormRenderer = createProceduralWormRenderer(scene, terrain);
   // Track up to 4 live 3D sunken funnel craters (with smooth fade-out after the tail passes!)
   const activePierceHoles = [];
   const stampPierceCrater = (hx, hz, r, isExit) => {
@@ -803,6 +805,14 @@ async function init() {
       sound.update(0.1, 0, 0, false, 0, false, 'dead', 0);
       gradePass.uniforms.uSurgeFactor.value *= 0.9;
     }
+
+    // Update unified continuous GPU procedural worm renderer (player + all 15 bots in ONE draw call!)
+    const activeFog = mode === 'start' ? 0.0029 : 0.00195;
+    wormRenderer.beginFrame(elapsed, camera.position, activeFog, stormLevel);
+    sandwyrm.pushToWormRenderer(wormRenderer);
+    botsSystem.pushToWormRenderer(wormRenderer, camera.position);
+    wormRenderer.setTouchPoints(sandwyrm.getTouchPoints());
+    wormRenderer.endFrame();
 
     gradePass.uniforms.uTime.value = elapsed;
     renderFrame();

@@ -9,6 +9,12 @@ import {
   ReferenceRiderPuppet,
   buildWrappedRopePlaces,
 } from './riderRig.js';
+import {
+  wormRiderS,
+  wormSurfaceR,
+  wormPinConfig,
+  wormClearR,
+} from './wormRenderer.js';
 
 /**
  * Noticeable, logical sandwyrm girth progression:
@@ -2048,36 +2054,41 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     return { scale: 1.0, sinkExtra: 0 };
   }
 
+  const activeSkinVisual = {
+    skinTone: [0.54, 0.50, 0.48],
+    seamTint: [0.95, 0.34, 0.06],
+  };
+  const touchPts = Array.from({ length: 6 }, () => ({ x: 0, y: -1e4, z: 0, r: 0.6 }));
+  const tmpFootL = new THREE.Vector3();
+  const tmpFootR = new THREE.Vector3();
+
+  function sampleWormSpine(s, out) {
+    sampleTrail(s, out);
+    out.y += baseRadius * 0.24;
+    return out;
+  }
+
   function updateVisuals(time, steer, dt = 0) {
+    // Legacy chopped GLB worm meshes stay permanently hidden — rendered by continuous GPU procedural wormRenderer!
+    headGroup.visible = false;
+    bodyInstanced.visible = false;
+    tailLodInstanced.visible = false;
+    coreTube.mesh.visible = false;
+
     if (!state.alive) {
-      headGroup.visible = false;
-      bodyInstanced.visible = false;
-      tailLodInstanced.visible = false;
-      coreTube.mesh.visible = false;
       riderRoot.visible = false;
       leftRope.mesh.visible = false;
       rightRope.mesh.visible = false;
       leftHandHook.visible = false;
       rightHandHook.visible = false;
       wake.mesh.visible = false;
+      for (let i = 0; i < touchPts.length; i++) touchPts[i].y = -1e4;
       return;
     }
-    headGroup.visible = true;
-    bodyInstanced.visible = true;
-    tailLodInstanced.visible = true;
-    coreTube.mesh.visible = true;
     riderRoot.visible = true;
     leftRope.mesh.visible = true;
     rightRope.mesh.visible = true;
-    // Replaced flat floating wake ribbon with real 3D physical sand carving in terrain.js!
     wake.mesh.visible = false;
-
-    const activeSegCount = state.segmentCount;
-    const heroCount = Math.min(HERO_MAX_SEGS, activeSegCount);
-    const lodCount = Math.max(0, activeSegCount - HERO_MAX_SEGS);
-    bodyInstanced.count = heroCount;
-    tailLodInstanced.count = lodCount;
-    const activeBodyLen = activeSegCount * segSpacing;
 
     const headGround = getTerrainHeight(state.x, state.z);
     const vx = Math.sin(state.heading);
@@ -2085,12 +2096,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     const aheadProbe = 3.8;
     const aheadGround = getTerrainHeight(state.x + vx * aheadProbe, state.z + vz * aheadProbe);
     const terrainSlope = (aheadGround - headGround) / aheadProbe;
-    // Identical Y offset as segment[0] + subtle rhythmic muscular plowing nod!
-    const plowWave = Math.sin(time * 3.8) * (0.20 + state.surgeFactor * 0.14);
-    state.y = state.surfaceY + wormScale * 0.35 + plowWave;
+    state.y = state.surfaceY + baseRadius * 0.24;
     state.position.set(state.x, state.y, state.z);
 
-    // Orient head strictly along 3D instantaneous velocity vector + smooth arch pitch when climbing over own body!
+    // Orient logical headGroup strictly along 3D instantaneous velocity vector (used by camera & debug!)
     let pitchSlope = 0;
     if (state.isAirborne) {
       pitchSlope = Math.max(-0.85, Math.min(0.85, state.vy / Math.max(20, state.speed)));
@@ -2101,7 +2110,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       const liftBlend = Math.min(1, state.lift / (baseRadius * 0.65));
       pitchSlope = terrainSlope * 0.72 * (1 - liftBlend) + climbPitch * liftBlend;
     } else {
-      pitchSlope = terrainSlope * 0.72 + state.surgeFactor * 0.08 + Math.cos(time * 3.8) * 0.035;
+      pitchSlope = terrainSlope * 0.72 + state.surgeFactor * 0.08;
     }
     tmpForward.set(vx, pitchSlope, vz).normalize();
 
@@ -2118,86 +2127,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     headGroup.position.copy(state.position);
     headGroup.updateMatrixWorld(true);
 
-    // Pin spine anchored cleanly on head Collar 2 ahead of Ring 4 (seg[0]) where the rider stands!
-    pinSpinePos.copy(state.position);
-    pinSpineFwd.copy(tmpForward);
-    ropeArmorClear.spinePts[0].copy(state.position).addScaledVector(tmpForward, wormScale * 0.72);
-    ropeArmorClear.spinePts[1].copy(state.position).addScaledVector(tmpForward, wormScale * 0.44);
-    ropeArmorClear.spinePts[2].copy(state.position).addScaledVector(tmpForward, wormScale * 0.16);
-    ropeArmorClear.spinePts[3].copy(state.position);
-
-    // Instanced body segments: seg[0] is Ring 4 (the 1st big sawtooth peaked ring right behind Collar 3!)
-    seg2Scale.set(1, 1, 1);
-    let curDist = segSpacing * 0.56;
-    const denomSeg = Math.max(1, activeSegCount - 1);
-    for (let i = 0; i < activeSegCount; i++) {
-      const t = i / denomSeg;
-      const { scale: tailScale, sinkExtra } = computeProfileByT(t);
-      const stepNow = segSpacing * (0.28 + 0.72 * tailScale);
-      if (i > 0) curDist += stepNow;
-
-      const tangentHalfSpan = Math.max(1.0, stepNow * 0.95);
-      sampleTrail(curDist, tmpPos);
-      sampleTrail(Math.max(0, curDist - tangentHalfSpan), tmpPrev);
-      sampleTrail(curDist + tangentHalfSpan, tmpNext);
-
-      const waveAmp = (0.28 + state.surgeFactor * 0.18) * (0.45 + 0.55 * tailScale);
-      const wave = Math.sin(time * 3.4 - i * 0.42) * waveAmp;
-      const yCur = tmpPos.y + wormScale * tailScale * 0.35 - sinkExtra + wave;
-      const yPrev = tmpPrev.y + wormScale * tailScale * 0.35 - sinkExtra;
-      const yNext = tmpNext.y + wormScale * tailScale * 0.35 - sinkExtra;
-
-      tmpForward.set(tmpPrev.x - tmpNext.x, yPrev - yNext, tmpPrev.z - tmpNext.z);
-      if (tmpForward.lengthSq() < 1e-6) tmpForward.set(0, 0, -1);
-      else tmpForward.normalize();
-
-      getTerrainNormal(tmpPos.x, tmpPos.z, tmpNormal);
-      tmpUp.copy(tmpNormal).lerp(upVec, 0.58).normalize();
-      tmpSide.crossVectors(tmpForward, tmpUp).normalize();
-      tmpUp.crossVectors(tmpSide, tmpForward).normalize();
-
-      // Subtle living serpentine lateral slither (zero at i=0 so head weld stays 100% locked!)
-      const slitherEnv = Math.min(1, i / 4.0) * (1.0 - t * 0.55);
-      const latSway = Math.sin(time * 3.1 - i * 0.36) * (0.34 + state.surgeFactor * 0.22) * slitherEnv;
-      tmpPos.x += tmpSide.x * latSway;
-      tmpPos.z += tmpSide.z * latSway;
-
-      tmpNegForward.copy(tmpForward).negate();
-      tmpLookMat.makeBasis(tmpSide, tmpUp, tmpNegForward);
-      tmpQuat.setFromRotationMatrix(tmpLookMat);
-      // Progressive muscular bank rolling down the body during turns & Drift!
-      const segRoll = state.bank * (0.24 + state.driftFactor * 0.24) * Math.exp(-i * 0.085);
-      rollQuat.setFromAxisAngle(zAxis, segRoll);
-      tmpQuat.multiply(rollQuat);
-
-      tmpPos.y = yCur;
-      // Traveling peristaltic muscular pulse down the crisp sawtooth armor rings!
-      const pulse = 1.0 + Math.sin(time * 5.2 - i * 0.50) * (0.036 + state.surgeFactor * 0.026);
-      const s = wormScale * tailScale;
-      tmpScale.set(s * 1.12 * pulse, s * 1.06 * pulse, s * 1.18);
-      if (i === 0) {
-        // Ring 4 (first big sawtooth plate right behind Collar 3): Rider stands heroically right here!
-        riderSpinePos.copy(tmpPos);
-        riderSpineFwd.copy(tmpForward);
-        segRiderScale.copy(tmpScale);
-        seg2Pos.copy(tmpPos);
-        seg2Quat.copy(tmpQuat);
-        seg2Scale.copy(tmpScale);
-        ropeArmorClear.spinePts[4].copy(tmpPos);
-      }
-      tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-      if (i < HERO_MAX_SEGS) {
-        bodyInstanced.setMatrixAt(i, tmpMat);
-      } else {
-        tailLodInstanced.setMatrixAt(i - HERO_MAX_SEGS, tmpMat);
-      }
-    }
-    bodyInstanced.instanceMatrix.needsUpdate = true;
-    tailLodInstanced.instanceMatrix.needsUpdate = true;
-
-    coreTube.update(sampleTrail, curDist, baseRadius, time, computeProfileByT);
-
-      // Hide rider & ropes cleanly whenever the worm is buried underground so the rider NEVER pokes through the sand!
+    // Hide rider & ropes cleanly whenever the worm is buried underground so the rider NEVER pokes through the sand!
     const riderVisible = state.diveDepth < 2.8;
     riderRoot.visible = riderVisible;
     leftRope.mesh.visible = riderVisible;
@@ -2205,9 +2135,21 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     leftHandHook.visible = riderVisible;
     rightHandHook.visible = riderVisible;
 
+    if (!riderVisible) {
+      for (let i = 0; i < touchPts.length; i++) touchPts[i].y = -1e4;
+      return;
+    }
+
     if (riderVisible) {
-      // Exact 1-to-1 ARRAKEEN T$ surface frame on seg[4] (~7.5m behind nose):
-      // Uses WORLD DEFAULT_UP (0, 1, 0) so ZERO double segRoll stacks on top of ±32° flankRad + 37° lean!
+      // Exact 1-to-1 reference T$ surface frame at s = xJ(R) = 2.31 * R (the sculpted flat saddle behind the brow!)
+      const sRide = wormRiderS(baseRadius);
+      sampleWormSpine(sRide, riderSpinePos);
+      sampleWormSpine(Math.max(0, sRide - 0.65), tmpPrev);
+      sampleWormSpine(sRide + 0.65, tmpNext);
+      riderSpineFwd.subVectors(tmpPrev, tmpNext);
+      if (riderSpineFwd.lengthSq() < 1e-6) riderSpineFwd.copy(tmpForward);
+      else riderSpineFwd.normalize();
+
       const flankAmt = getFlankFactor(riderSpring);
       const flankRad = flankAmt * RIDER_CFG.flank * Math.PI / 180.0;
       const cosPhi = Math.cos(flankRad);
@@ -2218,18 +2160,16 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       else riderSpineR.normalize();
       riderSpineU.crossVectors(riderSpineR, riderSpineFwd).normalize();
 
-      const armorTopY = segTopLocalY * segRiderScale.y * 0.84;
-      const armorSideR = segRiderScale.x * 0.36;
-      riderRoot.position
-        .copy(riderSpinePos)
-        .addScaledVector(riderSpineU, armorTopY * cosPhi)
-        .addScaledVector(riderSpineR, armorSideR * sinPhi);
-
+      const surfR = wormSurfaceR(baseRadius, sRide) - 0.02;
       riderFlankN
         .copy(riderSpineU)
         .multiplyScalar(cosPhi)
         .addScaledVector(riderSpineR, sinPhi)
         .normalize();
+      riderRoot.position
+        .copy(riderSpinePos)
+        .addScaledVector(riderFlankN, surfR);
+
       riderBasisX.crossVectors(riderSpineFwd, riderFlankN).normalize();
       riderBasisZ.copy(riderSpineFwd).negate();
       riderBasisMat.makeBasis(riderBasisX, riderFlankN, riderBasisZ);
@@ -2244,28 +2184,38 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       if (!state.riderWorldPos) state.riderWorldPos = new THREE.Vector3();
       state.riderWorldPos.copy(riderRoot.position);
 
-      // Forward grappling pins anchored cleanly onto Collar 2 (~4.8m ahead of Ring 4 rider!)
+      // Exact 1-to-1 reference E$ & CJ(R) grappling pins right behind the 5 mouth brow petals (sPin = 0.7524 * R)!
+      const pinCfg = wormPinConfig(baseRadius);
+      const sPin = pinCfg.sPin;
+      sampleWormSpine(sPin, pinSpinePos);
+      sampleWormSpine(Math.max(0, sPin - 0.55), tmpPrev);
+      sampleWormSpine(sPin + 0.55, tmpNext);
+      pinSpineFwd.subVectors(tmpPrev, tmpNext);
+      if (pinSpineFwd.lengthSq() < 1e-6) pinSpineFwd.copy(tmpForward);
+      else pinSpineFwd.normalize();
+
       pinSpineR.crossVectors(pinSpineFwd, upVec);
       if (pinSpineR.lengthSq() < 1e-5) pinSpineR.set(1, 0, 0);
       else pinSpineR.normalize();
       pinSpineU.crossVectors(pinSpineR, pinSpineFwd).normalize();
 
-      const pinAng = 0.56;
-      const pinTopY = segTopLocalY * seg2Scale.y * 0.78;
-      const pinSideR = seg2Scale.x * 0.30;
-      const pinAheadOff = wormScale * 0.54;
+      const pinAng = pinCfg.angle;
+      const pinR = Math.max(wormSurfaceR(baseRadius, sPin), wormSurfaceR(baseRadius, sPin + 0.12)) + pinCfg.up;
       tmpPinLeftW
         .copy(pinSpinePos)
-        .addScaledVector(pinSpineFwd, pinAheadOff)
-        .addScaledVector(pinSpineU, pinTopY * Math.cos(pinAng))
-        .addScaledVector(pinSpineR, -pinSideR * Math.sin(pinAng));
+        .addScaledVector(pinSpineU, Math.cos(pinAng) * pinR)
+        .addScaledVector(pinSpineR, -Math.sin(pinAng) * pinR);
       tmpPinRightW
         .copy(pinSpinePos)
-        .addScaledVector(pinSpineFwd, pinAheadOff)
-        .addScaledVector(pinSpineU, pinTopY * Math.cos(pinAng))
-        .addScaledVector(pinSpineR, pinSideR * Math.sin(pinAng));
+        .addScaledVector(pinSpineU, Math.cos(pinAng) * pinR)
+        .addScaledVector(pinSpineR, Math.sin(pinAng) * pinR);
       leftHook.visible = false;
       rightHook.visible = false;
+
+      // Exact 5-point curved spine clearance from brow pin (sPin) to rider saddle (sRide)
+      for (let k = 0; k < 5; k++) {
+        sampleWormSpine(sPin + ((sRide - sPin) * k) / 4, ropeArmorClear.spinePts[k]);
+      }
 
       // Transform armor pin world positions into 1.80m puppet space (lines[0]=Left, lines[1]=Right)
       tmpInvMountMat.copy(riderModelPivot.matrixWorld).invert();
@@ -2274,6 +2224,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
       let activeWound = null;
       if (riderPuppet) {
+        const slopeSurf = (wormSurfaceR(baseRadius, sRide - 0.3) - wormSurfaceR(baseRadius, sRide + 0.3)) / 0.6;
         activeWound = riderPuppet.applyInputs({
           at: riderSpring.at,
           dir: riderSpring.dir,
@@ -2285,13 +2236,25 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           rush: Math.min(1, state.speed / 47.0),
           t: time,
           R: Math.max(2.0, baseRadius / liveRiderWorldScale),
-          slope: Math.max(-0.50, Math.min(0.50, riderSpineFwd.y)),
+          slope: Math.max(-0.50, Math.min(0.50, riderSpineFwd.y + slopeSurf * 0.2)),
           lines: riderLinePins,
         }, dt);
         riderRoot.updateMatrixWorld(true);
       }
 
-      // Living physical 44-segment cables: dynamic per-side sag/tension + wind-whip + 5-point curved armor clearance!
+      // Export live world-space boot & pin contact shadow points (uTouch) for grounded shading on worm hide!
+      if (riderBones.LeftFoot) {
+        riderBones.LeftFoot.getWorldPosition(tmpFootL);
+        touchPts[0].x = tmpFootL.x; touchPts[0].y = tmpFootL.y; touchPts[0].z = tmpFootL.z; touchPts[0].r = 0.65;
+      }
+      if (riderBones.RightFoot) {
+        riderBones.RightFoot.getWorldPosition(tmpFootR);
+        touchPts[1].x = tmpFootR.x; touchPts[1].y = tmpFootR.y; touchPts[1].z = tmpFootR.z; touchPts[1].r = 0.65;
+      }
+      touchPts[2].x = tmpPinLeftW.x; touchPts[2].y = tmpPinLeftW.y; touchPts[2].z = tmpPinLeftW.z; touchPts[2].r = 0.72;
+      touchPts[3].x = tmpPinRightW.x; touchPts[3].y = tmpPinRightW.y; touchPts[3].z = tmpPinRightW.z; touchPts[3].r = 0.72;
+
+      // Living physical 44-segment cables: dynamic per-side sag/tension + wind-whip + exact brow armor clearance!
       const speedNorm = Math.min(1.4, state.speed / 42.0);
       const pullDir = flankAmt * 0.95 + riderSpring.tug * 0.60;
       const baseSag = Math.max(0.04, 0.22 - state.surgeFactor * 0.16 - Math.abs(flankAmt) * 0.12 - (state.isAirborne ? 0.08 : 0));
@@ -2300,9 +2263,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       const leftTension = Math.max(0.22, Math.min(1.0, 0.42 + state.surgeFactor * 0.48 + Math.max(0, pullDir) * 0.50));
       const rightTension = Math.max(0.22, Math.min(1.0, 0.42 + state.surgeFactor * 0.48 + Math.max(0, -pullDir) * 0.50));
 
-      ropeArmorClear.spinePts[0].copy(pinSpinePos).addScaledVector(pinSpineFwd, pinAheadOff * 1.15);
-      ropeArmorClear.armorTopR = Math.max(baseRadius * 0.95, segTopLocalY * segRiderScale.y * 0.96);
-      ropeArmorClear.armorSideR = Math.max(baseRadius * 0.80, segRiderScale.x * 0.40);
+      const midS = 0.5 * (sPin + sRide);
+      ropeArmorClear.armorTopR = wormClearR(baseRadius, midS, 0.0) + 0.06;
+      ropeArmorClear.armorSideR = wormSurfaceR(baseRadius, midS) + 0.05;
 
       if (riderBones.LeftHand) {
         riderBones.LeftHand.getWorldPosition(tmpHandW);
@@ -3137,8 +3100,19 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     return outArr;
   }
 
+  const SKIN_TONES = {
+    obsidian:  { skinTone: [0.54, 0.50, 0.48], seamTint: [0.95, 0.34, 0.06] },
+    dune_gold: { skinTone: [1.38, 1.12, 0.74], seamTint: [0.95, 0.56, 0.12] },
+    crimson:   { skinTone: [1.28, 0.60, 0.46], seamTint: [1.05, 0.28, 0.08] },
+    ivory:     { skinTone: [1.62, 1.48, 1.26], seamTint: [0.85, 0.60, 0.24] },
+    emerald:   { skinTone: [0.58, 1.04, 0.80], seamTint: [0.28, 0.76, 0.46] },
+  };
+
   function setSkin(skinId) {
     const skin = PLAYER_SKINS.find((s) => s.id === skinId) || PLAYER_SKINS[0];
+    const preset = SKIN_TONES[skin.id] || SKIN_TONES.obsidian;
+    activeSkinVisual.skinTone = preset.skinTone;
+    activeSkinVisual.seamTint = preset.seamTint;
     const applyTo = (mat) => {
       if (!mat?.userData) return;
       if (mat.userData.uSkinFlank) mat.userData.uSkinFlank.value.setHex(skin.flank);
@@ -3152,6 +3126,25 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       coreTube.mesh.material.color.setHex(skin.core);
     }
     return skin;
+  }
+
+  function pushToWormRenderer(wormRenderer) {
+    if (!state.alive && !state.dying) return;
+    const bodyLen = Math.max(46, state.displayLength * 0.78);
+    const dissolve = state.dying ? Math.min(1.0, state.deathTime / 1.75) : 0.0;
+    wormRenderer.pushWorm({
+      sampleFn: sampleWormSpine,
+      radius: baseRadius,
+      bodyLen,
+      dissolve,
+      seamTint: activeSkinVisual.seamTint,
+      skinTone: activeSkinVisual.skinTone,
+      surgeGlow: state.surgeFactor,
+    });
+  }
+
+  function getTouchPoints() {
+    return touchPts;
   }
 
   return {
@@ -3170,6 +3163,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     getDiveWaveNodes,
     stampToCarveMap,
     sampleTrail,
+    pushToWormRenderer,
+    getTouchPoints,
     getHeadForwardWorld: () => {
       const v = new THREE.Vector3(0, 0, -1);
       v.applyQuaternion(headGroup.quaternion);

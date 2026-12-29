@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getTerrainHeight, getTerrainNormal, SUN_DIR } from '../world/terrain.js';
 import { ARENA_RADIUS } from '../world/arena.js';
 import { computeWormRadius, createNormalPuffTexture } from './sandwyrm.js';
+import { wormRiderS, wormSurfaceR } from './wormRenderer.js';
 
 /**
  * 11 intelligent, growing AI bot sandwyrms sharing TWO InstancedMesh draw calls
@@ -1283,11 +1284,17 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         headInstanced.setMatrixAt(bi, tmpMat);
       }
 
-      // Render hooded rider standing on Ring 4 (seg[0]) right behind Collar 3 on nearby alive non-diving bots!
+      // Legacy chopped GLB bot meshes stay hidden — rendered by continuous GPU procedural wormRenderer!
+      headInstanced.visible = false;
+      segInstanced.visible = false;
+      botCoreInstanced.visible = false;
+      botShadowInstanced.visible = false;
+
+      // Render hooded rider standing at exact procedural saddle s = 2.31 * R on nearby alive non-diving bots!
       if (bot.alive && camDist < 310 && bot.diveDepth < 2.2 && riderCursor < 10) {
-        const rDist = bot.segSpacing * 0.56;
+        const rDist = wormRiderS(bot.radius);
         sampleTrail(bot.trail, rDist, tmpPos);
-        const rFootY = tmpPos.y + bot.wormScale * 0.16 + segTopLocalY * bot.wormScale * 0.96 + 0.04;
+        const rFootY = tmpPos.y + bot.radius * 0.24 + wormSurfaceR(bot.radius, rDist) - 0.05;
         tmpQuat.setFromAxisAngle(upVec, -bot.heading);
         botRollQuat.setFromAxisAngle(zAxis, -bot.bank * (0.28 + (bot.wantDrift ? 0.28 : 0)));
         tmpQuat.multiply(botRollQuat);
@@ -1296,6 +1303,28 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         tmpMat.compose(tmpPos, tmpQuat, tmpScale);
         riderInstanced.setMatrixAt(riderCursor++, tmpMat);
       }
+
+      // Advance progressive death crystal burst wave for dying bots!
+      if (bot.dying) {
+        const segN = Math.max(1, bot.segmentCount);
+        const denomSeg = Math.max(1, segN - 1);
+        for (let i = bot.deathWaveIdx; i < segN; i++) {
+          const segD = Math.max(0, Math.min(1, (bot.deathTime - (i / denomSeg) * 1.28) / 0.52));
+          if (segD >= 0.38) {
+            bot.deathWaveIdx = i + 1;
+            if (i % 2 === 0) {
+              sampleTrail(bot.trail, (i + 0.45) * bot.segSpacing, tmpPos);
+              if (sandParticles && camDist < 320) {
+                sandParticles.spawnBurst(tmpPos.x, getTerrainHeight(tmpPos.x, tmpPos.z), tmpPos.z, 0.95, Math.max(0.85, bot.radius / 3.8), 10);
+              }
+              crystals.spawnDropped(tmpPos.x, tmpPos.z, bot.deathCrystalVal);
+            }
+          } else {
+            break;
+          }
+        }
+      }
+      continue;
 
       // Rock-steady segment count within 680 slots (15 * 44 = 660 <= 680) — ZERO distance-threshold snapping or slot stealing!
       const remainingSlots = Math.max(0, TOTAL_SEG_SLOTS - segCursor);
@@ -1573,6 +1602,45 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     return out;
   }
 
+  const BOT_SEAM_TINTS = [
+    [0.52, 0.36, 0.16],
+    [0.24, 0.44, 0.42],
+    [0.62, 0.18, 0.08],
+    [0.44, 0.42, 0.18],
+    [0.52, 0.24, 0.38],
+    [0.32, 0.36, 0.52],
+    [0.62, 0.46, 0.14],
+    [0.58, 0.22, 0.18],
+    [0.34, 0.48, 0.32],
+  ];
+
+  function pushToWormRenderer(wormRenderer, cameraPos) {
+    for (let bi = 0; bi < bots.length; bi++) {
+      const bot = bots[bi];
+      if (!bot.alive && !bot.dying) continue;
+      const bodyLen = Math.max(44, (bot.displayLength || bot.length) * 0.78);
+      const dissolve = bot.dying ? Math.min(1.0, bot.deathTime / 1.75) : 0.0;
+      const camDist = cameraPos ? Math.hypot(bot.x - cameraPos.x, bot.z - cameraPos.z) : 0;
+      const farLift = Math.min(1.2, Math.max(0, (camDist - 140) * 0.0028));
+      const yOff = bot.radius * 0.24 + farLift;
+      const tCol = bot.tint;
+      const seam = BOT_SEAM_TINTS[bi % BOT_SEAM_TINTS.length];
+      wormRenderer.pushWorm({
+        sampleFn: (s, out) => {
+          sampleTrail(bot.trail, s, out);
+          out.y += yOff;
+          return out;
+        },
+        radius: bot.radius,
+        bodyLen,
+        dissolve,
+        seamTint: seam,
+        skinTone: [0.75 + tCol.r * 0.65, 0.72 + tCol.g * 0.60, 0.68 + tCol.b * 0.55],
+        surgeGlow: bot.isSurging ? 0.85 : 0.0,
+      });
+    }
+  }
+
   return {
     bots,
     update,
@@ -1581,6 +1649,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     getHeadScreenLabels,
     appendCarvePoints,
     getDiveWaveNodes,
-    getVisibleSegmentCount: () => segInstanced.count,
+    pushToWormRenderer,
+    getVisibleSegmentCount: () => bots.filter((b) => b.alive || b.dying).length,
   };
 }
