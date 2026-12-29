@@ -1925,6 +1925,14 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     driftEnergy: 1.0,
     driftLocked: false,
     driftActive: false,
+    driftSlide: false,
+    driftDir: 1,
+    driftWDir: 1,
+    driftBuild: 0,
+    driftPower: 0,
+    lean: 0,
+    heightRel: 0,
+    riderSpring: null,
     surgeCharge: 1.0,
     surgeLocked: false,
     heading: 0.16,
@@ -1944,10 +1952,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   bodyInstanced.count = Math.min(HERO_MAX_SEGS, initialSegCount);
   tailLodInstanced.count = Math.max(0, initialSegCount - HERO_MAX_SEGS);
 
-  // Exact 1.000m-spaced O(1) Ring-Buffer 3D Spine (1-to-1 Ep architecture!):
-  // Every ring entry is interpolated to EXACTLY 1.000m arc-length spacing -> O(1) direct index lookup,
-  // zero binary search, zero irregular step spacing jitter, zero GC!
-  const TRAIL_CAP = 512;
+  // Exact 1.000m-spaced O(1) Ring-Buffer 3D Spine with 4-point Catmull-Rom cubic interpolation (1-to-1 Ep.along()!):
+  // 2048m capacity guarantees silky-smooth, unbroken tails even for 1500m+ mega-leviathans (ZERO tail pinching/folding!)
+  const TRAIL_CAP = 2048;
   const TRAIL_MASK = TRAIL_CAP - 1;
   const trX = new Float32Array(TRAIL_CAP);
   const trY = new Float32Array(TRAIL_CAP);
@@ -1966,8 +1973,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   }
 
   function seedTrail(startX, startZ, startHeading, forLen = startLength) {
-    const neededMeters = Math.max(260, Math.ceil(forLen * 0.95 + 70));
-    const seedSteps = Math.min(TRAIL_CAP - 2, neededMeters);
+    const neededMeters = Math.max(320, Math.ceil(forLen * 1.15 + 120));
+    const seedSteps = Math.min(TRAIL_CAP - 4, neededMeters);
     const xs = new Float32Array(seedSteps);
     const ys = new Float32Array(seedSteps);
     const zs = new Float32Array(seedSteps);
@@ -1992,8 +1999,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   seedTrail(state.x, state.z, state.heading, startLength);
 
   function sampleTrail(dist, outVec) {
-    if (trCount === 0) return outVec.set(state.x, state.surfaceY, state.z);
-    if (dist <= 0) return outVec.set(state.x, state.surfaceY, state.z);
+    if (trCount === 0 || dist <= 0) return outVec.set(state.x, state.surfaceY, state.z);
     if (dist <= trAcc && trAcc > 1e-6) {
       const f = dist / trAcc;
       return outVec.set(
@@ -2002,20 +2008,28 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         state.z + (trZ[trHead] - state.z) * f
       );
     }
-    const u = dist - trAcc;
-    const maxK = trCount - 1;
-    if (u >= maxK) {
-      const oldIdx = (trHead - maxK) & TRAIL_MASK;
-      return outVec.set(trX[oldIdx], trY[oldIdx], trZ[oldIdx]);
-    }
-    const k = Math.floor(u);
-    const f = u - k;
-    const idxA = (trHead - k) & TRAIL_MASK;
-    const idxB = (trHead - k - 1) & TRAIL_MASK;
+    const maxS = Math.max(0, trCount - 4);
+    const s = Math.min(dist - trAcc, maxS);
+    const c = Math.floor(s);
+    const l = s - c;
+    const i0 = (trHead - Math.max(c - 1, 0)) & TRAIL_MASK;
+    const i1 = (trHead - c) & TRAIL_MASK;
+    const i2 = (trHead - c - 1) & TRAIL_MASK;
+    const i3 = (trHead - c - 2) & TRAIL_MASK;
+    // Exact Catmull-Rom cubic weights (1-to-1 Ep.along()) -> C1-continuous, zero polygonal kinks on turns or tail!
+    const l2 = l * l;
+    const l3 = l2 * l;
+    const m = c > 0 ? (-0.5 * l + l2 - 0.5 * l3) : 0;
+    const h = 1.0 - 2.5 * l2 + 1.5 * l3;
+    const g = 0.5 * l + 2.0 * l2 - 1.5 * l3;
+    const w3 = -0.5 * l2 + 0.5 * l3;
+    const v = c > 0 ? 0 : (-0.5 * l + l2 - 0.5 * l3);
+    const w1 = h + 2.0 * v;
+    const w2 = g - v;
     return outVec.set(
-      trX[idxA] + (trX[idxB] - trX[idxA]) * f,
-      trY[idxA] + (trY[idxB] - trY[idxA]) * f,
-      trZ[idxA] + (trZ[idxB] - trZ[idxA]) * f
+      trX[i0] * m + trX[i1] * w1 + trX[i2] * w2 + trX[i3] * w3,
+      trY[i0] * m + trY[i1] * w1 + trY[i2] * w2 + trY[i3] * w3,
+      trZ[i0] * m + trZ[i1] * w1 + trZ[i2] * w2 + trZ[i3] * w3
     );
   }
 
@@ -2254,14 +2268,14 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       touchPts[2].x = tmpPinLeftW.x; touchPts[2].y = tmpPinLeftW.y; touchPts[2].z = tmpPinLeftW.z; touchPts[2].r = 0.72;
       touchPts[3].x = tmpPinRightW.x; touchPts[3].y = tmpPinRightW.y; touchPts[3].z = tmpPinRightW.z; touchPts[3].r = 0.72;
 
-      // Living physical 44-segment cables: dynamic per-side sag/tension + wind-whip + exact brow armor clearance!
-      const speedNorm = Math.min(1.4, state.speed / 42.0);
+      // Taut, weighty dark cables from rider hands to mouth brow hooks (1-to-1 reference tension!)
+      const speedNorm = Math.min(1.4, state.speed / 38.0);
       const pullDir = flankAmt * 0.95 + riderSpring.tug * 0.60;
-      const baseSag = Math.max(0.04, 0.22 - state.surgeFactor * 0.16 - Math.abs(flankAmt) * 0.12 - (state.isAirborne ? 0.08 : 0));
-      const leftSag = Math.max(0.015, baseSag - Math.max(0, pullDir) * 0.16 + Math.max(0, -pullDir) * 0.12);
-      const rightSag = Math.max(0.015, baseSag - Math.max(0, -pullDir) * 0.16 + Math.max(0, pullDir) * 0.12);
-      const leftTension = Math.max(0.22, Math.min(1.0, 0.42 + state.surgeFactor * 0.48 + Math.max(0, pullDir) * 0.50));
-      const rightTension = Math.max(0.22, Math.min(1.0, 0.42 + state.surgeFactor * 0.48 + Math.max(0, -pullDir) * 0.50));
+      const baseSag = Math.max(0.015, 0.055 - state.surgeFactor * 0.035 - Math.abs(flankAmt) * 0.03 - (state.isAirborne ? 0.02 : 0));
+      const leftSag = Math.max(0.008, baseSag - Math.max(0, pullDir) * 0.035 + Math.max(0, -pullDir) * 0.025);
+      const rightSag = Math.max(0.008, baseSag - Math.max(0, -pullDir) * 0.035 + Math.max(0, pullDir) * 0.025);
+      const leftTension = Math.max(0.55, Math.min(1.0, 0.72 + state.surgeFactor * 0.24 + Math.max(0, pullDir) * 0.26));
+      const rightTension = Math.max(0.55, Math.min(1.0, 0.72 + state.surgeFactor * 0.24 + Math.max(0, -pullDir) * 0.26));
 
       const midS = 0.5 * (sPin + sRide);
       ropeArmorClear.armorTopR = wormClearR(baseRadius, midS, 0.0) + 0.06;
@@ -2599,10 +2613,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       surgeDropAccum = 0;
     }
 
-    const baseSpeed = 36;
-    const surgeSpeed = 62;
+    const baseSpeed = 30;
+    const surgeSpeed = 52;
 
-    // Dive energy: lasts 5.0s underground, recharges in 5.0s (min 20% to re-engage, 0.4s min hold)
+    // Dive energy: lasts 5.0s underground, recharges in 5.0s (min 20% to re-engage, 0.5s min hold)
     const wasDiving = state.diveActive;
     const wantDive = Boolean(options.diving);
     if (wantDive) {
@@ -2613,34 +2627,29 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     if (state.diveActive) {
       state.diveEnergy = Math.max(0, state.diveEnergy - dt / 5.0);
       state.diveTimer += dt;
-      if (state.diveEnergy <= 0 || (!wantDive && state.diveTimer > 0.4)) {
+      if (state.diveEnergy <= 0 || (!wantDive && state.diveTimer > 0.5)) {
         state.diveActive = false;
       }
     } else {
       state.diveEnergy = Math.min(1, state.diveEnergy + dt / 5.0);
-      if (wantDive && !state.diveLatch && !state.isAirborne && state.sink <= 0.08 && state.diveEnergy >= 0.20) {
+      if (wantDive && !state.diveLatch && !state.isAirborne && state.sink <= 0.06 && state.diveEnergy >= 0.20) {
         state.diveActive = true;
         state.diveLatch = true;
         state.diveTimer = 0;
       }
     }
     state.diveLocked = !state.diveActive && state.diveEnergy < 0.20;
-    // 1-shot dramatic twin-curtain plunge splash on Dive entry (ref_dive_seq Frame 4!)
-    if (state.diveActive && !wasDiving) {
-      const gNow = getTerrainHeight(state.x, state.z);
-      const rs = Math.max(1.0, baseRadius / 3.6);
-      if (sandParticles) {
-        sandParticles.spawnBurst(state.x, gNow, state.z, 1.15, rs, 24);
-      } else {
-        sandSpray.spawnSideSpray(state.x, gNow, state.z, state.heading, state.speed * 0.9, baseRadius, 18, 1.35, 0);
-        dustPlume.spawnBurst(state.x, gNow, state.z, 22, 1.15 * rs);
-      }
-      if (options.onImpact) options.onImpact(0.55);
-    }
 
-    // Exact 1-to-1 Ep smooth speed & angular turn inertia (damp = 2.6 for speed, 9/20 for turn!)
-    const targetSpeed = baseSpeed + (surgeSpeed - baseSpeed) * state.surgeFactor + (state.diveActive ? 7.5 : 0) - state.driftFactor * 3.5;
-    state.speed += (targetSpeed - state.speed) * (1 - Math.exp(-2.6 * dt));
+    // Exact 1-to-1 reference dive plunge geyser ($u + Qu)!
+    if (state.diveActive && !wasDiving) {
+      if (sandParticles && sandParticles.spawnEventBurst) {
+        sandParticles.spawnEventBurst('dive', state.x, state.z, state.heading, state.speed, baseRadius, 1.0);
+      } else if (sandParticles) {
+        sandParticles.spawnBurst(state.x, getTerrainHeight(state.x, state.z), state.z, 1.25, Math.max(1.0, baseRadius / 3.6), 30);
+      }
+      if (options.onEvent) options.onEvent('dive', 0.8);
+      if (options.onImpact) options.onImpact(0.45);
+    }
 
     const TWO_PI = Math.PI * 2;
     const wrapA = (a) => ((((a + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI) - Math.PI;
@@ -2648,54 +2657,78 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
       return t * t * (3 - 2 * t);
     };
-    const sizeTurnScale = 1.0 - 0.14 * sstep(4.0, 8.0, baseRadius);
-    // Smooth, weighty normal steering (1.48 rad/s), while Shift (Drift) still carves sharp turns (~3.33 rad/s)!
-    const maxTurnRate = (1.48 - state.surgeFactor * 0.18) * (1.0 + state.driftFactor * 1.25) * sizeTurnScale;
 
-    let desiredTurn = 0;
+    // Exact 1-to-1 reference lean + locked Drift slide (stepDrift + poseDrift)!
+    let rawSteer = Math.max(-1, Math.min(1, steer));
     if (typeof options.targetHeading === 'number') {
       const diff = wrapA(options.targetHeading - state.heading);
-      desiredTurn = Math.max(-maxTurnRate, Math.min(maxTurnRate, diff * 4.2));
-    } else {
-      desiredTurn = Math.max(-1, Math.min(1, steer)) * maxTurnRate;
+      rawSteer = Math.max(-1, Math.min(1, diff * 2.2));
     }
+    state.lean += (rawSteer - state.lean) * (1 - Math.exp(-10.0 * dt));
 
-    // Smooth responsive turn inertia (normal = 11.5 for fluid weight; Drift = 9.0 for sweeping carves)
-    const turnDamp = state.driftActive ? 9.0 : 11.5;
-    state.turnRate += (desiredTurn - state.turnRate) * (1 - Math.exp(-turnDamp * dt));
+    const wantDriftDir = Math.abs(state.lean) > 0.04 ? Math.sign(state.lean) : 0;
+    const canSlide = state.driftActive && wantDriftDir !== 0;
+    if (!state.driftSlide && canSlide && state.driftEnergy > 0.12) {
+      state.driftSlide = true;
+      state.driftWDir = wantDriftDir;
+    }
+    if (state.driftSlide) {
+      if (!state.driftActive || state.driftEnergy <= 0.01 || wantDriftDir === -state.driftWDir) {
+        state.driftSlide = false;
+      }
+    }
+    if (state.driftBuild <= 0.001) state.driftDir = state.driftWDir;
+    const sameDir = state.driftSlide && state.driftDir === state.driftWDir;
+    state.driftBuild = Math.max(0, Math.min(1, state.driftBuild + (sameDir ? dt / 0.95 : -dt / (state.driftSlide ? 0.38 : 0.62))));
+    state.driftPower = Math.max(0, Math.min(1, state.driftPower + (state.driftSlide ? dt / 0.36 : -dt / 0.10)));
+    const smoothDrift = sstep(0, 1, state.driftPower);
+    state.driftFactor = smoothDrift;
+
+    // Exact 1-to-1 Ep.stepHeading() turning, drift carving & responsive mid-air steering!
+    const surgeT = sstep(0.35, 1.0, state.surgeFactor);
+    const sizeTurnScale = 1.0 - 0.14 * sstep(4.0, 8.0, baseRadius);
+    const normTurn = state.lean * (1.28 - 0.34 * surgeT);
+    const driftTurn = state.driftWDir * 2.25;
+    const targetTurn = (normTurn + (driftTurn - normTurn) * smoothDrift) * sizeTurnScale;
+    const turnDamp = state.driftSlide ? 9.0 : 20.0;
+    state.turnRate += (targetTurn - state.turnRate) * (1 - Math.exp(-turnDamp * dt));
     if (state.isAirborne) {
-      state.turnRate *= Math.pow(0.92, Math.min(1, dt * 20));
+      // Reference fa airborne steering: keeps sweeping mid-air turns responsive without over-spinning!
+      state.turnRate *= Math.pow(0.68, Math.min(1, dt * 20));
     }
     state.heading = wrapA(state.heading + state.turnRate * dt);
+
+    // Exact 1-to-1 Ep speed damping (base 30 -> Surge 52, Drift -3.5, damp 2.6)
+    const targetSpeed = baseSpeed + (surgeSpeed - baseSpeed) * surgeT + (state.diveActive ? 6.0 : 0) - 3.5 * smoothDrift;
+    state.speed += (targetSpeed - state.speed) * (1 - Math.exp(-2.6 * dt));
 
     // Gentle optional external steering bias (e.g. sandstorm arena turn-back)
     if (options.turnBias) {
       state.heading = wrapA(state.heading + options.turnBias * dt);
     }
 
-    const appliedTurnNorm = Math.max(-1, Math.min(1, state.turnRate / Math.max(0.5, maxTurnRate)));
-    state.bank += (appliedTurnNorm - state.bank) * (1 - Math.exp(-8.5 * dt));
+    const driftN = sstep(0.7, 1.0, state.driftBuild);
+    state.bank = Math.max(-1, Math.min(1, state.lean * 0.55 * (1 - driftN) + state.driftDir * driftN));
 
     // Exact 1-to-1 reference xF 120 Hz spring-damper rider state machine!
-    const wantSlide = state.driftActive && Math.abs(state.bank) > 0.12;
-    const steerDir = state.bank >= 0 ? 1 : -1;
     stepRiderSpring(riderSpring, dt, {
-      slide: wantSlide,
-      steerDir,
-      lean: state.bank,
+      slide: state.driftSlide,
+      steerDir: state.driftWDir || (state.lean >= 0 ? 1 : -1),
+      lean: state.lean,
       surgeA: state.surgeFactor,
       air: state.isAirborne,
       y: state.surfaceY,
     });
+    state.riderSpring = riderSpring;
 
     // Smooth critically-damped 2nd-order spring-damper vertical physics + trajectory-checked dune-crest jumps + exact 1.000m spine!
     const fwdX = Math.sin(state.heading);
     const fwdZ = -Math.cos(state.heading);
 
-    // Smooth dive sink ramp [0..1] (0.45s down, 0.50s up)
+    // Exact 1-to-1 Ep.stepDive() sink depth: smoothstep(0,1,sink) * (R + 6.5) -> graceful dive & breach arc!
     state.sink = Math.max(0, Math.min(1, state.sink + (state.diveActive ? dt / 0.45 : -dt / 0.50)));
     const smoothSink = state.sink * state.sink * (3 - 2 * state.sink);
-    const sinkTargetDepth = smoothSink * (baseRadius + 10.5);
+    const sinkTargetDepth = smoothSink * (baseRadius + 6.5);
     state.diveDepth = sinkTargetDepth;
 
     // Exact Arrakeen Ep.climb() + solid lateral self-push when circling parallel alongside own flank:
@@ -2814,15 +2847,14 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         }
         if (clears && peakClear >= 6.8) {
           state.isAirborne = true;
-          const massScale = 1.0 - 0.10 * sstep(3.6, 6.2, baseRadius);
+          const massScale = 1.0 - 0.08 * sstep(3.6, 6.2, baseRadius);
           state.vy = launchVy * massScale;
-          const rScale = Math.max(1.0, baseRadius / 3.6);
-          if (sandParticles) {
-            sandParticles.spawnBurst(state.x, getTerrainHeight(state.x, state.z), state.z, 1.4, rScale, 34);
-          } else {
-            dustPlume.spawnBurst(state.x, getTerrainHeight(state.x, state.z), state.z, 36, 1.45 * rScale);
-            sandSpray.spawnFountain(state.x, getTerrainHeight(state.x, state.z), state.z, 54, 1.45, rScale);
+          if (sandParticles && sandParticles.spawnEventBurst) {
+            sandParticles.spawnEventBurst('jump', state.x, state.z, state.heading, state.speed, baseRadius, 1.0);
+          } else if (sandParticles) {
+            sandParticles.spawnBurst(state.x, getTerrainHeight(state.x, state.z), state.z, 1.4, Math.max(1.0, baseRadius / 3.6), 34);
           }
+          if (options.onEvent) options.onEvent('jump', 1.0);
           if (options.onImpact) options.onImpact(0.75);
         }
       }
@@ -2850,19 +2882,18 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         state.surfaceY += state.vy * subDt;
         const landRide = sampleRideHeight(state.x, state.z, state.heading);
         if (state.vy < 0 && state.surfaceY <= landRide) {
-          const impactPower = Math.min(1.6, Math.abs(state.vy) / 14.0);
+          const impactSpeed = -state.vy;
+          const impactPower = Math.min(1.6, impactSpeed / 14.0);
           state.surfaceY = landRide;
           state.isAirborne = false;
           // Exact Ep.land(): cushioned spring slam retains gentle downward compression!
           state.vy = Math.max(state.vy, -8.0);
-          const gH = getTerrainHeight(state.x, state.z);
-          const rScale = Math.max(1.0, baseRadius / 3.6);
-          if (sandParticles) {
-            sandParticles.spawnBurst(state.x, gH, state.z, 1.05 + impactPower * 0.45, rScale, Math.round(32 * impactPower));
-          } else {
-            dustPlume.spawnBurst(state.x, gH, state.z, Math.round(34 * impactPower), (1.05 + impactPower * 0.45) * rScale);
-            sandSpray.spawnFountain(state.x, gH, state.z, Math.round(46 * impactPower), 1.15 + impactPower * 0.4, rScale);
+          if (sandParticles && sandParticles.spawnEventBurst) {
+            sandParticles.spawnEventBurst('land', state.x, state.z, state.heading, state.speed, baseRadius, Math.min(1.5, 0.6 + impactSpeed / 25.0));
+          } else if (sandParticles) {
+            sandParticles.spawnBurst(state.x, getTerrainHeight(state.x, state.z), state.z, 1.05 + impactPower * 0.45, Math.max(1.0, baseRadius / 3.6), Math.round(32 * impactPower));
           }
+          if (options.onEvent) options.onEvent('land', Math.min(1.0, impactSpeed / 32.0));
           if (options.onImpact) options.onImpact(impactPower);
         }
       } else {
@@ -2891,29 +2922,25 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     const newGround = getTerrainHeight(state.x, state.z);
     const heightRel = state.surfaceY - sampleRideHeight(state.x, state.z, state.heading);
     state.heightRel = heightRel;
-    if (heightRel < -2.6) {
-      if (!state.belowSand) {
-        // Plunge sand-collar burst as the nose pierces cleanly into the dune!
-        const rScale = Math.max(1.0, baseRadius / 3.6);
-        if (sandParticles) {
-          sandParticles.spawnBurst(state.x, newGround, state.z, 1.35, rScale, 32);
-        }
-      }
+    if (heightRel < -3.0) {
       state.belowSand = true;
-    } else if (state.belowSand && heightRel > -1.2) {
-      // Dramatic vertical breach explosion when emerging back out from under the sand!
+    } else if (state.belowSand && heightRel > -1.5) {
+      // Exact 1-to-1 reference surface breach: smooth organic crest out of the sand + massive 22-column sand geyser!
       state.belowSand = false;
-      state.isAirborne = true;
       state.sandCling = 0.85;
-      state.vy = Math.max(state.vy, 23.0 + state.surgeFactor * 5.0);
-      const rScale = Math.max(1.0, baseRadius / 3.6);
-      if (sandParticles) {
-        sandParticles.spawnBurst(state.x, newGround, state.z, 1.85, rScale, 56);
+      if (state.surgeFactor > 0.35) {
+        state.isAirborne = true;
+        state.vy = Math.max(state.vy, 18.0 + state.surgeFactor * 4.5);
       } else {
-        dustPlume.spawnBurst(state.x, newGround, state.z, 48, 1.65 * rScale);
-        sandSpray.spawnFountain(state.x, newGround, state.z, 68, 1.65, rScale);
+        state.vy = Math.max(state.vy, 8.5);
       }
-      if (options.onImpact) options.onImpact(1.35);
+      if (sandParticles && sandParticles.spawnEventBurst) {
+        sandParticles.spawnEventBurst('surface', state.x, state.z, state.heading, state.speed, baseRadius, 1.15);
+      } else if (sandParticles) {
+        sandParticles.spawnBurst(state.x, newGround, state.z, 1.85, Math.max(1.0, baseRadius / 3.6), 56);
+      }
+      if (options.onEvent) options.onEvent('surface', 1.0);
+      if (options.onImpact) options.onImpact(1.1);
     }
 
     // Decay subtle post-breach sand dusting smoothly over ~2.2s (NEVER coats the worm while diving down!)
@@ -2949,13 +2976,16 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           isPlayer: true,
           surgeFactor: state.surgeFactor,
           driftFactor: state.driftFactor,
+          driftBuild: state.driftBuild,
+          driftDir: state.driftDir,
+          driftWDir: state.driftWDir,
           bank: state.bank,
           isAirborne: state.isAirborne,
           diveDepth: state.diveDepth,
+          heightRel: state.heightRel,
           lift: state.lift,
           sampleTrail,
-          activeBodyLen,
-          onPierce: options.onPierce,
+          activeBodyLen: Math.max(46, state.displayLength * 0.78),
         });
       }
       return;

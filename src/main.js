@@ -645,9 +645,9 @@ async function init() {
         drifting: driftOverride !== null ? driftOverride : input.isDrifting(),
         cameraPos: camera.position,
         stormLevel,
+        onEvent: (type, strength) => chaseCamera.onEvent(type, strength),
         onImpact: (power) => chaseCamera.addShake(power),
         onSurgeDrop: (dx, dz, val) => crystals.spawnDropped(dx, dz, val),
-        onPierce: stampPierceCrater,
       });
 
       const stormFatal = boundaryInfo.fatal || stormExposureTime >= STORM_SURVIVAL_SEC;
@@ -708,7 +708,20 @@ async function init() {
           bank: sandwyrm.state.bank,
           driftFactor: sandwyrm.state.driftFactor,
           diveActive: sandwyrm.state.diveActive,
+          speed: sandwyrm.state.speed,
+          heightRel: sandwyrm.state.heightRel,
+          riderSpring: sandwyrm.state.riderSpring,
         });
+        if (chaseCamera.getMode() === 'close' && sandwyrm.state.heightRel > -1.0) {
+          const dBuild = sandwyrm.state.driftBuild || 0;
+          const dFac = sandwyrm.state.driftFactor || 0;
+          const dK = sandwyrm.state.driftDir === sandwyrm.state.driftWDir
+            ? Math.min(1, Math.max(0, (dBuild - 0.2) / 0.7)) * Math.min(1, Math.max(0, (dFac - 0.3) / 0.65))
+            : 0;
+          if (dK > 0.04) {
+            sandParticles.emitCameraDriftSpray(dt, camera.position, chaseCamera.getCamHeading(), dK, -sandwyrm.state.driftDir);
+          }
+        }
       }
 
       const targetStorm = Math.min(1, Math.max(boundaryInfo.stormIntensity, boundaryInfo.stormExposure * 0.95));

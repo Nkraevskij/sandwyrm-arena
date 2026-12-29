@@ -298,8 +298,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     return Math.max(20, Math.min(MAX_SEG_PER_BOT, Math.round(targetBodyMeters / Math.max(0.85, segSpacing))));
   }
 
-  // Exact 1.000m-spaced 3D Ring-Buffer Trail helpers for all 15 bots (512m capacity so 500-750m giants never clip!)
-  const BOT_TRAIL_CAP = 512;
+  // Exact 1.000m-spaced 3D Ring-Buffer Trail helpers for all 15 bots (1024m capacity so 800m+ giants never pinch!)
+  const BOT_TRAIL_CAP = 1024;
   const BOT_TRAIL_MASK = BOT_TRAIL_CAP - 1;
 
   function sampleBotRideHeight(x, z, heading, radius) {
