@@ -8,6 +8,14 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#2a1c11" />
   <link rel="manifest" href="./manifest.webmanifest" />
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./vendor/three/three.module.js",
+      "three/addons/": "./vendor/three/addons/"
+    }
+  }
+  </script>
   <link rel="modulepreload" href="./vendor/three/three.core.js" />
   <link rel="modulepreload" href="./vendor/three/three.module.js" />
   <link rel="modulepreload" href="./src/main.js" />
@@ -22,6 +30,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Cinzel:wght@600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
   <noscript><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600&family=Cinzel:wght@600;700&display=swap" rel="stylesheet" /></noscript>
   <title>Sandwyrm Arena</title>
+  <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
   <style>
     * {
       box-sizing: border-box;
@@ -1421,14 +1430,6 @@
       cursor: pointer;
     }
   </style>
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "./vendor/three/three.module.js",
-      "three/addons/": "./vendor/three/addons/"
-    }
-  }
-  </script>
 </head>
 <body>
   <canvas id="game-canvas"></canvas>
@@ -1502,8 +1503,11 @@
       </div>
     </div>
 
-    <!-- Quick Utility Bar: Audio Settings, Camera Toggle, Fullscreen -->
+    <!-- Quick Utility Bar: Pause, Audio Settings, Camera Toggle, Fullscreen -->
     <div id="top-quick-bar">
+      <button id="quick-pause-btn" class="quick-icon-btn" type="button" title="Pause (Esc / P)" aria-label="Pause Game">
+        <svg viewBox="0 0 24 24"><line x1="9" y1="6" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="18"/></svg>
+      </button>
       <button id="quick-audio-btn" class="quick-icon-btn" type="button" title="Audio Settings" aria-label="Audio Settings">
         <svg viewBox="0 0 24 24"><line x1="4" y1="6" x2="20" y2="6"/><circle cx="9" cy="6" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="15" cy="12" r="2"/><line x1="4" y1="18" x2="20" y2="18"/><circle cx="11" cy="18" r="2"/></svg>
       </button>
@@ -1575,6 +1579,17 @@
 
     <div id="minimap-wrap">
       <canvas id="minimap-canvas" width="140" height="140"></canvas>
+    </div>
+  </div>
+
+  <!-- Pause Screen (Esc / P or Tab Blur) -->
+  <div id="pause-screen" class="overlay-screen hidden" role="dialog" aria-label="Game Paused">
+    <div class="overlay-card">
+      <div class="death-title">Paused</div>
+      <div class="death-cause">Press Esc or P to Resume</div>
+      <button id="pause-resume-btn" class="primary-btn" type="button">Resume</button>
+      <button id="pause-audio-btn" class="menu-util-btn" type="button" style="width:100%;">Sound Settings</button>
+      <button id="pause-menu-btn" class="menu-util-btn" type="button" style="width:100%;">Main Menu</button>
     </div>
   </div>
 

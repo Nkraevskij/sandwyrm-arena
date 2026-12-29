@@ -52,6 +52,62 @@ export function createSoundEngine() {
   let unlocked = false;
   let comboCount = 0;
   let lastPickupMs = 0;
+  const externalMuteReasons = new Set();
+
+  function isExternallyMuted() {
+    return externalMuteReasons.size > 0;
+  }
+
+  function setExternalMute(reason, muted) {
+    const prev = externalMuteReasons.size > 0;
+    if (muted) externalMuteReasons.add(reason);
+    else externalMuteReasons.delete(reason);
+    const next = externalMuteReasons.size > 0;
+    if (prev === next) return;
+
+    if (next) {
+      if (ctx) {
+        const now = ctx.currentTime;
+        if (sfxMasterGain) {
+          sfxMasterGain.gain.cancelScheduledValues(now);
+          sfxMasterGain.gain.setValueAtTime(0, now);
+        }
+        if (musicVolGain) {
+          musicVolGain.gain.cancelScheduledValues(now);
+          musicVolGain.gain.setValueAtTime(0, now);
+        }
+        if (ctx.state === 'running') ctx.suspend().catch(() => {});
+      }
+      if (musicEl && !musicEl.paused) {
+        try { musicEl.pause(); } catch {}
+      }
+    } else if (unlocked) {
+      if (ctx && ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
+      applyVolumes(true);
+      ensureMusicPlaying();
+    }
+  }
+
+  // Mandatory CrazyGames QA auto-mute on tab switch / window blur (zero background audio leakage!)
+  const onVisibilityChange = () => {
+    setExternalMute('hidden', Boolean(document.hidden));
+  };
+  const onWindowBlur = () => {
+    setExternalMute('blur', true);
+  };
+  const onWindowFocus = () => {
+    setExternalMute('blur', false);
+    if (!document.hidden) setExternalMute('hidden', false);
+  };
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  if (typeof window !== 'undefined') {
+    window.addEventListener('blur', onWindowBlur);
+    window.addEventListener('focus', onWindowFocus);
+  }
 
   function savePrefs() {
     try {
@@ -65,8 +121,9 @@ export function createSoundEngine() {
   function applyVolumes(immediate = false) {
     if (!ctx) return;
     const now = ctx.currentTime;
-    const targetSfx = sfxMuted ? 0 : sfxVolume * 0.64;
-    const targetMusic = musicMuted ? 0 : musicVolume * 0.78;
+    const silenced = isExternallyMuted();
+    const targetSfx = silenced || sfxMuted ? 0 : sfxVolume * 0.64;
+    const targetMusic = silenced || musicMuted ? 0 : musicVolume * 0.78;
     if (sfxMasterGain) {
       if (immediate) sfxMasterGain.gain.setValueAtTime(targetSfx, now);
       else sfxMasterGain.gain.setTargetAtTime(targetSfx, now, 0.05);
@@ -91,7 +148,7 @@ export function createSoundEngine() {
   }
 
   function ensureMusicPlaying() {
-    if (!musicEl) return;
+    if (!musicEl || isExternallyMuted()) return;
     if (musicEl.paused) {
       musicEl.play().then(() => {
         musicStarted = true;
@@ -534,7 +591,9 @@ export function createSoundEngine() {
     toggleMusicMute,
     toggleSfxMute,
     toggleMute,
+    setExternalMute,
+    isExternallyMuted,
     getAudioState,
-    isMuted: () => musicMuted && sfxMuted,
+    isMuted: () => isExternallyMuted() || (musicMuted && sfxMuted),
   };
 }

@@ -15,9 +15,12 @@ export function createHud({
   onPlay,
   onPlayAgain,
   onReturnToMenu,
+  onPauseToggle,
+  onResume,
   onSelectSkin,
   onSelectCamera,
   skins = [],
+  hideFullscreenBtn = false,
   onToggleMute,
   onToggleCamera,
   onGetAudioState,
@@ -33,6 +36,11 @@ export function createHud({
 }) {
   const startScreen = document.getElementById('start-screen');
   const deathScreen = document.getElementById('death-screen');
+  const pauseScreen = document.getElementById('pause-screen');
+  const pauseResumeBtn = document.getElementById('pause-resume-btn');
+  const pauseAudioBtn = document.getElementById('pause-audio-btn');
+  const pauseMenuBtn = document.getElementById('pause-menu-btn');
+  const quickPauseBtn = document.getElementById('quick-pause-btn');
   const hudLayer = document.getElementById('hud-layer');
   const nameInput = document.getElementById('player-name-input');
   const playBtn = document.getElementById('play-btn');
@@ -274,6 +282,29 @@ export function createHud({
     setAudioMenuOpen(Boolean(isHidden));
   });
 
+  quickPauseBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    onPauseToggle?.();
+  });
+
+  pauseResumeBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setAudioMenuOpen(false);
+    onResume?.();
+  });
+
+  pauseAudioBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const isHidden = audioMenuPanel?.classList.contains('hidden');
+    setAudioMenuOpen(Boolean(isHidden));
+  });
+
+  pauseMenuBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setAudioMenuOpen(false);
+    onReturnToMenu?.();
+  });
+
   quickAudioBtn?.addEventListener('click', (e) => {
     e.stopPropagation();
     const isHidden = audioMenuPanel?.classList.contains('hidden');
@@ -311,8 +342,19 @@ export function createHud({
     startFsBtn?.classList.toggle('active', active);
   }
 
+  const isIOS = /iPad|iPhone|iPod/i.test(navigator.userAgent || '');
+  const fsUnavailableInFrame =
+    hideFullscreenBtn ||
+    (window.self !== window.top && document.fullscreenEnabled === false && !document.webkitFullscreenEnabled);
+
+  if (fsUnavailableInFrame) {
+    quickFsBtn?.classList.add('hidden');
+    startFsBtn?.classList.add('hidden');
+  }
+
   async function toggleFullscreen(e) {
     if (e) e.stopPropagation();
+    if (fsUnavailableInFrame) return;
     const root = document.documentElement;
     try {
       if (isFullscreenActive()) {
@@ -331,12 +373,14 @@ export function createHud({
         root.mozRequestFullScreen();
       } else if (root.msRequestFullscreen) {
         root.msRequestFullscreen();
-      } else {
+      } else if (isIOS) {
         window.scrollTo(0, 1);
         showFsToast('iOS Safari: Share → Add to Home Screen for true fullscreen');
       }
     } catch {
-      showFsToast('iOS Safari: Share → Add to Home Screen for true fullscreen');
+      if (isIOS) {
+        showFsToast('iOS Safari: Share → Add to Home Screen for true fullscreen');
+      }
     }
     syncFsUi();
     setTimeout(() => window.dispatchEvent(new Event('resize')), 120);
@@ -385,7 +429,7 @@ export function createHud({
 
   window.addEventListener('pointerdown', (e) => {
     if (!audioMenuPanel || audioMenuPanel.classList.contains('hidden')) return;
-    if (audioMenuPanel.contains(e.target) || audioMenuBtn?.contains(e.target) || quickAudioBtn?.contains(e.target) || startAudioBtn?.contains(e.target)) return;
+    if (audioMenuPanel.contains(e.target) || audioMenuBtn?.contains(e.target) || quickAudioBtn?.contains(e.target) || startAudioBtn?.contains(e.target) || pauseAudioBtn?.contains(e.target)) return;
     setAudioMenuOpen(false);
   });
 
@@ -541,10 +585,17 @@ export function createHud({
     }, 2400);
   }
 
+  function setPaused(isPaused) {
+    if (pauseScreen) pauseScreen.classList.toggle('hidden', !isPaused);
+    quickPauseBtn?.classList.toggle('active', Boolean(isPaused));
+    if (!isPaused) setAudioMenuOpen(false);
+  }
+
   function setMode(mode) {
     if (startScreen) startScreen.classList.toggle('hidden', mode !== 'start');
     if (hudLayer) hudLayer.classList.toggle('hidden', mode !== 'playing');
     if (deathScreen) deathScreen.classList.toggle('hidden', mode !== 'dead');
+    if (mode !== 'playing' && pauseScreen) pauseScreen.classList.add('hidden');
 
     if (mode === 'playing' && controlHint) {
       controlHint.classList.remove('fade-out');
@@ -802,6 +853,7 @@ export function createHud({
 
   return {
     setMode,
+    setPaused,
     showDeath,
     spawnPickupPopup,
     showKillBanner,
@@ -809,6 +861,9 @@ export function createHud({
     updateNameplatesOnly: updateNameplates,
     updateStatsOnly,
     getPlayerName,
+    getBestLength: () => bestLength,
+    isAudioMenuOpen: () => Boolean(audioMenuPanel && !audioMenuPanel.classList.contains('hidden')),
+    closeAudioMenu: () => setAudioMenuOpen(false),
     syncCameraMode: (camMode) => applyCameraSelection(camMode, false),
   };
 }

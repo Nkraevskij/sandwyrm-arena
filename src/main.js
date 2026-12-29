@@ -59,7 +59,17 @@ const InlineFXAAShader = {
   `,
 };
 
-import { onGameplayStart, onGameplayStop } from './sdk/crazygames.js';
+import {
+  initCrazyGamesSDK,
+  onLoadingStart,
+  onLoadingStop,
+  onGameplayStart,
+  onGameplayStop,
+  onHappytime,
+  requestMidgameAd,
+  isInCrazyGamesIframe,
+  getCrazyGamesStatus,
+} from './sdk/crazygames.js';
 import { loadSandwyrmAssets, PLAYER_SKINS } from './assets/modelLoader.js';
 import { createDesertTerrain } from './world/terrain.js';
 import { createDesertSandParticles } from './world/sandParticles.js';
@@ -239,7 +249,18 @@ async function init() {
   const loadFill = document.getElementById('loading-bar-fill');
   const setLoadPct = (pct) => { if (loadFill) loadFill.style.width = `${pct}%`; };
 
-  // Start GLB downloads IMMEDIATELY so network transfer runs IN PARALLEL with CPU desert generation!
+  // Start CrazyGames SDK v3 init + GLB downloads IN PARALLEL with CPU desert generation!
+  let pendingSdkMute = false;
+  let soundRef = null;
+  const sdkInitPromise = initCrazyGamesSDK({
+    onHostMuteChange: (muted) => {
+      pendingSdkMute = muted;
+      if (soundRef) soundRef.setExternalMute('sdk', muted);
+    },
+  }).then((ok) => {
+    if (ok) onLoadingStart();
+    return ok;
+  });
   const assetsPromise = loadSandwyrmAssets(maxAniso);
   setLoadPct(25);
   await new Promise((r) => setTimeout(r, 0));
@@ -314,6 +335,8 @@ async function init() {
   }
   for (const b of botsSystem.bots) b._onPierceCb = stampPierceCrater;
   const sound = createSoundEngine();
+  soundRef = sound;
+  if (pendingSdkMute) sound.setExternalMute('sdk', true);
   const chaseCamera = createChaseCamera(camera, terrain.getHeight, environment.rockObstacles);
 
   const input = createInputController(canvas, () => {
@@ -352,6 +375,12 @@ async function init() {
 
   // ---- Game State ----
   let mode = 'start'; // 'start' | 'playing' | 'dead'
+  let paused = false;
+  let adActive = false;
+  let runsCompleted = 0;
+  let runStartBest = 100;
+  let reachedRank1ThisRun = false;
+  let beatBestThisRun = false;
   let playerName = 'Rider';
   let deathOrbitAngle = 0;
   let deathFocusPos = new THREE.Vector3();
@@ -446,15 +475,35 @@ async function init() {
     return { x: bestX, z: bestZ, heading: bestHeading };
   }
 
+  function setPaused(nextPaused) {
+    if (mode !== 'playing' || adActive) return;
+    const target = Boolean(nextPaused);
+    if (paused === target) return;
+    paused = target;
+    hud.setPaused(paused);
+    input.setEnabled(!paused);
+    if (paused) {
+      onGameplayStop();
+    } else {
+      sound.unlock();
+      onGameplayStart();
+    }
+  }
+
   function startRun(name) {
     playerName = name || 'Rider';
     sound.unlock();
     mode = 'playing';
+    paused = false;
+    hud.setPaused(false);
     deathRevealTimer = 0;
     pendingDeathData = null;
     stormExposureTime = 0;
     stormLevel = 0;
     lastHudUpdateTime = 0;
+    runStartBest = Math.max(150, hud.getBestLength());
+    reachedRank1ThisRun = false;
+    beatBestThisRun = false;
 
     // Instant (<2ms) safe spawn far from ALL bot bodies/rocks + fair bot rebalance + 3.0s spawn shield!
     const sp = findSafePlayerSpawn();
@@ -478,6 +527,9 @@ async function init() {
   function handlePlayerDeath(cause) {
     if (mode !== 'playing') return;
     mode = 'dead';
+    paused = false;
+    hud.setPaused(false);
+    runsCompleted++;
     const finalLen = sandwyrm.state.length;
     const { rank, total } = computePlayerRank();
 
@@ -515,15 +567,40 @@ async function init() {
     deathRevealTimer = 1.95;
   }
 
+  async function handlePlayAgain(name) {
+    if (adActive) return;
+    // Show CrazyGames midgame ad every 2nd completed run (run #1 retry stays instant 0.2s!)
+    if (runsCompleted >= 2 && runsCompleted % 2 === 0) {
+      await requestMidgameAd({
+        onAdStart: () => {
+          adActive = true;
+          input.setEnabled(false);
+          sound.setExternalMute('ad', true);
+        },
+        onAdFinish: () => {
+          adActive = false;
+          sound.setExternalMute('ad', false);
+        },
+      });
+    }
+    startRun(name);
+  }
+
   const hud = createHud({
     arenaRadius: arena.ARENA_RADIUS,
     skins: PLAYER_SKINS,
+    hideFullscreenBtn: isInCrazyGamesIframe(),
     onSelectSkin: (skinId) => sandwyrm.setSkin(skinId),
     onSelectCamera: (camMode) => {
       chaseCamera.setMode(camMode);
     },
+    onPauseToggle: () => setPaused(!paused),
+    onResume: () => setPaused(false),
     onReturnToMenu: () => {
       mode = 'start';
+      paused = false;
+      hud.setPaused(false);
+      onGameplayStop();
       deathRevealTimer = 0;
       pendingDeathData = null;
       stormLevel = 0;
@@ -531,6 +608,7 @@ async function init() {
       sandwyrm.reset(0, 0, 0.16, 100);
       chaseCamera.reset({
         position: sandwyrm.state.position,
+        riderWorldPos: sandwyrm.state.riderWorldPos,
         heading: sandwyrm.state.heading,
         radius: sandwyrm.state.radius,
       });
@@ -538,7 +616,7 @@ async function init() {
       hud.setMode('start');
     },
     onPlay: (name) => startRun(name),
-    onPlayAgain: (name) => startRun(name),
+    onPlayAgain: (name) => handlePlayAgain(name),
     onToggleMute: () => sound.toggleMute(),
     onToggleCamera: () => {
       const next = chaseCamera.toggleMode();
@@ -555,6 +633,32 @@ async function init() {
     onMobileSteer: (val, active) => input.setMobileSteer(val, active),
   });
   hud.setMode('start');
+
+  // Pause hotkeys (Esc / P) + mandatory CrazyGames QA auto-pause when switching tabs or losing window focus!
+  window.addEventListener('keydown', (e) => {
+    if (adActive) return;
+    if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (mode !== 'playing') return;
+      if (e.code === 'Escape' && hud.isAudioMenuOpen() && !paused) {
+        hud.closeAudioMenu();
+        return;
+      }
+      e.preventDefault();
+      setPaused(!paused);
+    }
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && mode === 'playing' && !paused && !adActive) {
+      setPaused(true);
+    }
+  });
+
+  window.addEventListener('blur', () => {
+    if (mode === 'playing' && !paused && !adActive) {
+      setPaused(true);
+    }
+  });
 
   // Unlock WebAudio & start looping soundtrack seamlessly on the user's very first interaction
   const unlockOnce = () => {
@@ -641,6 +745,10 @@ async function init() {
   }
 
   function stepSimulation(dt, nowMs = performance.now()) {
+    if (adActive || (mode === 'playing' && paused)) {
+      sound.update(0, 0, 0, false, 0, false, 'start', 0);
+      return;
+    }
     elapsed += dt;
 
     let steer = 0;
@@ -852,6 +960,7 @@ async function init() {
               hud.showKillBanner(botName, botLen);
               sound.playKill();
               chaseCamera.addShake(0.95);
+              if (botLen >= 180) onHappytime();
             }
           },
         });
@@ -1009,6 +1118,14 @@ async function init() {
     if (nowMs - lastHudUpdateTime >= 100 || nowMs === 0) {
       lastHudUpdateTime = nowMs;
       if (mode === 'playing') {
+        if (!beatBestThisRun && sandwyrm.state.length > runStartBest && sandwyrm.state.length >= 160) {
+          beatBestThisRun = true;
+          onHappytime();
+        }
+        if (!reachedRank1ThisRun && sandwyrm.state.length >= 160 && computePlayerRank().rank === 1) {
+          reachedRank1ThisRun = true;
+          onHappytime();
+        }
         hud.updateHud({
           playerState: sandwyrm.state,
           bots: botsSystem.bots,
@@ -1142,6 +1259,9 @@ async function init() {
       diveDepth: Math.round((sandwyrm.state.diveDepth || 0) * 10) / 10,
     }),
     getAudioState: () => sound.getAudioState(),
+    getCrazyGamesStatus: () => getCrazyGamesStatus(),
+    setPaused: (v) => setPaused(v),
+    isPaused: () => paused,
     getRiderPose: () => sandwyrm.getRiderPose(),
     getCameraClearance: () => {
       const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
@@ -1193,6 +1313,9 @@ async function init() {
   // Render frame 0 to warm up ALL active WebGL shaders (terrain, sky, near+far wormRenderer, rider, post-FX)
   // without stalling mobile startup with a redundant second renderer.compile() pass!
   stepSimulation(0.016, 0);
+  // Finish SDK init (non-blocking if offline) & signal loadingStop cleanly!
+  await sdkInitPromise;
+  onLoadingStop();
   setLoadPct(100);
   const tReady = performance.now();
   window.__LOAD_PROFILE__ = {
