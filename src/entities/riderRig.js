@@ -812,6 +812,34 @@ export class ReferenceRiderPuppet {
       this.flat[idx].premultiply(new THREE.Quaternion().setFromAxisAngle(AXIS_Y, -Math.atan2(toeDir.x, toeDir.z)));
     });
 
+    // Precompute natural closed-fist finger grip quaternions so both hands firmly grip the maker-hooks!
+    this.fingerCurls = [];
+    const fingerSpecs = [
+      { re: /^(Left|Right)Hand(Index|Middle|Ring|Pinky)1$/i, rx: 0.85 },
+      { re: /^(Left|Right)Hand(Index|Middle|Ring|Pinky)2$/i, rx: 1.05 },
+      { re: /^(Left|Right)Hand(Index|Middle|Ring|Pinky)3$/i, rx: 0.72 },
+      { re: /^(Left|Right)HandThumb1$/i, rx: 0.38, rz: 0.35 },
+      { re: /^(Left|Right)HandThumb2$/i, rx: 0.52 },
+      { re: /^(Left|Right)HandThumb3$/i, rx: 0.45 },
+    ];
+    for (const p of this.bonePairs) {
+      const clean = p.puppetBone.name.replace(/^mixamorig:?/i, '');
+      for (const spec of fingerSpecs) {
+        if (spec.re.test(clean)) {
+          const isLeft = /^Left/i.test(clean);
+          const qCurl = new THREE.Quaternion().setFromEuler(
+            new THREE.Euler(spec.rx || 0, 0, (spec.rz || 0) * (isLeft ? -1 : 1), 'XYZ')
+          );
+          this.fingerCurls.push({
+            bone: p.puppetBone,
+            curledQuat: p.restQuat.clone().multiply(qCurl).normalize(),
+          });
+          break;
+        }
+      }
+    }
+
+    this.hasSmoothed = false;
     this.poseBuf = makePoseBuf();
   }
 
@@ -819,6 +847,11 @@ export class ReferenceRiderPuppet {
     for (const p of this.bonePairs) {
       p.puppetBone.quaternion.copy(p.restQuat);
       if (p.isHips) p.puppetBone.position.copy(p.restPos);
+    }
+    if (this.fingerCurls) {
+      for (const fc of this.fingerCurls) {
+        fc.bone.quaternion.copy(fc.curledQuat);
+      }
     }
     this.root.updateMatrixWorld(true);
     // Gently drop T-pose shoulders into a natural athletic rider stance
@@ -983,15 +1016,23 @@ export class ReferenceRiderPuppet {
    * Computes pose from exact wX() inputs, solves puppet IK, and copies all solved bone transforms
    * directly onto the rendered SkinnedMesh (1-to-1 r$/a$ pattern). Returns S.wound!
    */
-  applyInputs(inputs) {
+  applyInputs(inputs, dt = 0) {
     _vIdx = 0;
     _qIdx = 0;
     const S = computeRiderPose(inputs, this, this.poseBuf);
     this.pose(S);
+    const useSmooth = this.hasSmoothed && dt > 0 && dt < 0.12;
+    const alpha = useSmooth ? (1 - Math.exp(-24 * dt)) : 1;
     for (const p of this.bonePairs) {
-      p.renderBone.quaternion.copy(p.puppetBone.quaternion);
-      if (p.isHips) p.renderBone.position.copy(p.puppetBone.position);
+      if (alpha >= 0.999) {
+        p.renderBone.quaternion.copy(p.puppetBone.quaternion);
+        if (p.isHips) p.renderBone.position.copy(p.puppetBone.position);
+      } else {
+        p.renderBone.quaternion.slerp(p.puppetBone.quaternion, alpha);
+        if (p.isHips) p.renderBone.position.lerp(p.puppetBone.position, alpha);
+      }
     }
+    this.hasSmoothed = true;
     return S.wound;
   }
 }

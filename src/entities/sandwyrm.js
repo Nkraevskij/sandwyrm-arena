@@ -1271,9 +1271,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
   scene.add(headGroup);
 
-  // Hero Rider scaled cleanly to ARRAKEEN's monumental proportions (2.75m hero atop giant desert leviathan!)
+  // Hero Rider scaled proportionally to the colossal sandwyrm (3.25m base, scaling smoothly as worm thickens!)
   const riderRoot = new THREE.Group();
-  const riderHeight = 2.75;
+  const riderHeight = 3.25;
   const riderScaleRatio = riderHeight / 2.45;
   const riderModelPivot = new THREE.Group();
   riderRoot.add(riderModelPivot);
@@ -2212,8 +2212,11 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       riderBasisMat.makeBasis(riderBasisX, riderFlankN, riderBasisZ);
       riderRoot.quaternion.setFromRotationMatrix(riderBasisMat);
 
+      // Proportional heroic rider scaling as the worm grows from 100m to 500m+
+      const liveRiderWorldScale = riderPuppetWorldScale * Math.pow(Math.max(1.0, baseRadius / 3.55), 0.36);
       riderModelPivot.position.set(0, 0, 0);
       riderModelPivot.rotation.set(0, Math.PI, 0);
+      riderModelPivot.scale.setScalar(liveRiderWorldScale);
       riderRoot.updateMatrixWorld(true);
       if (!state.riderWorldPos) state.riderWorldPos = new THREE.Vector3();
       state.riderWorldPos.copy(riderRoot.position);
@@ -2258,10 +2261,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           give: riderSpring.give,
           rush: Math.min(1, state.speed / 47.0),
           t: time,
-          R: Math.max(2.0, baseRadius / riderPuppetWorldScale),
+          R: Math.max(2.0, baseRadius / liveRiderWorldScale),
           slope: Math.max(-0.50, Math.min(0.50, riderSpineFwd.y)),
           lines: riderLinePins,
-        });
+        }, dt);
         riderRoot.updateMatrixWorld(true);
       }
 

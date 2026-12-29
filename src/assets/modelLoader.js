@@ -476,9 +476,9 @@ export async function loadSandwyrmAssets(maxAnisotropy = 4) {
       child.frustumCulled = false;
       child.material = tuneMaterial(child.material, {
         doubleSide: true,
-        minRoughness: 0.82,
-        envIntensity: 0.22,
-        normalBoost: 1.0,
+        minRoughness: 0.56,
+        envIntensity: 0.44,
+        normalBoost: 1.35,
       });
     }
   });
