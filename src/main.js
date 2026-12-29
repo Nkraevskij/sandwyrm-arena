@@ -514,10 +514,10 @@ async function init() {
     for (let i = 0; i < botsSystem.bots.length; i++) {
       const b = botsSystem.bots[i];
       if (!b.alive) continue;
-      // Carve deep, visible sand trenches & underground dive mounds for all nearby bots!
-      if (Math.hypot(b.x - sandwyrm.state.x, b.z - sandwyrm.state.z) > 460) continue;
+      // Carve continuous, gap-free sand trenches & underground dive mounds for all bots visible in Overhead view!
+      if (Math.hypot(b.x - sandwyrm.state.x, b.z - sandwyrm.state.z) > 660) continue;
       if (b.isAirborne || (b.lift || 0) > 1.2) continue;
-      const halfLen = Math.max(b.speed * dt * 2.8, 4.4);
+      const halfLen = Math.max(b.speed * dt * 3.6, 5.4);
       const diveT = Math.max(0, Math.min(1, ((b.diveDepth || 0) - 1.0) / 3.2));
       const diveMix = diveT * diveT * (3 - 2 * diveT);
       const strength = Math.min(1.02, 0.80 + b.radius * 0.04 + (b.wantDrift ? 0.20 : 0) + diveMix * 0.20);

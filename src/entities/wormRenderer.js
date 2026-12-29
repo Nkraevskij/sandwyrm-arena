@@ -65,8 +65,8 @@ export function wormClearR(R, s, ang) {
 }
 
 const SPINE_SAMPLES = 128;
-const MAX_INSTANCES = 56; // Supports player + 15 bots even when colossal 500-1000m worms split into seamless 220m chunks!
-const CHUNK_LEN = 220.0;
+const MAX_INSTANCES = 56; // Supports player + 15 bots even when colossal 500-1000m worms split into seamless 260m chunks!
+const CHUNK_LEN = 260.0;
 
 const WORM_VERTEX_COMMON = /* glsl */ `
   uniform sampler2D uPath;
@@ -538,8 +538,8 @@ export function createProceduralWormRenderer(scene, terrain) {
     [0.12, 0.66],
     [0.0, 0.70],
   ];
-  const bodyRings = 240;
-  const radialSegs = 32;
+  const bodyRings = 160;
+  const radialSegs = 24;
   const ringSpecs = [
     ...mawProfile.map(([q, rad]) => [1, q, rad]),
     ...Array.from({ length: bodyRings }, (_, i) => [0, i / (bodyRings - 1), 0]),

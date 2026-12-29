@@ -338,9 +338,11 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     if (tr.count < BOT_TRAIL_CAP) tr.count++;
   }
 
+  // Exact 4-point Catmull-Rom spine sampler (matching player's sandwyrm.js -> silky C1-smooth curves from Overhead!)
   function sampleTrail(tr, dist, outVec) {
     if (tr.count === 0) return outVec.set(tr.curX, tr.curY, tr.curZ);
     if (dist <= 0) return outVec.set(tr.curX, tr.curY, tr.curZ);
+    const maxK = tr.count - 1;
     if (dist <= tr.acc && tr.acc > 1e-6) {
       const f = dist / tr.acc;
       return outVec.set(
@@ -350,19 +352,30 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       );
     }
     const u = dist - tr.acc;
-    const maxK = tr.count - 1;
     if (u >= maxK) {
       const oldIdx = (tr.head - maxK) & BOT_TRAIL_MASK;
       return outVec.set(tr.x[oldIdx], tr.y[oldIdx], tr.z[oldIdx]);
     }
     const k = Math.floor(u);
     const f = u - k;
-    const iA = (tr.head - k) & BOT_TRAIL_MASK;
-    const iB = (tr.head - k - 1) & BOT_TRAIL_MASK;
+    const k0 = Math.max(0, k - 1);
+    const k1 = k;
+    const k2 = Math.min(maxK, k + 1);
+    const k3 = Math.min(maxK, k + 2);
+    const i0 = (tr.head - k0) & BOT_TRAIL_MASK;
+    const i1 = (tr.head - k1) & BOT_TRAIL_MASK;
+    const i2 = (tr.head - k2) & BOT_TRAIL_MASK;
+    const i3 = (tr.head - k3) & BOT_TRAIL_MASK;
+    const f2 = f * f;
+    const f3 = f2 * f;
+    const c0 = -0.5 * f3 + f2 - 0.5 * f;
+    const c1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+    const c2 = -1.5 * f3 + 2.0 * f2 + 0.5 * f;
+    const c3 = 0.5 * f3 - 0.5 * f2;
     return outVec.set(
-      tr.x[iA] + (tr.x[iB] - tr.x[iA]) * f,
-      tr.y[iA] + (tr.y[iB] - tr.y[iA]) * f,
-      tr.z[iA] + (tr.z[iB] - tr.z[iA]) * f
+      tr.x[i0] * c0 + tr.x[i1] * c1 + tr.x[i2] * c2 + tr.x[i3] * c3,
+      tr.y[i0] * c0 + tr.y[i1] * c1 + tr.y[i2] * c2 + tr.y[i3] * c3,
+      tr.z[i0] * c0 + tr.z[i1] * c1 + tr.z[i2] * c2 + tr.z[i3] * c3
     );
   }
 
@@ -1307,6 +1320,26 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       }
 
       // Advance progressive death crystal burst wave for dying bots!
+      // Emit live desert sand spray for nearby bots (< 260m) + advance death crystal wave cleanly!
+      if (bot.alive && sandParticles && camera && camDist < 260) {
+        sandParticles.emitWorm(1 + bi, dt, time, camera.position, {
+          x: bot.x,
+          z: bot.z,
+          heading: bot.heading,
+          speed: bot.speed,
+          radius: bot.radius,
+          isPlayer: false,
+          surgeFactor: bot.isSurging ? 1.0 : 0.0,
+          driftFactor: bot.wantDrift ? 0.85 : 0.0,
+          bank: bot.bank,
+          isAirborne: bot.isAirborne,
+          diveDepth: bot.diveDepth,
+          lift: bot.lift || 0,
+          sampleTrail: (d, out) => sampleTrail(bot.trail, d, out),
+          activeBodyLen: bot.segmentCount * bot.segSpacing,
+          onPierce: bot._onPierceCb,
+        });
+      }
       if (bot.dying) {
         const segN = Math.max(1, bot.segmentCount);
         const denomSeg = Math.max(1, segN - 1);
@@ -1482,18 +1515,9 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       }
     }
 
-    segInstanced.count = segCursor;
-    botCoreInstanced.count = segCursor;
-    botShadowInstanced.count = shadowCursor;
+    // Only update visible rider instances (skip uploading 6 hidden legacy GLB buffers every frame!)
     riderInstanced.count = riderCursor;
-    headInstanced.instanceMatrix.needsUpdate = true;
-    segInstanced.instanceMatrix.needsUpdate = true;
-    botCoreInstanced.instanceMatrix.needsUpdate = true;
-    botShadowInstanced.instanceMatrix.needsUpdate = true;
     riderInstanced.instanceMatrix.needsUpdate = true;
-    botHeadDissolveAttr.needsUpdate = true;
-    botSegDissolveAttr.needsUpdate = true;
-    if (segInstanced.instanceColor) segInstanced.instanceColor.needsUpdate = true;
     if (!sandParticles) botDustSys.step(dt, time);
   }
 

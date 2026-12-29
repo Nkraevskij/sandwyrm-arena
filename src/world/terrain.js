@@ -19,7 +19,7 @@ const HEIGHT_TEX_SIZE = 768;
 
 const CARVE_WORLD_SPAN = DESERT_TILE;
 const CARVE_WORLD_HALF = CARVE_WORLD_SPAN * 0.5;
-const CARVE_TEX_SIZE = 1024;
+const CARVE_TEX_SIZE = 2048;
 const MAX_CAPSULE_STAMPS = 32;
 const CLIPMAP_HALF = 40;
 
@@ -343,11 +343,14 @@ function bakeLayTexture(rippleTex) {
  *     * Underground Dive (m > 0): HUGE rolling +2.4m rippled sand mound (R) + darkened churned crest (B)!
  */
 function createGpuCapsuleTrail(renderer) {
+  const useHalfFloat = Boolean(
+    renderer && (renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float'))
+  );
   const rt = new THREE.WebGLRenderTarget(CARVE_TEX_SIZE, CARVE_TEX_SIZE, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat,
-    type: THREE.UnsignedByteType,
+    type: useHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
     depthBuffer: false,
     stencilBuffer: false,
     generateMipmaps: false,
@@ -409,11 +412,11 @@ function createGpuCapsuleTrail(renderer) {
       varying float vL;
       void main() {
         float x = abs(vQ.x) * 2.2;
-        float y = 1.0 - smoothstep(0.50, 1.0, abs(vQ.y));
+        float y = 1.0 - smoothstep(0.28, 1.0, abs(vQ.y));
         float side = clamp(1.0 + vL * sign(vQ.x), 0.35, 1.70);
-        float bank = smoothstep(0.72, 1.10, x) * (1.0 - smoothstep(1.12, 1.55 + 0.60 * min(side, 1.0), x)) * side;
-        float furrow = 1.0 - smoothstep(0.62, 1.02, x);
-        // HUGE rolling sand wave ridge when worm dives beneath the desert!
+        float bank = smoothstep(0.58, 1.08, x) * (1.0 - smoothstep(1.12, 1.66 + 0.48 * min(side, 1.0), x)) * side;
+        float furrow = 1.0 - smoothstep(0.46, 1.06, x);
+        // Rolling sand wave ridge when worm dives beneath the desert
         float mound = 1.0 - smoothstep(0.10, 1.70, x);
         float darkSub = 1.0 - smoothstep(0.50, 1.50, x);
 
@@ -879,15 +882,22 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         vec2 tg = vec2(0.0);
         float bankSh = 0.0;
         if (cut > 0.008) {
-          float du = 1.25 / ${CARVE_TEX_SIZE.toFixed(1)};
-          float wStep = 2.0 * du * ${CARVE_WORLD_SPAN.toFixed(1)};
-          float hL = carveH(texture2D(uCarveMap, cUV + vec2(-du, 0.0)));
-          float hR = carveH(texture2D(uCarveMap, cUV + vec2( du, 0.0)));
-          float hU = carveH(texture2D(uCarveMap, cUV + vec2(0.0,  du)));
-          float hD = carveH(texture2D(uCarveMap, cUV + vec2(0.0, -du)));
-          // Note: cUV.y is flipped vs +Z, so dh/dz = (hD - hU) / wStep
-          tg = vec2((hR - hL) / wStep, (hD - hU) / wStep);
-          g += tg * 1.18;
+          // Smooth 3x3 Sobel gradient on 2048x2048 HalfFloat uCarveMap (ZERO pixelated stair-stepping even from 225m Overhead!)
+          float du = 1.55 / ${CARVE_TEX_SIZE.toFixed(1)};
+          float wStep = 8.0 * du * ${CARVE_WORLD_SPAN.toFixed(1)};
+          float hTL = carveH(texture2D(uCarveMap, cUV + vec2(-du,  du)));
+          float hT  = carveH(texture2D(uCarveMap, cUV + vec2(0.0,  du)));
+          float hTR = carveH(texture2D(uCarveMap, cUV + vec2( du,  du)));
+          float hL  = carveH(texture2D(uCarveMap, cUV + vec2(-du, 0.0)));
+          float hR  = carveH(texture2D(uCarveMap, cUV + vec2( du, 0.0)));
+          float hBL = carveH(texture2D(uCarveMap, cUV + vec2(-du, -du)));
+          float hB  = carveH(texture2D(uCarveMap, cUV + vec2(0.0, -du)));
+          float hBR = carveH(texture2D(uCarveMap, cUV + vec2( du, -du)));
+          float gx = (hTR + 2.0 * hR + hBR) - (hTL + 2.0 * hL + hBL);
+          float gz = (hBL + 2.0 * hB + hBR) - (hTL + 2.0 * hT + hTR);
+          tg = vec2(gx / wStep, gz / wStep);
+          float trailStrength = mix(1.12, 0.70, smoothstep(75.0, 235.0, d));
+          g += tg * trailStrength;
 
           // Sunward bank casts crisp soft shadow into furrow floor (sun is toward -Z -> +cUV.y)
           if (H.a > 0.004 && T.g > 0.04) {
