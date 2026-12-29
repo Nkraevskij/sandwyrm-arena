@@ -179,9 +179,9 @@ const BASE_POSE = {
   right: [-0.43, 0, -0.23, -0.6, 0, 0],
 };
 
-const vY = { back: 0.42, down: 0.22 };
-const yY = { back: 0.48, down: 0.24 };
-const bY = [-0.62, -0.78, -0.68];
+const vY = { back: 0.58, down: 0.26 };
+const yY = { back: 0.62, down: 0.28 };
+const bY = [-0.58, -0.82, -0.78];
 const xY = 0.28;
 const SY = 0.16;
 const CY = [0, 1, 2].map((i) => ((i ? 1 : -1) * BASE_POSE.hand[i] + BASE_POSE.other[i]) * 0.5);
@@ -250,28 +250,31 @@ const tX = {
   right: [-0.11, 0, -0.02, -0.2, 0.05, 0],
 };
 
-const nX = new THREE.Vector3(-0.03, 0.07, 0.25);
-const rX = new THREE.Vector3(-0.2, 0, 0.17);
-const EX = new THREE.Vector3(-0.8, -0.35, -0.35);
-const eZ = new THREE.Vector3(-0.55, -0.2, -0.85);
-const tZ = new THREE.Vector3(0.7, 0.35, -0.5);
+const nX = new THREE.Vector3(-0.04, 0.05, 0.24);
+const rX = new THREE.Vector3(-0.22, -0.02, 0.16);
+const EX = new THREE.Vector3(-0.78, -0.45, -0.42);
+const eZ = new THREE.Vector3(-0.56, -0.36, -0.82);
+// Anatomically downward-and-back elbow pole during Drift wrap (prevents upward elbow inversion!)
+const tZ = new THREE.Vector3(0.72, -0.45, -0.52);
 const DEFAULT_LINES = [new THREE.Vector3(1.7, -0.7, 4.1), new THREE.Vector3(-1.7, -0.7, 4.1)];
 
+// Heavy counterweight Drift carve pose: deep torso lean-back (-0.34 rad), braced chest (-0.20 bend),
+// low power-pull hand & anatomically grounded downward elbows!
 const iX = {
   ...BASE_POSE,
-  hip: [0, 0, 0],
-  turn: [0.05, -0.1, -0.2],
-  arch: -0.12,
-  bend: 0,
-  twist: -0.22,
-  nod: -0.05,
+  hip: [0, -0.06, -0.18],
+  turn: [0.12, -0.34, -0.22],
+  arch: -0.14,
+  bend: -0.20,
+  twist: -0.28,
+  nod: 0.14,
   splay: 0,
-  hand: [-0.3, 1, 0.3],
-  other: [0.5, 1.25, 0.42],
-  elbow: [-0.5, -0.5, -0.7],
-  elbow2: [0.7, -0.5, -0.3],
-  right: [-0.05, 0, 0.1, -0.12, 0, 0],
-  left: [0, 0, -0.17, 0.3, 0, 0],
+  hand: [-0.28, 0.92, 0.22],
+  other: [0.46, 1.06, 0.24],
+  elbow: [-0.52, -0.64, -0.68],
+  elbow2: [0.62, -0.68, -0.55],
+  right: [-0.06, 0, 0.12, -0.12, 0, 0],
+  left: [0.02, 0, -0.18, 0.30, 0, 0],
 };
 
 const VEC_KEYS = ['hip', 'turn', 'hand', 'other', 'blade', 'blade2', 'elbow', 'elbow2'];
@@ -579,28 +582,36 @@ export function computeRiderPose(
     S.haul2.k = k * (1 - 0.6 * E);
     lineR.toArray(S.haul.to);
     lineL.toArray(S.haul2.to);
+  } else if (D > 0.04 && O > 0.05) {
+    // Align the extended guiding arm cleanly forward along its cable while the pulling arm hauls hard back!
+    S.haul.k = clamp(E * 0.36 * O, 0, 0.42);
+    S.haul2.k = clamp(T * 0.36 * O, 0, 0.42);
+    lineR.toArray(S.haul.to);
+    lineL.toArray(S.haul2.to);
   }
 
-  // Full-body living physical cable haul on normal turns:
-  // - Entry yank impulse (tugSpeed) + surfer edge-carve weight-shift knee bounce
-  // - Living rhythmic counter-resistance pull while holding a turn (zero frozen mannequin!)
-  // - Dynamic boot edge-bracing (outer foot widens & lifts heel; inner boot pivots into the turn!)
-  // - Intentional head/neck lead-look into the turn direction!
-  const turnVel = clamp(tugSpeed * 0.14, -0.45, 0.45) * notDrift * O;
-  const shiftBounce = Math.min(0.08, Math.abs(turnVel) * 0.18);
-  const struggleWave = (Math.sin(t * 2.85) * 0.68 + Math.sin(t * 5.1 + 0.9) * 0.32) * Math.min(1, D) * O;
-  const liveHaul = 1.0 + struggleWave * 0.16 + Math.abs(turnVel) * 0.25;
+  // Heavy physical tug-of-war counterweight haul on normal turns:
+  // - Rider drops hips low & leans torso visibly BACKWARD against the giant leviathan's pull
+  // - Scapular shoulder retraction (S.shoulderPull) pulls the hauling shoulder back while guiding shoulder reaches forward
+  // - Entry yank impulse (tugSpeed) + slow muscular heave-and-settle while holding a turn
+  // - Dynamic boot edge-bracing & intentional lead-look into the turn
+  const turnVel = clamp(tugSpeed * 0.16, -0.50, 0.50) * notDrift * O;
+  const shiftBounce = Math.min(0.09, Math.abs(turnVel) * 0.20);
+  const struggleWave = (Math.sin(t * 2.35) * 0.72 + Math.sin(t * 4.4 + 0.9) * 0.28) * Math.min(1, D) * O;
+  const liveHaul = 1.0 + struggleWave * 0.18 + Math.abs(turnVel) * 0.28;
 
-  S.hip[0] -= 0.34 * w + turnVel * 0.12;
-  S.hip[1] -= 0.145 * D + shiftBounce + struggleWave * 0.022;
-  S.hip[2] -= 0.13 * D + struggleWave * 0.025;
-  S.turn[0] -= 0.36 * w + turnVel * 0.16;
-  S.turn[1] -= 0.16 * D + struggleWave * 0.045;
-  S.bank += 0.34 * w + turnVel * 0.14;
-  S.bend -= 0.12 * D - struggleWave * 0.04;
-  S.arch += 0.26 * w + SY * ee + struggleWave * 0.03 * Math.sign(w || 1);
-  S.twist += xY * ee - 0.62 * w - turnVel * 0.22;
-  S.lookYaw = -0.34 * w * O;
+  S.hip[0] -= 0.36 * w + turnVel * 0.12;
+  S.hip[1] -= 0.175 * D + shiftBounce + struggleWave * 0.026;
+  S.hip[2] -= 0.24 * D + struggleWave * 0.036;
+  S.turn[0] -= 0.40 * w + turnVel * 0.18;
+  S.turn[1] -= 0.34 * D + struggleWave * 0.060;
+  S.bank += 0.38 * w + turnVel * 0.15;
+  S.bend -= 0.20 * D - struggleWave * 0.055;
+  S.arch += 0.28 * w + SY * ee + struggleWave * 0.035 * Math.sign(w || 1);
+  S.twist += xY * ee - 0.68 * w - turnVel * 0.24;
+  S.nod += 0.22 * D;
+  S.lookYaw = -0.36 * w * O;
+  S.shoulderPull = clamp(w * 1.15 + turnVel * 0.45, -1.2, 1.2) * O;
 
   // Dynamic boot edge-brace & weight transfer during normal steering turns
   if (D > 0.01 && O > 0.05) {
@@ -660,6 +671,17 @@ export function computeRiderPose(
     const pivX = S.right[0] * i;
     cX(S, leanRad, pivX, h.soles[1] + xX(pivX, 0, R, slope), puppet);
     re = sstep(0.02, 0.22, g);
+
+    // Heavy rhythmic tug-of-war counterweight heave while holding a big Drift carve (feel the 50-ton pull!)
+    const carveHold = sstep(0.55, 0.95, g);
+    if (carveHold > 0.01) {
+      const heave = (Math.sin(t * 2.6) * 0.65 + Math.sin(t * 5.2 + 0.7) * 0.35) * carveHold;
+      S.turn[1] -= 0.075 * carveHold + heave * 0.045;
+      S.bend -= 0.065 * carveHold + heave * 0.04;
+      S.hip[2] -= 0.08 * carveHold + heave * 0.03;
+      S.hip[1] -= 0.04 * carveHold + heave * 0.02;
+      S.shoulderPull = -m * (0.95 * carveHold + heave * 0.20);
+    }
 
     const qHip = eB(S);
     const hipW = tmpV().set(S.hip[0], puppet.home.y + S.hip[1], S.hip[2]);
@@ -775,11 +797,11 @@ export class ReferenceRiderPuppet {
       if (src.isBone) {
         const clean = src.name.replace(/^mixamorig:?/i, '');
         byCleanName.set(clean, dst);
-        // Hierarchical follow-through smoothing rates: grounded legs crisp, torso weighty, arms/head silky!
-        let smoothRate = 11.5;
-        if (/^(Hips|(Left|Right)(UpLeg|Leg|Foot|Toe))/i.test(clean)) smoothRate = 15.0;
-        else if (/^(Spine|LeftShoulder|RightShoulder)/i.test(clean)) smoothRate = 9.5;
-        else if (/^((Left|Right)(Arm|ForeArm|Hand)|Neck|Head)$/i.test(clean)) smoothRate = 8.8;
+        // Synchronized smooth rates so arms NEVER lag behind Hips during turns or 360° Drift spins (zero rubber-arm twist!)
+        let smoothRate = 15.0;
+        if (/^(Hips|(Left|Right)(UpLeg|Leg|Foot|Toe))/i.test(clean)) smoothRate = 16.0;
+        else if (/^(Spine|LeftShoulder|RightShoulder)/i.test(clean)) smoothRate = 15.0;
+        else if (/^((Left|Right)(Arm|ForeArm|Hand)|Neck|Head)$/i.test(clean)) smoothRate = 15.0;
         else if (/Hand(Thumb|Index|Middle|Ring|Pinky)/i.test(clean)) smoothRate = 40.0;
         bonePairs.push({
           puppetBone: dst,
@@ -979,8 +1001,10 @@ export class ReferenceRiderPuppet {
     const s = projPerp(localDirWorld(tipDir, hand), o);
     const c = projPerp(tmpV().copy(targetDir).normalize(), o).multiplyScalar(aB).add(projPerp(tmpV().copy(AXIS_Y), o));
     if (s.length() > 0.1 && c.length() > 0.02) {
-      const ang = Math.atan2(tmpV().crossVectors(s, c).dot(o), s.dot(c));
-      const t = lerp(0.6, 1, grip);
+      // Strict anatomical forearm pronation/supination clamp (±72° -> ZERO 180° candy-wrapper arm twist!)
+      const rawAng = Math.atan2(tmpV().crossVectors(s, c).dot(o), s.dot(c));
+      const ang = clamp(rawAng, -1.25, 1.25);
+      const t = lerp(0.55, 0.72, grip);
       this.turn(fore, tmpQ().setFromAxisAngle(o, ang * t));
       this.turn(hand, tmpQ().setFromAxisAngle(o, ang * (1 - t)));
     }
@@ -1044,6 +1068,31 @@ export class ReferenceRiderPuppet {
       );
     }
 
+    // Dynamic clavicle/shoulder scapular retraction: pulling shoulder hauls BACK & DOWN, guiding shoulder reaches FORWARD!
+    const shPull = S.shoulderPull || 0;
+    if (Math.abs(shPull) > 0.01) {
+      const rSh = this.shoulders[0];
+      const lSh = this.shoulders[1];
+      if (rSh) {
+        // Right shoulder: shPull > 0 retracts back (-axisUp) & depresses; shPull < 0 protracts forward along cable
+        this.turn(
+          rSh,
+          tmpQ()
+            .setFromAxisAngle(axisUp, -shPull * 0.24)
+            .multiply(tmpQ().setFromAxisAngle(AXIS_Z, Math.max(0, shPull) * 0.10))
+        );
+      }
+      if (lSh) {
+        // Left shoulder: shPull < 0 retracts back (+axisUp) & depresses; shPull > 0 protracts forward along cable
+        this.turn(
+          lSh,
+          tmpQ()
+            .setFromAxisAngle(axisUp, -shPull * 0.24)
+            .multiply(tmpQ().setFromAxisAngle(AXIS_Z, -Math.max(0, -shPull) * 0.10))
+        );
+      }
+    }
+
     const kneePole = tmpV()
       .set(0, 0.15, 1)
       .applyQuaternion(Math.abs(S.turn[1]) > 0.8 ? tmpQ().setFromAxisAngle(AXIS_X, -0.9) : qYaw);
@@ -1062,8 +1111,12 @@ export class ReferenceRiderPuppet {
     const S = computeRiderPose(inputs, this, this.poseBuf);
     this.pose(S);
     const useSmooth = this.hasSmoothed && dt > 0 && dt < 0.12;
+    // Keep limbs 100% locked to Hips during active 360° Drift spin (prevents local-space arm twist lag!)
+    const inSpin = inputs.at > 0.02 && inputs.at < 0.96;
+    const rateBoost = inSpin ? 2.2 : 1.0;
     for (const p of this.bonePairs) {
-      const alpha = useSmooth ? (1 - Math.exp(-(p.smoothRate || 11.0) * dt)) : 1;
+      const rate = (p.smoothRate || 15.0) * rateBoost;
+      const alpha = useSmooth ? (1 - Math.exp(-rate * dt)) : 1;
       if (alpha >= 0.999) {
         p.renderBone.quaternion.copy(p.puppetBone.quaternion);
         if (p.isHips) p.renderBone.position.copy(p.puppetBone.position);
