@@ -422,50 +422,17 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     const rx = -fz; // right vector = (cos, 0, sin)
     const rz = fx;
 
-    // Soft Deadzone Lazy Pan for Overhead ('top') mode:
-    // While the worm stays inside the central comfort zone (~30% of screen), the camera stays rock-steady;
-    // once the worm drifts past the zone edge, the camera smoothly glides left/right/up/down without rotating!
+    // Smoothly centered non-rotating Overhead ('top') follow:
+    // Worm always stays smoothly centered on screen while camera NEVER rotates!
     if (!topPanReady || mode !== 'top') {
       topPanPos.x = damp(topPanPos.x, anchorPos.x, 8.0, dt);
       topPanPos.z = damp(topPanPos.z, anchorPos.z, 8.0, dt);
       topPanPos.y = damp(topPanPos.y, anchorPos.y, 8.0, dt);
       topPanReady = true;
     } else {
-      const relX = anchorPos.x - topPanPos.x;
-      const relZ = anchorPos.z - topPanPos.z;
-      // Project player offset onto Overhead camera's screen Right (rx, rz) and Up/Forward (fx, fz) axes
-      const screenRightOff = relX * rx + relZ * rz;
-      const screenUpOff = relX * fx + relZ * fz;
-
-      const aspect = clamp(camera.aspect || 1.6, 0.55, 2.2);
-      const deadUp = 44.0;
-      const deadRight = deadUp * aspect * 0.92;
-      const maxUp = 92.0;
-      const maxRight = maxUp * aspect * 0.92;
-
-      const normEllip = Math.hypot(screenRightOff / deadRight, screenUpOff / deadUp);
-      if (normEllip > 1.0) {
-        // Target pan sits on the edge of the deadzone so the camera glides gently behind the worm
-        const excess = 1.0 - 1.0 / normEllip;
-        const targetPanX = topPanPos.x + relX * excess;
-        const targetPanZ = topPanPos.z + relZ * excess;
-        const panAlpha = 1 - Math.exp(-dt * 2.6);
-        topPanPos.x += (targetPanX - topPanPos.x) * panAlpha;
-        topPanPos.z += (targetPanZ - topPanPos.z) * panAlpha;
-      }
-
-      // Safety leash: even at full Surge speed, worm never drifts past ~60% of half-screen
-      const postRelX = anchorPos.x - topPanPos.x;
-      const postRelZ = anchorPos.z - topPanPos.z;
-      const postRight = postRelX * rx + postRelZ * rz;
-      const postUp = postRelX * fx + postRelZ * fz;
-      const maxNorm = Math.hypot(postRight / maxRight, postUp / maxUp);
-      if (maxNorm > 1.0) {
-        const pull = 1.0 - 1.0 / maxNorm;
-        topPanPos.x += postRelX * pull;
-        topPanPos.z += postRelZ * pull;
-      }
-      topPanPos.y = damp(topPanPos.y, anchorPos.y, 3.0, dt);
+      topPanPos.x = damp(topPanPos.x, anchorPos.x, 5.2, dt);
+      topPanPos.z = damp(topPanPos.z, anchorPos.z, 5.2, dt);
+      topPanPos.y = damp(topPanPos.y, anchorPos.y, 3.5, dt);
     }
 
     // Active focus point blends smoothly between rider saddle (Close/Elevated) and lazy-pan center (Overhead)
