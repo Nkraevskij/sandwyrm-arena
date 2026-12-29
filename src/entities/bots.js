@@ -1048,7 +1048,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       const normTurn = Math.max(-1, Math.min(1, bot.turnRate / Math.max(0.5, maxTurnRate)));
       bot.bank += (normTurn - bot.bank) * (1 - Math.exp(-8.5 * dt));
 
-      const targetSpeed = (bot.isSurging ? 60 : 36) + (divingNow ? 7.5 : 0) - (bot.wantDrift ? 3.5 : 0);
+      const targetSpeed = (bot.isSurging ? 52 : 30) + (divingNow ? 6.0 : 0) - (bot.wantDrift ? 3.5 : 0);
       bot.speed += (targetSpeed - bot.speed) * (1 - Math.exp(-2.6 * dt));
 
       const fx = Math.sin(bot.heading);
