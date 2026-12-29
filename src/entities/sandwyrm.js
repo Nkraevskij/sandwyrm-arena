@@ -3300,6 +3300,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     getDiveWaveNodes,
     stampToCarveMap,
     sampleTrail,
+    sampleWormSpine,
+    getBodyLength: () => Math.max(46, state.displayLength * 0.78),
     pushToWormRenderer,
     getTouchPoints,
     getHeadForwardWorld: () => {

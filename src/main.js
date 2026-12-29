@@ -821,7 +821,10 @@ async function init() {
           steer,
           surgeFactor: sandwyrm.state.surgeFactor,
           radius: sandwyrm.state.radius,
+          bodyLength: sandwyrm.getBodyLength(),
           sampleTrail: sandwyrm.sampleTrail,
+          sampleWormSpine: sandwyrm.sampleWormSpine,
+          bots: botsSystem.bots,
           bank: sandwyrm.state.bank,
           driftFactor: sandwyrm.state.driftFactor,
           diveActive: sandwyrm.state.diveActive,
@@ -1095,6 +1098,40 @@ async function init() {
     }),
     getAudioState: () => sound.getAudioState(),
     getRiderPose: () => sandwyrm.getRiderPose(),
+    getCameraClearance: () => {
+      const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+      const gClear = cy - terrain.getHeight(cx, cz);
+      const R = sandwyrm.state.radius;
+      const len = sandwyrm.getBodyLength();
+      let minOwn = 999, minOwnS = -1;
+      const pt = new THREE.Vector3();
+      for (let s = 0; s <= len; s += 1.2) {
+        sandwyrm.sampleWormSpine(s, pt);
+        const head = 0.70 + 0.30 * Math.min(1, s / (2.4 * R));
+        const tail = Math.pow(Math.max(0, Math.min(1, (len - s) / (Math.min(len, 560) * 0.5))), 0.55);
+        const surfR = R * head * tail * 1.11;
+        const cl = Math.hypot(cx - pt.x, cy - pt.y, cz - pt.z) - surfR;
+        if (cl < minOwn) { minOwn = cl; minOwnS = s; }
+      }
+      let minBot = 999;
+      for (const b of botsSystem.bots) {
+        if (!b.alive || !b._sampleFn) continue;
+        const bLen = Math.max(44, (b.displayLength || b.length) * 0.78);
+        if (Math.hypot(b.x - cx, b.z - cz) > bLen + 40) continue;
+        for (let s = 0; s <= bLen; s += 2.0) {
+          b._sampleFn(s, pt);
+          const cl = Math.hypot(cx - pt.x, cy - pt.y, cz - pt.z) - b.radius * 1.11;
+          if (cl < minBot) minBot = cl;
+        }
+      }
+      return {
+        gClear: Math.round(gClear * 100) / 100,
+        minOwn: Math.round(minOwn * 100) / 100,
+        minOwnS: Math.round(minOwnS * 10) / 10,
+        minBot: Math.round(minBot * 100) / 100,
+        camY: Math.round(cy * 10) / 10,
+      };
+    },
     teleportPlayer: (x, z, heading = 0) => {
       sandwyrm.reset(x, z, heading, sandwyrm.state.length);
       chaseCamera.reset({

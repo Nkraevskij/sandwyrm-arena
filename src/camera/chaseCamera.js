@@ -106,6 +106,31 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
   const spinePt = new THREE.Vector3();
   const spineFwdPrev = new THREE.Vector3();
   const spineFwdNext = new THREE.Vector3();
+  const clearWorms = [];
+  const lookTargetVec = new THREE.Vector3();
+
+  // Exact 1-to-1 worm girth profile matching wormRenderer.js (wormProfile)
+  function evalWormGirth(s, R, len) {
+    const head = 0.70 + 0.30 * smoothstep(0, 2.4 * R, s);
+    const tail = Math.pow(clamp((len - s) / (Math.min(len, 560) * 0.5), 0, 1), 0.55);
+    return R * head * tail;
+  }
+
+  // Multi-point dune + carved-bank footprint height around the camera so sharp dune crests
+  // and +2.4m carved wake/dive sand ridges NEVER slice through the camera near plane!
+  function sampleSafeGroundY(x, z, fx, fz, rx, rz, anchorX, anchorZ) {
+    let maxH = getTerrainHeight(x, z);
+    const r = 1.75;
+    maxH = Math.max(maxH, getTerrainHeight(x + fx * r, z + fz * r));
+    maxH = Math.max(maxH, getTerrainHeight(x - fx * r, z - fz * r));
+    maxH = Math.max(maxH, getTerrainHeight(x + rx * r, z + rz * r));
+    maxH = Math.max(maxH, getTerrainHeight(x - rx * r, z - rz * r));
+    // Also check 38% of the sightline toward the rider so a razor dune crest directly in front can't clip!
+    const midX = x + (anchorX - x) * 0.38;
+    const midZ = z + (anchorZ - z) * 0.38;
+    maxH = Math.max(maxH, getTerrainHeight(midX, midZ) - 0.65);
+    return maxH;
+  }
 
   const rollTracker = createTracker();
   const reinTracker = createTracker();
@@ -201,27 +226,69 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     initialized = true;
   }
 
-  function computeWormClearance(pos, sampleTrail, radius, includeNearSpine = false) {
-    if (!sampleTrail) return 0;
-    // During Dive / high-lift crane transitions, check immediately behind the saddle so the camera NEVER clips
-    // into the worm's arched back as it plunges into the sand!
-    const avoidStart = includeNearSpine ? (2.31 * radius + 3.0) : (2.31 * radius + 12.0);
-    const pad = includeNearSpine ? 1.65 : 0.65;
-    let maxNeed = 0;
-    for (let s = avoidStart; s <= 120; s += 2.2) {
-      sampleTrail(s, spinePt);
-      const dx = pos.x - spinePt.x;
-      const dz = pos.z - spinePt.z;
-      const dist2D = Math.hypot(dx, dz);
-      const u = radius * 1.38 + pad;
-      if (dist2D < u && pos.y > spinePt.y - u) {
-        const capY = spinePt.y + Math.sqrt(Math.max(0, u * u - dist2D * dist2D));
-        if (capY > pos.y) {
-          maxNeed = Math.max(maxNeed, capY - pos.y);
+  // Exact 1-to-1 reference 6-iteration cI/lI worm clearance solver across player's FULL spine (s = 0..len)
+  // AND all nearby live/dying bots! Eliminates camera clipping on jumps, steep dune crests, and crossing worms.
+  function solveWormClearancePass(camX, camY, camZ, hardPass) {
+    let outY = camY;
+    const RAMP_MULT = 3.0;
+    const STEP = 1.25;
+    for (let wi = 0; wi < clearWorms.length; wi++) {
+      const w = clearWorms[wi];
+      const maxReach = w.R * 1.45 * RAMP_MULT + 2.4;
+      for (let s = 0; s <= w.len; ) {
+        w.sampleFn(s, spinePt);
+        const sy = spinePt.y + w.yPad;
+        const c = Math.hypot(spinePt.x - camX, spinePt.z - camZ);
+        if (c > maxReach) {
+          s += Math.max(STEP, c - maxReach);
+          continue;
+        }
+        const isOwnNear = s < w.own;
+        const girth = evalWormGirth(s, w.R, w.len);
+        // Own near body: covers armor plates (+0.11*R), dorsal crest ridge (+0.11*R), and near-plane pad (0.72m)
+        const u = girth + (isOwnNear ? 0.22 : 0.34) * w.R + 0.72;
+        s += STEP;
+
+        if (isOwnNear) {
+          // NEVER let the camera slip inside OR underneath the player's own worm body when cresting/jumping!
+          if (c < u) {
+            const capY = sy + Math.sqrt(Math.max(0, u * u - c * c));
+            if (capY > outY) outY = capY;
+          } else if (!hardPass && sy + u > outY) {
+            // Gentle pre-lift right next to own spine crest so transitions over steep dunes feel silky
+            const blend = 1.0 - smoothstep(u * 0.9, u * 1.55, c);
+            const liftY = outY + (sy + u - outY) * blend;
+            if (liftY > outY) outY = liftY;
+          }
+        } else {
+          // Far own tail & all bot worms: allow riding cleanly UNDER high airborne arches (camY < sy - u),
+          // otherwise smoothly ramp UP & OVER before contact (pass 0) and hard-clamp outside tube (passes 1..5)!
+          if (camY < sy - u) continue;
+          if (hardPass) {
+            if (c < u) {
+              const capY = sy + Math.sqrt(Math.max(0, u * u - c * c));
+              if (capY > outY) outY = capY;
+            }
+          } else if (sy + u > outY) {
+            const blend = 1.0 - smoothstep(u * 0.75, u * RAMP_MULT, c);
+            const liftY = outY + (sy + u - outY) * blend;
+            if (liftY > outY) outY = liftY;
+          }
         }
       }
     }
-    return maxNeed;
+    return outY;
+  }
+
+  function solveWormClearance(camX, camY, camZ) {
+    if (clearWorms.length === 0) return camY;
+    let y = camY;
+    for (let iter = 0; iter < 6; iter++) {
+      const nextY = solveWormClearancePass(camX, y, camZ, iter > 0);
+      if (nextY - y < 0.001) break;
+      y = nextY;
+    }
+    return y;
   }
 
   function enforceRockClearance(pos) {
@@ -255,7 +322,10 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       heading,
       surgeFactor = 0,
       radius = 3.6,
+      bodyLength = 120,
       sampleTrail,
+      sampleWormSpine = null,
+      bots = null,
       bank = 0,
       driftFactor = 0,
       diveActive = false,
@@ -379,8 +449,9 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       anchorPos.y + up,
       anchorPos.z - oz * back + rz * sideOff
     );
-    const groundAtDesired = getTerrainHeight(desiredPos.x, desiredPos.z);
-    desiredPos.y = Math.max(desiredPos.y, groundAtDesired + lerp(1.7, 7.2, liftBlend));
+    const groundAtDesired = sampleSafeGroundY(desiredPos.x, desiredPos.z, fx, fz, rx, rz, anchorPos.x, anchorPos.z);
+    const minGroundClear = lerp(2.85 + divePull * 0.65, 7.2, liftBlend);
+    desiredPos.y = Math.max(desiredPos.y, groundAtDesired + minGroundClear);
     enforceRockClearance(desiredPos);
 
     desiredLookAt.set(
@@ -405,11 +476,8 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     currentPos.copy(anchorPos).add(currentPosOff);
     currentLookAt.copy(anchorPos).add(currentLookOff);
 
-    // Keep camera strictly outside worm body & terrain (tight near-spine clearance during Dive plunge!)
-    const wormNeed = computeWormClearance(currentPos, sampleTrail, radius, diveActive || divePull > 0.04);
-    wormClearLift = Math.max(wormNeed, damp(wormClearLift, wormNeed, 5, dt));
-
-    // Step 120 Hz event spring punches (Jump, Breach, Land!) & multi-harmonic cinema shake
+    // Step 120 Hz event spring punches (Jump, Breach, Land!) & multi-harmonic cinema shake BEFORE clearance
+    // so landing dips (heightSpring.at < 0) can NEVER shove the camera downward into the worm or sand!
     shakeTime += dt;
     shakeAmp = damp(shakeAmp, 0, 2.2, dt);
     fovSpring.step(dt);
@@ -421,20 +489,77 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     const pe = camRumble * Math.min(1.2, speed / 27) * (1 - topBlend);
 
     const finalX = currentPos.x + waveNoise(shakeTime, 17, 1) * kShake;
-    const finalY =
-      Math.max(
-        currentPos.y + wormClearLift + waveNoise(shakeTime, 21, 4) * kShake * 1.2 + waveNoise(shakeTime, 47, 2) * pe * 0.012 + heightSpring.at * (1 - liftBlend * 0.85),
-        getTerrainHeight(finalX, currentPos.z) + lerp(1.6, 6.8, liftBlend)
-      );
     const finalZ = currentPos.z + waveNoise(shakeTime, 19, 2) * kShake;
+    const groundAtFinal = sampleSafeGroundY(finalX, finalZ, fx, fz, rx, rz, anchorPos.x, anchorPos.z);
+    const preClearY = Math.max(
+      currentPos.y +
+        waveNoise(shakeTime, 21, 4) * kShake * 1.2 +
+        waveNoise(shakeTime, 47, 2) * pe * 0.012 +
+        heightSpring.at * (1 - liftBlend * 0.85),
+      groundAtFinal + minGroundClear
+    );
+
+    // Populate zero-GC active worm clearance list (player full body + nearby live bots)
+    clearWorms.length = 0;
+    const playerSampler = sampleWormSpine || sampleTrail;
+    if (playerSampler && topBlend < 0.75) {
+      clearWorms.push({
+        sampleFn: playerSampler,
+        R: radius,
+        len: Math.max(46, bodyLength),
+        own: 2.31 * radius + 24,
+        yPad: sampleWormSpine ? 0 : radius * 0.24,
+      });
+    }
+    if (bots && topBlend < 0.75) {
+      for (let bi = 0; bi < bots.length; bi++) {
+        const b = bots[bi];
+        if (!b || (!b.alive && !b.dying) || !b._sampleFn) continue;
+        if (b.dying && b.deathTime > 1.2) continue;
+        const bLen = Math.max(44, (b.displayLength || b.length || 100) * 0.78);
+        const reach = bLen + 38;
+        const dx = b.x - finalX;
+        const dz = b.z - finalZ;
+        if (dx * dx + dz * dz > reach * reach) continue;
+        clearWorms.push({
+          sampleFn: b._sampleFn,
+          R: b.radius || 3.6,
+          len: bLen,
+          own: 0,
+          yPad: 0,
+        });
+      }
+    }
+
+    // Instant upward push-out on approach/contact, smooth return back down (reference Zs + Qs!)
+    const clearedY = solveWormClearance(finalX, preClearY, finalZ);
+    const wormNeed = Math.max(0, clearedY - preClearY);
+    wormClearLift = Math.max(wormNeed, damp(wormClearLift, wormNeed, 5.0, dt));
+    const finalY = preClearY + wormClearLift;
 
     camera.position.set(finalX, finalY, finalZ);
     camera.up.set(0, 1, 0);
-    camera.lookAt(
+
+    // Reference Us() look-pitch guard: whenever worm clearance or a steep dune lifts the camera up,
+    // tilt lookAt.y gently downward so the rider ALWAYS stays comfortably framed inside the viewport!
+    lookTargetVec.set(
       currentLookAt.x + waveNoise(shakeTime, 13, 7) * kShake * 1.6,
       currentLookAt.y + waveNoise(shakeTime, 15, 9) * kShake * 1.6,
       currentLookAt.z
     );
+    if (topBlend < 0.5) {
+      const lookDist2D = Math.hypot(lookTargetVec.x - finalX, lookTargetVec.z - finalZ);
+      const anchorDist2D = Math.hypot(anchorPos.x - finalX, anchorPos.z - finalZ);
+      if (lookDist2D > 0.5 && anchorDist2D > 0.5) {
+        const riderFloorY = Math.min(anchorPos.y, safeAnchorY) - 0.15;
+        const minPitchDown =
+          Math.atan2(finalY - riderFloorY, anchorDist2D) - (currentFov * Math.PI * 0.62) / 360;
+        if (Math.atan2(finalY - lookTargetVec.y, lookDist2D) < minPitchDown) {
+          lookTargetVec.y = finalY - Math.tan(Math.min(minPitchDown, 1.3)) * lookDist2D;
+        }
+      }
+    }
+    camera.lookAt(lookTargetVec);
     const finalRoll = (camRoll + waveNoise(shakeTime, 9, 5) * kShake * 0.25 + waveNoise(shakeTime, 39, 3) * pe * 0.0022) * (1 - topBlend);
     if (Math.abs(finalRoll) > 0.0004) {
       camera.rotateZ(finalRoll);
