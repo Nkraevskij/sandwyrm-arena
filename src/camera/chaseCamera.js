@@ -51,19 +51,19 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       minClearance: 7.8,
     },
     close: {
-      // Exact reference Cinematic View (press C, 00:45, 00:51-00:53, 01:00-01:04): right behind rider with visceral Drift bank!
-      distance: 13.8,
-      surgePullback: 2.8,
-      height: 7.4,
-      surgeHeight: 0.4,
-      lookAhead: 21.0,
-      lookHeight: 1.9,
-      baseFov: 58,
-      surgeFov: 68,
-      turnLerp: 12.5,
-      posLerp: 23.0,
-      lookLerp: 21.0,
-      minClearance: 5.5,
+      // Heroic shoulder-level Cinematic View (press C): worm's colossal back fills bottom third, rider framed against horizon & storm!
+      distance: 8.6,
+      surgePullback: 2.2,
+      height: 4.6,
+      surgeHeight: 0.35,
+      lookAhead: 26.0,
+      lookHeight: 4.2,
+      baseFov: 62,
+      surgeFov: 72,
+      turnLerp: 11.5,
+      posLerp: 22.0,
+      lookLerp: 20.0,
+      minClearance: 3.6,
     },
   };
 
@@ -101,10 +101,10 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
 
   function enforceWormClearance(pos, sampleTrail, radius) {
     if (!sampleTrail) return;
-    // Worm top armor plate sits at spineY + radius * 1.78; keep camera strictly >= 2.8m ABOVE every segment!
-    const avoidR = radius + 3.8;
+    // Keep camera strictly outside the worm armor without pushing heroic shoulder-level Cinematic View too high!
+    const avoidR = radius + (mode === 'close' ? 2.4 : 3.8);
     const avoidR2 = avoidR * avoidR;
-    const minAboveSpine = radius * 1.78 + 3.0;
+    const minAboveSpine = mode === 'close' ? (radius * 1.24 + 1.35) : (radius * 1.78 + 3.0);
     for (let s = 0; s <= 44; s += 2) {
       sampleTrail(s, spinePt);
       const dx = pos.x - spinePt.x;
@@ -157,8 +157,8 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     wormForward.set(Math.sin(heading), 0, -Math.cos(heading));
 
     const girthExtra = Math.max(0, radius - 3.55);
-    const girthDist = mode === 'chase' ? girthExtra * 13.5 : girthExtra * 3.2;
-    const girthHeight = mode === 'chase' ? girthExtra * 9.0 : girthExtra * 2.0;
+    const girthDist = mode === 'chase' ? girthExtra * 13.5 : girthExtra * 2.1;
+    const girthHeight = mode === 'chase' ? girthExtra * 9.0 : girthExtra * 1.35;
 
     // Exact reference Dive & Jump framing (00:48 & 00:30/01:13):
     // - When submerged (Dive), anchor rides ABOVE the sand while pulling back & lifting to frame the rolling +2.4m sand mound!
@@ -175,10 +175,10 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     const dist = cfg.distance + girthDist + surgeFactor * cfg.surgePullback + divePull * 5.0 + airPull * 3.4;
     const height = cfg.height + girthHeight + radius * 0.45 + surgeFactor * cfg.surgeHeight + divePull * 3.0 + airPull * 0.8 - (mode === 'close' ? driftFactor * 1.1 : 0);
 
-    // Subtle lateral shoulder swing on Drift in Cinematic View (00:51-00:53 / 01:03!)
+    // Expressive lateral shoulder swing on turns & Drift in heroic Cinematic View (shows rider leaning on the giant back!)
     const rightX = Math.cos(camHeading);
     const rightZ = Math.sin(camHeading);
-    const lateralSwing = mode === 'close' ? bank * (1.5 + driftFactor * 2.6) : 0;
+    const lateralSwing = mode === 'close' ? bank * (2.4 + driftFactor * 3.6) : 0;
 
     desiredPos.set(position.x, anchorY, position.z).addScaledVector(camForward, -dist);
     desiredPos.x += rightX * lateralSwing;
@@ -212,7 +212,7 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     const sx = (Math.sin(shakeTime * 42.0) * 0.6 + Math.sin(shakeTime * 68.3) * 0.4) * totalShake;
     const sy = (Math.cos(shakeTime * 48.7) * 0.6 + Math.sin(shakeTime * 77.1) * 0.4) * totalShake;
 
-    const targetRoll = -bank * (mode === 'close' ? (0.065 + driftFactor * 0.095) : (0.042 + driftFactor * 0.055));
+    const targetRoll = -bank * (mode === 'close' ? (0.085 + driftFactor * 0.11) : (0.042 + driftFactor * 0.055));
     currentRoll += (targetRoll - currentRoll) * (1 - Math.exp(-7.5 * dt));
 
     const targetFov = cfg.baseFov + surgeFactor * (cfg.surgeFov - cfg.baseFov) + driftFactor * (mode === 'close' ? 4.5 : 2.5) + divePull * 3.5;
