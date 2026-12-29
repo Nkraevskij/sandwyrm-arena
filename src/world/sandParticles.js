@@ -293,8 +293,10 @@ export function createDesertSandParticles(scene, terrain) {
   const diveAcc = new Float32Array(16);
   const wakeAcc = new Float32Array(16);
   const roosterAcc = new Float32Array(16);
+  const pierceAcc = new Float32Array(16);
   let shedAcc = 0;
   const tmpPt = new THREE.Vector3();
+  const tmpPtPrev = new THREE.Vector3();
 
   /**
    * Emits exact Arrakeen-style continuous plowing sand clouds, heavy ballistic spray curtains,
@@ -315,17 +317,91 @@ export function createDesertSandParticles(scene, terrain) {
     } = worm;
 
     const camDist = Math.hypot(x - cameraPos.x, z - cameraPos.z);
-    const maxCamDist = diveDepth > 2.2 ? 340 : 230;
-    if ((camDist > maxCamDist && !isPlayer) || isAirborne || lift > 1.6) return;
-
+    const maxCamDist = diveDepth > 2.2 ? 340 : 280;
     const fx = Math.sin(heading);
     const fz = -Math.cos(heading);
     const rx = -fz;
     const rz = fx;
+    const R = radius;
+
+    // 0) LIVE SAND-PIERCING COLLAR ERUPTION (Entry & Exit Holes):
+    // Scans the worm's curving spine to find the EXACT points where the body pierces into/out of the sand,
+    // erupting a dense 360-deg boiling sand collar & geyser right around the hole (runs EVEN while airborne/breaching!)
+    if (sampleTrail && (camDist < 340 || isPlayer)) {
+      const scanMax = Math.min(activeBodyLen, 140);
+      const stepS = 7.0;
+      sampleTrail(0, tmpPtPrev);
+      let prevRel = tmpPtPrev.y - getTerrainHeight(tmpPtPrev.x, tmpPtPrev.z);
+      let foundHoles = 0;
+
+      for (let s = stepS; s <= scanMax && foundHoles < 2; s += stepS) {
+        sampleTrail(s, tmpPt);
+        const curRel = tmpPt.y - getTerrainHeight(tmpPt.x, tmpPt.z);
+        const thresh = -0.35;
+        if ((prevRel >= thresh && curRel < thresh) || (prevRel < thresh && curRel >= thresh)) {
+          const isExitHole = prevRel >= thresh; // front is above sand, rear is below -> emerging breach hole!
+          const frac = Math.max(0, Math.min(1, (prevRel - thresh) / Math.max(0.001, prevRel - curRel)));
+          const hx = tmpPtPrev.x + (tmpPt.x - tmpPtPrev.x) * frac;
+          const hz = tmpPtPrev.z + (tmpPt.z - tmpPtPrev.z) * frac;
+          const hy = getTerrainHeight(hx, hz);
+
+          // Notify terrain carve map to sculpt a real 3D crater + raised sand rim around the piercing hole
+          if (worm.onPierce) worm.onPierce(hx, hz, R, isExitHole);
+
+          const rate = (isPlayer ? 92 : 68) * (isExitHole ? 1.25 : 1.0);
+          pierceAcc[slot] += rate * dt;
+          while (pierceAcc[slot] >= 1) {
+            pierceAcc[slot] -= 1;
+            const ang = Math.random() * Math.PI * 2;
+            const ca = Math.cos(ang);
+            const sa = Math.sin(ang);
+            const ringR = R * rnd(0.82, 1.48);
+            const px0 = hx + ca * ringR;
+            const pz0 = hz + sa * ringR;
+            const py0 = hy + rnd(0.3, 1.3);
+            const outSpd = (isExitHole ? rnd(6.5, 14.5) : rnd(4.5, 10.5)) * (0.75 + R * 0.08);
+            const upSpd = (isExitHole ? rnd(8.5, 17.5) : rnd(5.0, 11.5)) * (0.78 + R * 0.07);
+            const vx0 = ca * outSpd + fx * speed * (isExitHole ? 0.20 : 0.10);
+            const vz0 = sa * outSpd + fz * speed * (isExitHole ? 0.20 : 0.10);
+
+            // Dense golden-amber falling sand curtain completely hiding the hard polygon intersection!
+            spawnPuff(
+              px0, py0, pz0,
+              vx0, upSpd, vz0,
+              rnd(1.15, 2.05) * (R / 4.0),
+              rnd(2.2, 3.8),
+              rnd(0.72, 1.25),
+              isExitHole ? rnd(0.42, 0.64) : rnd(0.36, 0.56),
+              0.5,
+              14.5,
+              0.52
+            );
+            // Cascading ballistic sand grains & sunlit sparks erupting from the collar!
+            for (let k = 0; k < 3; k++) {
+              spawnGrain(
+                px0, py0 + 0.3, pz0,
+                vx0 * rnd(0.85, 1.45),
+                upSpd * rnd(0.90, 1.55),
+                vz0 * rnd(0.85, 1.45),
+                rnd(0.016, 0.038),
+                rnd(0.55, 1.15),
+                k === 0 && isExitHole ? 1 : 0,
+                0.6
+              );
+            }
+          }
+          foundHoles++;
+        }
+        tmpPtPrev.copy(tmpPt);
+        prevRel = curRel;
+      }
+    }
+
+    if ((camDist > maxCamDist && !isPlayer) || isAirborne || lift > 1.6) return;
+
     const spdNorm = speed / 32;
     const driftSide = Math.abs(bank) > 0.14 ? (bank > 0 ? -1 : 1) : (driftFactor > 0.2 ? 1 : 0);
     const distFade = Math.max(0.2, Math.min(1, 1 - camDist / 230));
-    const R = radius;
 
     // 1) Underground Dive: bold boiling sand-wave ridge spill & cascading sand grains so buried worms read clearly!
     if (diveDepth > 2.2) {

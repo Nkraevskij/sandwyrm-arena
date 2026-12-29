@@ -210,6 +210,11 @@ async function init() {
 
   const sandwyrm = createSandwyrm(scene, environment.dustTexture, assets, sandParticles);
   const botsSystem = createBotsSystem(scene, assets, environment.rockObstacles, arena, crystals, environment.dustTexture, sandParticles);
+  // Sculpt real 3D sunken sand craters & raised rims right around every worm's Dive entry & Breach exit hole!
+  const stampPierceCrater = (hx, hz, r, isExit) => {
+    terrain.stampCarve(hx, hz, r * (isExit ? 2.45 : 2.15), isExit ? 1.15 : 1.0, 0.0, 0, 0, r * 0.85);
+  };
+  for (const b of botsSystem.bots) b._onPierceCb = stampPierceCrater;
   const sound = createSoundEngine();
   const chaseCamera = createChaseCamera(camera, terrain.getHeight, environment.rockObstacles);
 
@@ -612,6 +617,7 @@ async function init() {
         stormLevel,
         onImpact: (power) => chaseCamera.addShake(power),
         onSurgeDrop: (dx, dz, val) => crystals.spawnDropped(dx, dz, val),
+        onPierce: stampPierceCrater,
       });
 
       const stormFatal = boundaryInfo.fatal || stormExposureTime >= STORM_SURVIVAL_SEC;

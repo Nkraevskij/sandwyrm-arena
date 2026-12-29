@@ -2523,16 +2523,23 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     const newGround = getTerrainHeight(state.x, state.z);
     const heightRel = state.surfaceY - sampleRideHeight(state.x, state.z, state.heading);
     state.heightRel = heightRel;
-    if (heightRel < -3.0) {
+    if (heightRel < -2.6) {
+      if (!state.belowSand) {
+        // Plunge sand-collar burst as the nose pierces cleanly into the dune!
+        const rScale = Math.max(1.0, baseRadius / 3.6);
+        if (sandParticles) {
+          sandParticles.spawnBurst(state.x, newGround, state.z, 1.35, rScale, 32);
+        }
+      }
       state.belowSand = true;
-    } else if (state.belowSand && heightRel > -1.4) {
-      // Dramatic vertical breach explosion when emerging back out from under the sand (00:50!)
+    } else if (state.belowSand && heightRel > -1.2) {
+      // Dramatic vertical breach explosion when emerging back out from under the sand!
       state.belowSand = false;
       state.isAirborne = true;
       state.vy = Math.max(state.vy, 23.0 + state.surgeFactor * 5.0);
       const rScale = Math.max(1.0, baseRadius / 3.6);
       if (sandParticles) {
-        sandParticles.spawnBurst(state.x, newGround, state.z, 1.65, rScale, 46);
+        sandParticles.spawnBurst(state.x, newGround, state.z, 1.85, rScale, 56);
       } else {
         dustPlume.spawnBurst(state.x, newGround, state.z, 48, 1.65 * rScale);
         sandSpray.spawnFountain(state.x, newGround, state.z, 68, 1.65, rScale);
@@ -2561,6 +2568,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           sandCling: state.sandCling,
           sampleTrail,
           activeBodyLen,
+          onPierce: options.onPierce,
         });
       }
       if (options.cameraPos) {
@@ -2579,6 +2587,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           lift: state.lift,
           sampleTrail,
           activeBodyLen,
+          onPierce: options.onPierce,
         });
       }
       return;

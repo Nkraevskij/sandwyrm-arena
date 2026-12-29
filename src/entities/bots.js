@@ -993,7 +993,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       }
       const divingNow = bot.diveTimer > 0;
       if (divingNow) bot.diveTimer -= dt;
-      bot.diveSink = Math.max(0, Math.min(1, bot.diveSink + (divingNow ? dt / 0.42 : -dt / 0.48)));
+      bot.diveSink = Math.max(0, Math.min(1, bot.diveSink + (divingNow ? dt / 0.62 : -dt / 0.58)));
       const smoothSink = bot.diveSink * bot.diveSink * (3 - 2 * bot.diveSink);
       bot.diveDepth = smoothSink * (bot.radius + 9.5);
 
@@ -1175,16 +1175,19 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       tr.curY = bot.surfaceY;
       tr.curZ = bot.z;
 
-      // Heavy, grounded sand breach when a bot resurfaces from an underground Dive (max ~1.6m arc + sand fountain!)
+      // Dramatic sand breach when a bot resurfaces from an underground Dive (graceful arc + towering sand geyser!)
       const bHeightRel = bot.surfaceY - sampleBotRideHeight(bot.x, bot.z, bot.heading, bot.radius);
-      if (bHeightRel < -3.0) {
+      if (bHeightRel < -2.6) {
+        if (!bot.belowSand && sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 340) {
+          sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 1.35, Math.max(1.0, bot.radius / 3.6), 28);
+        }
         bot.belowSand = true;
-      } else if (bot.belowSand && bHeightRel > -1.4) {
+      } else if (bot.belowSand && bHeightRel > -1.2) {
         bot.belowSand = false;
         bot.isAirborne = true;
-        bot.vy = Math.max(bot.vy, 11.0);
-        if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 320) {
-          sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 1.45, Math.max(1.0, bot.radius / 3.8), 28);
+        bot.vy = Math.max(bot.vy, 14.5);
+        if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 360) {
+          sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 1.85, Math.max(1.05, bot.radius / 3.6), 42);
         }
       }
 
@@ -1420,6 +1423,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
           lift: bot.lift || 0,
           sampleTrail: (d, out) => sampleTrail(bot.trail, d, out),
           activeBodyLen: bot.segmentCount * bot.segSpacing,
+          onPierce: bot._onPierceCb,
         });
       } else if (!sandParticles && camDist < 260 && emitBotDust && !bot.isAirborne && bot.diveDepth <= 1.2) {
         const fx = Math.sin(bot.heading);
