@@ -16,6 +16,7 @@ export function createInputController(canvas, onToggleCamera) {
 
   let pointerActive = false;
   let screenOffsetX = 0; // [-1, 1] relative to screen center
+  let screenOffsetY = 0; // [-1, 1] (+1 top, -1 bottom)
   let leftMouseSurge = false;
   let rightMouseDrift = false;
   let controlMode = 'keyboard'; // 'mouse' | 'keyboard' | 'touch'
@@ -31,7 +32,9 @@ export function createInputController(canvas, onToggleCamera) {
 
   function onMouseMove(e) {
     const w = window.innerWidth || 1;
+    const h = window.innerHeight || 1;
     screenOffsetX = Math.max(-1, Math.min(1, (e.clientX / w) * 2 - 1));
+    screenOffsetY = Math.max(-1, Math.min(1, -(e.clientY / h) * 2 + 1));
     pointerActive = true;
     controlMode = 'mouse';
   }
@@ -39,6 +42,7 @@ export function createInputController(canvas, onToggleCamera) {
   function onMouseLeave() {
     pointerActive = false;
     screenOffsetX = 0;
+    screenOffsetY = 0;
     leftMouseSurge = false;
     rightMouseDrift = false;
   }
@@ -102,6 +106,7 @@ export function createInputController(canvas, onToggleCamera) {
     keys.drift = false;
     pointerActive = false;
     screenOffsetX = 0;
+    screenOffsetY = 0;
     leftMouseSurge = false;
     rightMouseDrift = false;
     mobileSliderSteer = 0;
@@ -158,8 +163,9 @@ export function createInputController(canvas, onToggleCamera) {
       return { mode: 'rate', value: 0 };
     },
 
-    setMouseNdc(x = 0) {
+    setMouseNdc(x = 0, y = 0) {
       screenOffsetX = Math.max(-1, Math.min(1, x));
+      screenOffsetY = Math.max(-1, Math.min(1, y));
       pointerActive = true;
       controlMode = 'mouse';
     },
@@ -167,6 +173,7 @@ export function createInputController(canvas, onToggleCamera) {
     clearMouse() {
       pointerActive = false;
       screenOffsetX = 0;
+      screenOffsetY = 0;
     },
 
     isSurging() {
@@ -225,7 +232,7 @@ export function createInputController(canvas, onToggleCamera) {
     },
 
     getPointer() {
-      return { x: screenOffsetX, y: 0, active: pointerActive };
+      return { x: screenOffsetX, y: screenOffsetY, active: pointerActive, mode: controlMode };
     },
 
     dispose() {

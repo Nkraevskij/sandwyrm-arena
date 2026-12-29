@@ -138,6 +138,9 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
   const heightSpring = createSpringImpulse(11, 0.72); // Fs
 
   let camHeading = 0;
+  let topYaw = 0; // Fixed compass heading while in Overhead ('top') mode -> ZERO dizzying camera spin!
+  const topPanPos = new THREE.Vector3();
+  let topPanReady = false;
   let driftLag = 0;
   let currentFov = 56;
   let wormClearLift = 0;
@@ -145,14 +148,27 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
   let shakeTime = 0;
   let initialized = false;
 
+  function enterTopMode() {
+    // Lock current compass yaw cleanly (0 = North-Up when starting directly in Overhead) and center lazy pan
+    topYaw = initialized ? camHeading : 0;
+    topPanPos.copy(anchorPos);
+    topPanReady = initialized;
+  }
+
   function setMode(newMode) {
-    if (MODES.includes(newMode)) mode = newMode;
+    if (MODES.includes(newMode)) {
+      const prev = mode;
+      mode = newMode;
+      if (mode === 'top' && prev !== 'top') enterTopMode();
+    }
     return mode;
   }
 
   function toggleMode() {
+    const prev = mode;
     const idx = MODES.indexOf(mode);
     mode = MODES[(idx + 1) % MODES.length];
+    if (mode === 'top' && prev !== 'top') enterTopMode();
     return mode;
   }
 
@@ -189,7 +205,8 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
   function reset(target) {
     liftBlend = mode === 'close' ? 0.0 : 1.0;
     topBlend = mode === 'top' ? 1.0 : 0.0;
-    camHeading = wrapAngle(target.heading || 0);
+    topYaw = 0;
+    camHeading = mode === 'top' ? topYaw : wrapAngle(target.heading || 0);
     driftLag = 0;
     wormClearLift = 0;
     rollTracker.reset();
@@ -199,6 +216,8 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
 
     const basePt = target.riderWorldPos || target.position;
     anchorPos.copy(basePt);
+    topPanPos.copy(anchorPos);
+    topPanReady = true;
     const R = target.radius || 3.6;
     const gScale = (R - 2.7) * 0.45;
     let back = lerp(6.2 + gScale * 1.05, 40 + gScale * 3.0, liftBlend);
@@ -206,10 +225,10 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     let ahead = lerp(9.0, 22.0, liftBlend);
     let high = lerp(2.15, -3.0, liftBlend);
 
-    back = lerp(back, 44 + gScale * 3.5, topBlend);
-    up = lerp(up, 225 + gScale * 18.0, topBlend);
-    ahead = lerp(ahead, 14.0, topBlend);
-    high = lerp(high, -4.0, topBlend);
+    back = lerp(back, 24 + gScale * 1.8, topBlend);
+    up = lerp(up, 228 + gScale * 16.0, topBlend);
+    ahead = lerp(ahead, 0.0, topBlend);
+    high = lerp(high, -2.0, topBlend);
 
     const fx = Math.sin(camHeading);
     const fz = -Math.cos(camHeading);
@@ -382,11 +401,17 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       }
     }
 
-    // Exact reference Bs() yaw blending: tightly follows spine yaw with capped 20° drift lead!
+    // Exact reference Bs() yaw blending in Close/Elevated; LOCKED fixed compass yaw in Overhead ('top')!
+    // Never spins the world around the player in Overhead mode -> zero motion sickness!
     const ks = (20 * Math.PI) / 180;
     const hDiff = shortestAngleDiff(heading, spineYaw);
-    const goalYaw = spineYaw + lerp(hDiff * 0.95, clamp(hDiff * 0.5, -ks, ks) * lerp(1, 0.6, portrait), smoothstep(0, 0.35, driftLag));
-    camHeading = wrapAngle(camHeading + shortestAngleDiff(goalYaw, camHeading) * (1 - Math.exp(-dt * 17)));
+    const chaseGoalYaw = spineYaw + lerp(hDiff * 0.95, clamp(hDiff * 0.5, -ks, ks) * lerp(1, 0.6, portrait), smoothstep(0, 0.35, driftLag));
+    if (mode === 'top') {
+      // Smoothly hold fixed topYaw (zero spin as the worm turns in any direction!)
+      camHeading = wrapAngle(camHeading + shortestAngleDiff(topYaw, camHeading) * (1 - Math.exp(-dt * 8)));
+    } else {
+      camHeading = wrapAngle(camHeading + shortestAngleDiff(chaseGoalYaw, camHeading) * (1 - Math.exp(-dt * 17)));
+    }
 
     anchorPos.x = baseAnchor.x;
     anchorPos.z = baseAnchor.z;
@@ -396,6 +421,57 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     const fz = -Math.cos(camHeading);
     const rx = -fz; // right vector = (cos, 0, sin)
     const rz = fx;
+
+    // Soft Deadzone Lazy Pan for Overhead ('top') mode:
+    // While the worm stays inside the central comfort zone (~30% of screen), the camera stays rock-steady;
+    // once the worm drifts past the zone edge, the camera smoothly glides left/right/up/down without rotating!
+    if (!topPanReady || mode !== 'top') {
+      topPanPos.x = damp(topPanPos.x, anchorPos.x, 8.0, dt);
+      topPanPos.z = damp(topPanPos.z, anchorPos.z, 8.0, dt);
+      topPanPos.y = damp(topPanPos.y, anchorPos.y, 8.0, dt);
+      topPanReady = true;
+    } else {
+      const relX = anchorPos.x - topPanPos.x;
+      const relZ = anchorPos.z - topPanPos.z;
+      // Project player offset onto Overhead camera's screen Right (rx, rz) and Up/Forward (fx, fz) axes
+      const screenRightOff = relX * rx + relZ * rz;
+      const screenUpOff = relX * fx + relZ * fz;
+
+      const aspect = clamp(camera.aspect || 1.6, 0.55, 2.2);
+      const deadUp = 44.0;
+      const deadRight = deadUp * aspect * 0.92;
+      const maxUp = 92.0;
+      const maxRight = maxUp * aspect * 0.92;
+
+      const normEllip = Math.hypot(screenRightOff / deadRight, screenUpOff / deadUp);
+      if (normEllip > 1.0) {
+        // Target pan sits on the edge of the deadzone so the camera glides gently behind the worm
+        const excess = 1.0 - 1.0 / normEllip;
+        const targetPanX = topPanPos.x + relX * excess;
+        const targetPanZ = topPanPos.z + relZ * excess;
+        const panAlpha = 1 - Math.exp(-dt * 2.6);
+        topPanPos.x += (targetPanX - topPanPos.x) * panAlpha;
+        topPanPos.z += (targetPanZ - topPanPos.z) * panAlpha;
+      }
+
+      // Safety leash: even at full Surge speed, worm never drifts past ~60% of half-screen
+      const postRelX = anchorPos.x - topPanPos.x;
+      const postRelZ = anchorPos.z - topPanPos.z;
+      const postRight = postRelX * rx + postRelZ * rz;
+      const postUp = postRelX * fx + postRelZ * fz;
+      const maxNorm = Math.hypot(postRight / maxRight, postUp / maxUp);
+      if (maxNorm > 1.0) {
+        const pull = 1.0 - 1.0 / maxNorm;
+        topPanPos.x += postRelX * pull;
+        topPanPos.z += postRelZ * pull;
+      }
+      topPanPos.y = damp(topPanPos.y, anchorPos.y, 3.0, dt);
+    }
+
+    // Active focus point blends smoothly between rider saddle (Close/Elevated) and lazy-pan center (Overhead)
+    const focusX = lerp(anchorPos.x, topPanPos.x, topBlend);
+    const focusY = lerp(anchorPos.y, topPanPos.y, topBlend);
+    const focusZ = lerp(anchorPos.z, topPanPos.z, topBlend);
 
     // Exact reference Zr(R, portrait) Heroic Close View calibrated proportionally for 3.25m hero rider!
     const xSurge = smoothstep(0.3, 1.0, surgeFactor);
@@ -433,21 +509,21 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     lookSide *= 1 - liftBlend;
     baseFov = lerp(baseFov, lerp(55, 70, portrait), liftBlend);
 
-    // 3rd Camera Style ('top' / Overhead): 225m+ aerial view covering almost the entire desert arena!
-    back = lerp(back, 44 + gScale * 3.5, topBlend);
-    up = lerp(up, 225 + gScale * 18.0, topBlend);
-    ahead = lerp(ahead, 14.0, topBlend);
-    high = lerp(high, -4.0, topBlend);
+    // 3rd Camera Style ('top' / Overhead): fixed-angle non-rotating 228m aerial view with soft deadzone pan!
+    back = lerp(back, 24 + gScale * 1.8, topBlend);
+    up = lerp(up, 228 + gScale * 16.0, topBlend);
+    ahead = lerp(ahead, 0.0, topBlend);
+    high = lerp(high, -2.0, topBlend);
     baseFov = lerp(baseFov, lerp(64, 78, portrait), topBlend);
 
-    const orbYaw = camHeading + surgeOrbit;
+    const orbYaw = camHeading + surgeOrbit * (1 - topBlend);
     const ox = Math.sin(orbYaw);
     const oz = -Math.cos(orbYaw);
 
     desiredPos.set(
-      anchorPos.x - ox * back + rx * sideOff,
-      anchorPos.y + up,
-      anchorPos.z - oz * back + rz * sideOff
+      focusX - ox * back + rx * sideOff,
+      focusY + up,
+      focusZ - oz * back + rz * sideOff
     );
     const groundAtDesired = sampleSafeGroundY(desiredPos.x, desiredPos.z, fx, fz, rx, rz, anchorPos.x, anchorPos.z);
     const minGroundClear = lerp(2.85 + divePull * 0.65, 7.2, liftBlend);
@@ -455,15 +531,14 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     enforceRockClearance(desiredPos);
 
     desiredLookAt.set(
-      anchorPos.x + fx * ahead + rx * lookSide,
-      anchorPos.y + high,
-      anchorPos.z + fz * ahead + rz * lookSide
+      focusX + fx * ahead + rx * lookSide,
+      focusY + high,
+      focusZ + fz * ahead + rz * lookSide
     );
 
-    // Smooth RELATIVE offsets around anchorPos instead of lagging world position behind the fast-moving worm!
-    // Eliminates 100% of fore-and-aft rubber-band vibration at Surge & high speed while keeping silky camera swing!
-    desiredPosOff.subVectors(desiredPos, anchorPos);
-    desiredLookOff.subVectors(desiredLookAt, anchorPos);
+    // Smooth RELATIVE offsets around focus point (rider saddle in Close/Elevated, lazy-pan center in Overhead!)
+    desiredPosOff.set(desiredPos.x - focusX, desiredPos.y - focusY, desiredPos.z - focusZ);
+    desiredLookOff.set(desiredLookAt.x - focusX, desiredLookAt.y - focusY, desiredLookAt.z - focusZ);
     const yAlpha = 1 - Math.exp(-dt * 12);
     const xzAlpha = 1 - Math.exp(-dt * 18);
     currentPosOff.x += (desiredPosOff.x - currentPosOff.x) * xzAlpha;
@@ -473,8 +548,8 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     currentLookOff.z += (desiredLookOff.z - currentLookOff.z) * xzAlpha;
     currentLookOff.y += (desiredLookOff.y - currentLookOff.y) * yAlpha;
 
-    currentPos.copy(anchorPos).add(currentPosOff);
-    currentLookAt.copy(anchorPos).add(currentLookOff);
+    currentPos.set(focusX + currentPosOff.x, focusY + currentPosOff.y, focusZ + currentPosOff.z);
+    currentLookAt.set(focusX + currentLookOff.x, focusY + currentLookOff.y, focusZ + currentLookOff.z);
 
     // Step 120 Hz event spring punches (Jump, Breach, Land!) & multi-harmonic cinema shake BEFORE clearance
     // so landing dips (heightSpring.at < 0) can NEVER shove the camera downward into the worm or sand!

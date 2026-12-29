@@ -733,9 +733,23 @@ async function init() {
       } else {
         const cmd = input.getSteerCommand();
         if (cmd.mode === 'targetOffset') {
-          // Screen-center mouse steering: desired heading relative to camera forward (NEVER flips 180 deg!)
-          targetHeadingOpt = chaseCamera.getCamHeading() + cmd.value * 1.35;
-          steer = cmd.value;
+          if (chaseCamera.getMode() === 'top') {
+            // Fixed-compass Overhead ('top') 360-deg mouse steering: steer smoothly directly toward cursor on screen!
+            const ptr = input.getPointer();
+            popupProjVec.set(sandwyrm.state.x, sandwyrm.state.y, sandwyrm.state.z).project(camera);
+            const dx = (ptr.x - popupProjVec.x) * (camera.aspect || 1.6);
+            const dy = ptr.y - popupProjVec.y;
+            if (dx * dx + dy * dy > 0.002) {
+              targetHeadingOpt = chaseCamera.getCamHeading() + Math.atan2(dx, dy);
+              steer = 0;
+            } else {
+              steer = 0;
+            }
+          } else {
+            // Screen-center mouse steering: desired heading relative to camera forward (NEVER flips 180 deg!)
+            targetHeadingOpt = chaseCamera.getCamHeading() + cmd.value * 1.35;
+            steer = cmd.value;
+          }
         } else {
           steer = cmd.value;
         }
