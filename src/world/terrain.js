@@ -594,6 +594,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     uCarveMap: { value: trailSys.texture },
     uFogDensity: { value: 0.0029 },
     uStorm: { value: 0.0 },
+    uShadowBox: { value: new THREE.Vector4(0, 0, 145, 1) },
     uHasDiveWave: { value: 0.0 },
     uHasPierce: { value: 0.0 },
     // Live 3D traveling sand-wave spines during underground Dive:
@@ -774,6 +775,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     shader.uniforms.uCarveMap = uniforms.uCarveMap;
     shader.uniforms.uFogDensity = uniforms.uFogDensity;
     shader.uniforms.uStorm = uniforms.uStorm;
+    shader.uniforms.uShadowBox = uniforms.uShadowBox;
     shader.uniforms.uHasDiveWave = uniforms.uHasDiveWave;
     shader.uniforms.uHasPierce = uniforms.uHasPierce;
     shader.uniforms.uDiveNodes = uniforms.uDiveNodes;
@@ -863,6 +865,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         uniform sampler2D uLayTex;
         uniform float uFogDensity;
         uniform float uStorm;
+        uniform vec4 uShadowBox;
         varying vec3 vSandWorldPos;
         ${TERRAIN_COMMON_GLSL}
         `
@@ -946,7 +949,12 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         vec2 creep = vec2(uTime * 0.0006, -uTime * 0.0040);
 
         float cloudVeil = mix(0.50, 1.0, smoothstep(0.34, 0.58, texture2D(uRippleTex, sandXZ * 0.0011 + vec2(uTime * 0.0012, uTime * 0.0026)).a));
-        float castSh = getShadowMask();
+        // Smoothly fade dynamic cast shadow near the frustum box border (ZERO hard horizontal shadow cut-lines!)
+        // + subtle warm Saharan ambient bounce so worm shadows feel natural & grounded instead of pitch-black ink!
+        vec2 shRel = abs(sandXZ - uShadowBox.xy) / max(uShadowBox.z, 1.0);
+        float shEdgeFade = 1.0 - smoothstep(0.76, 0.96, max(shRel.x, shRel.y));
+        float rawCastSh = mix(1.0, getShadowMask(), shEdgeFade);
+        float castSh = mix(0.28, 1.0, rawCastSh);
         float sh = H.a < 0.004 ? 0.0 : H.a * castSh * cloudVeil;
         sh *= (1.0 - 0.85 * bankSh);
 
@@ -1087,6 +1095,11 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     uniforms.uHasPierce.value = any;
   }
 
+  function setShadowBounds(bounds) {
+    if (!bounds) return;
+    uniforms.uShadowBox.value.set(bounds.x, bounds.z, bounds.half, 1.0);
+  }
+
   function update(time, focusX, focusZ, cameraPos, dt = 0.016, fogDensity = 0.0029, stormAmt = 0.0) {
     uniforms.uTime.value = time;
     uniforms.uCameraPos.value.copy(cameraPos);
@@ -1100,6 +1113,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     update,
     setDiveWave,
     setPierceHoles,
+    setShadowBounds,
     stampCarve: trailSys.stamp,
     clearCarve: trailSys.clear,
     getHeight: getTerrainHeight,

@@ -1836,21 +1836,24 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
   scene.background = fogColor;
   scene.fog = new THREE.Fog(fogColor.getHex(), 280, 1280);
 
-  // Crisp 1536x1536 shadow frustum (15cm/texel over 115m -> 44% faster shadow pass with identical visual sharpness!)
-  const shadowMapSize = 1536;
+  // Crisp 2048x2048 dynamic shadow frustum that adapts cleanly to Close (145m), Elevated (210m) & Overhead (340m) views!
+  // Slightly steeper shadow projection angle (27.5 deg vs 16.6 deg sun) keeps shadows proportional & grounded (never bloated 35m pancakes!)
+  const shadowMapSize = 2048;
+  const SHADOW_ELEV = 0.48;
+  const SHADOW_DIR = new THREE.Vector3(0, Math.sin(SHADOW_ELEV), -Math.cos(SHADOW_ELEV)).normalize();
   const sunLight = new THREE.DirectionalLight(0xffdfb2, 3.10);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
-  const shadowHalf = 115;
-  sunLight.shadow.camera.left = -shadowHalf;
-  sunLight.shadow.camera.right = shadowHalf;
-  sunLight.shadow.camera.top = shadowHalf;
-  sunLight.shadow.camera.bottom = -shadowHalf;
+  let curShadowHalf = 145;
+  sunLight.shadow.camera.left = -curShadowHalf;
+  sunLight.shadow.camera.right = curShadowHalf;
+  sunLight.shadow.camera.top = curShadowHalf;
+  sunLight.shadow.camera.bottom = -curShadowHalf;
   sunLight.shadow.camera.near = 20;
-  sunLight.shadow.camera.far = 420;
-  sunLight.shadow.bias = -0.00030;
-  sunLight.shadow.normalBias = 0.045;
-  sunLight.shadow.radius = 1.25;
+  sunLight.shadow.camera.far = 920;
+  sunLight.shadow.bias = -0.00035;
+  sunLight.shadow.normalBias = 0.04;
+  sunLight.shadow.radius = 2.4;
   scene.add(sunLight);
   scene.add(sunLight.target);
 
@@ -1874,11 +1877,11 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
   const atmosphere = createAirborneAtmosphere(dustTexture);
   scene.add(atmosphere.group);
 
-  const shadowTexelWorld = (shadowHalf * 2) / shadowMapSize;
-  const sunDist = 240;
+  const sunDist = 420;
   const baseFogCol = new THREE.Color(0xa67950);
   const stormFogCol = new THREE.Color(0x522e17);
   const workFogCol = new THREE.Color();
+  const shadowBounds = { x: 0, z: 0, half: curShadowHalf };
 
   function update(dt, time, focusPos, cameraPos, stormAmt = 0) {
     sky.mesh.position.set(cameraPos.x, 0, cameraPos.z);
@@ -1892,15 +1895,32 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
     scene.fog.near = 280 - stormAmt * 260;
     scene.fog.far = 1280 - stormAmt * 1110;
 
+    // Expand shadow frustum smoothly with camera altitude so Overhead view covers ALL visible worms with ZERO hard cut-lines!
+    const camAlt = Math.max(0, cameraPos.y - focusPos.y);
+    const targetHalf = camAlt > 110 ? 340 : (camAlt > 28 ? 210 : 145);
+    if (Math.abs(targetHalf - curShadowHalf) > 2) {
+      curShadowHalf += (targetHalf - curShadowHalf) * (1 - Math.exp(-6.0 * dt));
+      sunLight.shadow.camera.left = -curShadowHalf;
+      sunLight.shadow.camera.right = curShadowHalf;
+      sunLight.shadow.camera.top = curShadowHalf;
+      sunLight.shadow.camera.bottom = -curShadowHalf;
+      sunLight.shadow.camera.updateProjectionMatrix();
+    }
+
+    const shadowTexelWorld = (curShadowHalf * 2) / shadowMapSize;
     const sx = Math.round(focusPos.x / shadowTexelWorld) * shadowTexelWorld;
     const sz = Math.round(focusPos.z / shadowTexelWorld) * shadowTexelWorld;
     const sy = Math.round(focusPos.y / shadowTexelWorld) * shadowTexelWorld;
 
+    shadowBounds.x = sx;
+    shadowBounds.z = sz;
+    shadowBounds.half = curShadowHalf;
+
     sunLight.target.position.set(sx, sy, sz);
     sunLight.position.set(
-      sx + SUN_DIR.x * sunDist,
-      sy + SUN_DIR.y * sunDist,
-      sz + SUN_DIR.z * sunDist
+      sx + SHADOW_DIR.x * sunDist,
+      sy + SHADOW_DIR.y * sunDist,
+      sz + SHADOW_DIR.z * sunDist
     );
     sunLight.target.updateMatrixWorld();
 
@@ -1909,6 +1929,7 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
 
   return {
     sunLight,
+    shadowBounds,
     dustTexture,
     rockObstacles: rockResult.obstacles,
     update,

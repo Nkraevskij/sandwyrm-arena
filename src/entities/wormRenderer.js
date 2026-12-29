@@ -149,12 +149,18 @@ const WORM_VERTEX_COMMON = /* glsl */ `
 
     if (!maw) {
       float amp = mix(0.82, 1.0, smoothstep(0.0, R * 1.8, s));
-      r += R * 0.115 * amp * (1.0 - f) * smoothstep(0.0, 0.14, f);
-      float ride = 2.31 * R;
-      float crest = pow(max(cos(ang), 0.0), 26.0) * smoothstep(4.0, 8.0, abs(s - ride)) * smoothstep(R, R * 3.0, s);
-      r += R * 0.30 * crest * (1.0 - f) * smoothstep(0.0, 0.2, f) * smoothstep(0.0, 0.5, rr);
-      // 5 overlapping brow jaw petals around the mouth lip!
-      r += R * 0.10 * (1.0 - smoothstep(0.0, R * 1.6, s)) * pow(abs(cos(ang * 2.5)), 0.6);
+      #ifdef IS_SHADOW_PASS
+        // Sleek, smooth cylindrical shadow silhouette (ZERO bloated width or jagged sawtooth fin spikes in cast shadows!)
+        r = R * rr * 0.88;
+        r += R * 0.045 * amp * (1.0 - f) * smoothstep(0.0, 0.14, f);
+      #else
+        r += R * 0.115 * amp * (1.0 - f) * smoothstep(0.0, 0.14, f);
+        float ride = 2.31 * R;
+        float crest = pow(max(cos(ang), 0.0), 26.0) * smoothstep(4.0, 8.0, abs(s - ride)) * smoothstep(R, R * 3.0, s);
+        r += R * 0.30 * crest * (1.0 - f) * smoothstep(0.0, 0.2, f) * smoothstep(0.0, 0.5, rr);
+        // 5 overlapping brow jaw petals around the mouth lip!
+        r += R * 0.10 * (1.0 - smoothstep(0.0, R * 1.6, s)) * pow(abs(cos(ang * 2.5)), 0.6);
+      #endif
     } else {
       r += R * 0.10 * aG.w * pow(abs(cos(ang * 2.5)), 0.6);
     }
@@ -187,6 +193,7 @@ const WORM_VERT = /* glsl */ `
 `;
 
 const WORM_DEPTH_VERT = /* glsl */ `
+  #define IS_SHADOW_PASS
   ${WORM_VERTEX_COMMON}
   void main() {
     vec3 p, n;
@@ -647,8 +654,9 @@ export function createProceduralWormRenderer(scene, terrain) {
 
   const farMesh = new THREE.Mesh(farLod.geo, mat);
   farMesh.frustumCulled = false;
-  farMesh.castShadow = false;
+  farMesh.castShadow = true;
   farMesh.receiveShadow = false;
+  farMesh.customDepthMaterial = depthMat;
   scene.add(farMesh);
 
   let rowCursor = 0;

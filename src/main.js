@@ -724,6 +724,7 @@ async function init() {
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, startFog, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, startFog, stormLevel);
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
+      terrain.setShadowBounds(environment.shadowBounds);
       sound.update(0.3, 0, 0, false, 0, false, 'start', 0);
     } else if (mode === 'playing') {
       let targetHeadingOpt = undefined;
@@ -859,6 +860,7 @@ async function init() {
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, camFog, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, camFog, stormLevel);
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
+      terrain.setShadowBounds(environment.shadowBounds);
 
       const speedRatio = Math.min(1, sandwyrm.state.speed / 72);
       const diveDepthNorm = Math.max(0, Math.min(1, (sandwyrm.state.diveDepth || 0) / 8.5));
@@ -932,6 +934,7 @@ async function init() {
       terrain.update(elapsed, deathFocusPos.x, deathFocusPos.z, camera.position, dt, 0.0033, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, 0.0033, stormLevel);
       environment.update(dt, elapsed, deathFocusPos, camera.position, stormLevel);
+      terrain.setShadowBounds(environment.shadowBounds);
       sound.update(0.1, 0, 0, false, 0, false, 'dead', 0);
       gradePass.uniforms.uSurgeFactor.value *= 0.9;
     }
