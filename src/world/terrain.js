@@ -625,9 +625,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     );
   }
 
-  // Sculpted sand banks (+2.8m) / underground dive ridge, deep crisp furrow (-2.2m)!
+  // Sleek natural sand banks (+2.1m) / underground dive ridge, crisp furrow (-1.7m)!
   float carveH(vec4 t) {
-    return t.r * 2.8 - t.g * 2.2;
+    return t.r * 2.1 - t.g * 1.7;
   }
 
   // Live analytical 3D continuous-capsule traveling sand-wave bulge right over a submerged worm!
@@ -887,7 +887,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           float hD = carveH(texture2D(uCarveMap, cUV + vec2(0.0, -du)));
           // Note: cUV.y is flipped vs +Z, so dh/dz = (hD - hU) / wStep
           tg = vec2((hR - hL) / wStep, (hD - hU) / wStep);
-          g += tg * 1.48;
+          g += tg * 1.18;
 
           // Sunward bank casts crisp soft shadow into furrow floor (sun is toward -Z -> +cUV.y)
           if (H.a > 0.004 && T.g > 0.04) {

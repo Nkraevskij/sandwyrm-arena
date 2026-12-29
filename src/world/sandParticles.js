@@ -317,20 +317,18 @@ export function createDesertSandParticles(scene, terrain) {
     const rz = fx;
     const R = radius;
 
-    // 0) LIVE SAND-PIERCING COLLAR (Entry & Exit Holes — works for Dive, Breach AND dune-crest piercing!):
-    // Fine 4m scan catches every point where ANY worm's body enters or exits the sand, pouring dense fine sand grains
-    // + soft feathery dust (ZERO flat wall-like smoke sheets!) right around the 3D crater!
-    if (sampleTrail && (camDist < 340 || isPlayer)) {
+    // 0) LIVE SAND-PIERCING COLLAR (Entry & Exit Holes — strictly during actual Dive / Breach, NEVER during normal riding!)
+    if (sampleTrail && (diveDepth > 1.2 || isAirborne) && (camDist < 340 || isPlayer)) {
       const scanMax = Math.min(activeBodyLen, 165);
       const stepS = 4.0;
       sampleTrail(0, tmpPtPrev);
       let prevRel = tmpPtPrev.y - getTerrainHeight(tmpPtPrev.x, tmpPtPrev.z);
       let foundHoles = 0;
 
-      for (let s = stepS; s <= scanMax && foundHoles < 3; s += stepS) {
+      for (let s = stepS; s <= scanMax && foundHoles < 2; s += stepS) {
         sampleTrail(s, tmpPt);
         const curRel = tmpPt.y - getTerrainHeight(tmpPt.x, tmpPt.z);
-        const thresh = 0.15;
+        const thresh = -0.85;
         if ((prevRel >= thresh && curRel < thresh) || (prevRel < thresh && curRel >= thresh)) {
           const isExitHole = prevRel >= thresh;
           const frac = Math.max(0, Math.min(1, (prevRel - thresh) / Math.max(0.001, prevRel - curRel)));
