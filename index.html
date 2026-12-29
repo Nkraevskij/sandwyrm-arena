@@ -800,7 +800,7 @@
     /* ---- Mobile Touch Controls & Quick Utility Bar (Camera + Audio + Fullscreen) ---- */
     #top-quick-bar {
       position: fixed;
-      top: calc(162px + env(safe-area-inset-top, 0px));
+      top: calc(180px + env(safe-area-inset-top, 0px));
       left: calc(16px + env(safe-area-inset-left, 0px));
       display: flex;
       align-items: center;
@@ -1100,7 +1100,7 @@
         font-size: 22px;
       }
       #top-quick-bar {
-        top: calc(134px + env(safe-area-inset-top, 0px));
+        top: calc(150px + env(safe-area-inset-top, 0px));
         left: calc(12px + env(safe-area-inset-left, 0px));
       }
       #leaderboard-panel {
@@ -1404,6 +1404,10 @@
         <div id="hud-drift-row" class="hud-tac-row">
           <div class="hud-tac-head"><span>Drift (Shift)</span></div>
           <div class="hud-tac-track"><div id="hud-drift-fill" class="hud-tac-fill"></div></div>
+        </div>
+        <div id="hud-shield-row" class="hud-tac-row hidden">
+          <div class="hud-tac-head"><span style="color:#ffe29a;">Safe Spawn</span><span id="hud-shield-sec" style="color:#ffe29a;">3.0s</span></div>
+          <div class="hud-tac-track"><div id="hud-shield-fill" class="hud-tac-fill" style="background:#f3d284;"></div></div>
         </div>
       </div>
     </div>

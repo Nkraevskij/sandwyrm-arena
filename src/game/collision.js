@@ -18,17 +18,20 @@ export function checkCollisions({ playerWorm, botsSystem, rockObstacles, onPlaye
     const pz = pState.z;
     const pHeadR = pState.radius * 0.90;
     const airClearance = pState.isAirborne ? (pState.surfaceY - getTerrainHeight(px, pz)) : 0;
-    const canClearWorms = (pState.diveDepth > 3.2) || (airClearance > 4.2);
+    const spawnProtected = (pState.spawnShield || 0) > 0;
+    const canClearWorms = spawnProtected || (pState.diveDepth > 3.2) || (airClearance > 4.2);
 
-    // Player head vs rocks
-    for (let i = 0; i < rockObstacles.length; i++) {
-      const r = rockObstacles[i];
-      const dx = px - r.x;
-      const dz = pz - r.z;
-      const hitDist = pHeadR * 0.65 + r.radius * 0.82;
-      if (dx * dx + dz * dz < hitDist * hitDist) {
-        onPlayerDeath('Crushed against a sandstone outcrop');
-        return;
+    // Player head vs rocks (bypassed during 3s spawn protection!)
+    if (!spawnProtected) {
+      for (let i = 0; i < rockObstacles.length; i++) {
+        const r = rockObstacles[i];
+        const dx = px - r.x;
+        const dz = pz - r.z;
+        const hitDist = pHeadR * 0.65 + r.radius * 0.82;
+        if (dx * dx + dz * dz < hitDist * hitDist) {
+          onPlayerDeath('Crushed against a sandstone outcrop');
+          return;
+        }
       }
     }
 
@@ -74,9 +77,9 @@ export function checkCollisions({ playerWorm, botsSystem, rockObstacles, onPlaye
       }
     }
 
-    // Bot head vs player body (bypassed if either worm is diving underground!)
+    // Bot head vs player body (bypassed if either worm is diving underground OR player has spawn shield!)
     const botCanClearWorms = (bot.diveDepth || 0) > 2.4;
-    if (!died && pState.alive && !botCanClearWorms && (pState.diveDepth || 0) <= 2.4) {
+    if (!died && pState.alive && (pState.spawnShield || 0) <= 0 && !botCanClearWorms && (pState.diveDepth || 0) <= 2.4) {
       for (let k = 0; k < playerBody.length; k++) {
         const s = playerBody[k];
         const dx = bx - s.x;

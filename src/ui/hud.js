@@ -48,6 +48,9 @@ export function createHud({
   const hudDiveRow = document.getElementById('hud-dive-row');
   const hudDriftFill = document.getElementById('hud-drift-fill');
   const hudDriftRow = document.getElementById('hud-drift-row');
+  const hudShieldRow = document.getElementById('hud-shield-row');
+  const hudShieldFill = document.getElementById('hud-shield-fill');
+  const hudShieldSec = document.getElementById('hud-shield-sec');
   const leaderboardBody = document.getElementById('leaderboard-list');
   const controlHint = document.getElementById('control-hint');
   const stormWarning = document.getElementById('storm-warning');
@@ -719,6 +722,15 @@ export function createHud({
       hudDriftFill.style.width = `${Math.round(drE * 100)}%`;
       hudDriftRow?.classList.toggle('active', Boolean(playerState.driftActive));
       hudDriftRow?.classList.toggle('locked', Boolean(playerState.driftLocked));
+    }
+    if (hudShieldRow) {
+      const shRem = Math.max(0, playerState.spawnShield || 0);
+      const shMax = Math.max(0.01, playerState.spawnShieldMax || 3.0);
+      hudShieldRow.classList.toggle('hidden', shRem <= 0.06);
+      if (shRem > 0.06) {
+        if (hudShieldFill) hudShieldFill.style.width = `${Math.round((shRem / shMax) * 100)}%`;
+        if (hudShieldSec) hudShieldSec.textContent = `${shRem.toFixed(1)}s`;
+      }
     }
     if (mobileDriftPill) {
       mobileDriftPill.style.setProperty('--charge', `${Math.round((playerState.driftEnergy ?? 1) * 100)}%`);

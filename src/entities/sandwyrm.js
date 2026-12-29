@@ -2380,10 +2380,12 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     updateVisuals(0, 0);
   }
 
-  function reset(x = 0, z = 0, heading = 0.16, len = 100) {
+  function reset(x = 0, z = 0, heading = 0.16, len = 100, shieldSec = 0) {
     applyScaleFromLength(len);
     state.x = x;
     state.z = z;
+    state.spawnShield = Math.max(0, shieldSec);
+    state.spawnShieldMax = Math.max(0.01, shieldSec || 3.0);
     state.surfaceY = sampleRideHeight(x, z, heading);
     state.y = state.surfaceY + wormScale * 0.35;
     state.vy = 0;
@@ -2593,6 +2595,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         sandSpray.update(dt, time);
       }
       return;
+    }
+
+    if (state.spawnShield > 0) {
+      state.spawnShield = Math.max(0, state.spawnShield - dt);
     }
 
     // Smoothly absorb queued crystal growth so length & girth visibly expand smoothly!
@@ -3219,14 +3225,20 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     if (!state.alive && !state.dying) return;
     const bodyLen = Math.max(46, state.displayLength * 0.78);
     const dissolve = state.dying ? Math.min(1.0, state.deathTime / 1.75) : 0.0;
+    // Subtle warm golden protective pulse along armor seams during the 3s spawn shield (blinks faster in final 0.9s!)
+    let shieldGlow = 0.0;
+    if (state.spawnShield > 0) {
+      const freq = state.spawnShield < 0.9 ? 18.0 : 7.5;
+      shieldGlow = 0.75 + 0.55 * Math.sin(performance.now() * 0.001 * freq);
+    }
     wormRenderer.pushWorm({
       sampleFn: sampleWormSpine,
       radius: baseRadius,
       bodyLen,
       dissolve,
-      seamTint: activeSkinVisual.seamTint,
+      seamTint: state.spawnShield > 0 ? [1.25, 0.88, 0.32] : activeSkinVisual.seamTint,
       skinTone: activeSkinVisual.skinTone,
-      surgeGlow: state.surgeFactor,
+      surgeGlow: Math.max(state.surgeFactor, shieldGlow),
     });
   }
 

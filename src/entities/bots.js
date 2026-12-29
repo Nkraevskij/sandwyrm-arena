@@ -18,22 +18,23 @@ import { wormRiderS, wormSurfaceR } from './wormRenderer.js';
 // 4 distinct muted desert armor palettes via instanceColor so rival worms NEVER blend together in a tangle:
 // Desert Ochre (0xdfb06e), Rust Terracotta (0xc46948), Bleached Bone (0xebe2ce), Dark Patinated Bronze (0x7c5d42)
 const BOT_DEFS = [
-  { name: 'Nyx',    tint: 0xdfb06e, startLen: 310, skill: 0.96, diver: true },
-  { name: 'Sable',  tint: 0xc46948, startLen: 265, skill: 0.93, diver: true },
-  { name: 'Riven',  tint: 0xebe2ce, startLen: 225, skill: 0.90, diver: true },
-  { name: 'Vex',    tint: 0x7c5d42, startLen: 195, skill: 0.87, diver: true },
-  { name: 'Taro',   tint: 0xdfb06e, startLen: 175, skill: 0.85, diver: true },
-  { name: 'Valk',   tint: 0xc46948, startLen: 160, skill: 0.83, diver: true },
-  { name: 'Kora',   tint: 0xebe2ce, startLen: 148, skill: 0.81, diver: true },
-  { name: 'Zara',   tint: 0x7c5d42, startLen: 138, skill: 0.79, diver: true },
-  { name: 'Drax',   tint: 0xdfb06e, startLen: 128, skill: 0.77, diver: true },
-  { name: 'Onyx',   tint: 0xc46948, startLen: 120, skill: 0.75, diver: true },
-  { name: 'Kael',   tint: 0xebe2ce, startLen: 114, skill: 0.73, diver: false },
-  { name: 'Miro',   tint: 0x7c5d42, startLen: 110, skill: 0.72, diver: true },
-  { name: 'Lyra',   tint: 0xdfb06e, startLen: 106, skill: 0.70, diver: true },
-  { name: 'Cinder', tint: 0xc46948, startLen: 102, skill: 0.69, diver: false },
-  { name: 'Orin',   tint: 0xebe2ce, startLen: 98,  skill: 0.67, diver: false },
+  { name: 'Nyx',    tint: 0xdfb06e, startLen: 235, skill: 0.94, diver: true },
+  { name: 'Sable',  tint: 0xc46948, startLen: 205, skill: 0.91, diver: true },
+  { name: 'Riven',  tint: 0xebe2ce, startLen: 185, skill: 0.88, diver: true },
+  { name: 'Vex',    tint: 0x7c5d42, startLen: 168, skill: 0.85, diver: true },
+  { name: 'Taro',   tint: 0xdfb06e, startLen: 154, skill: 0.83, diver: true },
+  { name: 'Valk',   tint: 0xc46948, startLen: 142, skill: 0.81, diver: true },
+  { name: 'Kora',   tint: 0xebe2ce, startLen: 132, skill: 0.79, diver: true },
+  { name: 'Zara',   tint: 0x7c5d42, startLen: 124, skill: 0.77, diver: true },
+  { name: 'Drax',   tint: 0xdfb06e, startLen: 118, skill: 0.75, diver: true },
+  { name: 'Onyx',   tint: 0xc46948, startLen: 114, skill: 0.73, diver: true },
+  { name: 'Kael',   tint: 0xebe2ce, startLen: 110, skill: 0.72, diver: false },
+  { name: 'Miro',   tint: 0x7c5d42, startLen: 106, skill: 0.71, diver: true },
+  { name: 'Lyra',   tint: 0xdfb06e, startLen: 102, skill: 0.70, diver: true },
+  { name: 'Cinder', tint: 0xc46948, startLen: 98,  skill: 0.69, diver: false },
+  { name: 'Orin',   tint: 0xebe2ce, startLen: 95,  skill: 0.67, diver: false },
 ];
+const MAX_BOT_LENGTH = 460;
 
 const RAY_ANGLES = [0, -0.34, 0.34, -0.72, 0.72, -1.15, 1.15, -1.62, 1.62];
 const TWO_PI = Math.PI * 2;
@@ -670,7 +671,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     let best = null;
     let bestD = 270;
 
-    if (allowPlayer && playerWorm.state.alive && (playerWorm.state.diveDepth || 0) < 3.0) {
+    // Never hunt a freshly spawned player while their spawn shield is active!
+    if (allowPlayer && playerWorm.state.alive && (playerWorm.state.diveDepth || 0) < 3.0 && (playerWorm.state.spawnShield || 0) <= 0) {
       const d = Math.hypot(playerWorm.state.x - bot.x, playerWorm.state.z - bot.z);
       if (d < bestD) {
         bestD = d;
@@ -1201,10 +1203,10 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         continue;
       }
 
-      // Collect crystals with generous radius-scaled pickup so bots vacuum up crystal seams and visibly grow!
+      // Collect crystals with balanced growth cap (MAX_BOT_LENGTH = 460m so bots never flood the arena with 750m walls!)
       const picked = crystals.collectNear(bot.x, bot.z, bot.radius + 8.8);
       if (picked.gained > 0) {
-        bot.length = Math.min(750, bot.length + picked.gained);
+        bot.length = Math.min(MAX_BOT_LENGTH, bot.length + picked.gained * 0.74);
       }
       // Smoothly interpolate visual displayLength so eating crystals NEVER snaps the tail in 1 frame!
       bot.displayLength += (bot.length - bot.displayLength) * (1 - Math.exp(-5.0 * dt));
@@ -1641,11 +1643,93 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     }
   }
 
+  /**
+   * Ultra-fast (<1ms) rebalance on PLAY / PLAY AGAIN:
+   * - Trims runaway giants from prior runs back to fair starter lengths (<= 270m, never 750m walls at run start!)
+   * - Relocates any bot whose head OR body segments sit within 145m of the player's safe spawn point
+   */
+  function rebalanceForNewRun(spawnX = 0, spawnZ = 0, safeRadius = 145) {
+    const safeR2 = safeRadius * safeRadius;
+    for (let i = 0; i < bots.length; i++) {
+      const bot = bots[i];
+      const def = BOT_DEFS[i];
+      let needsRelocate = !bot.alive || bot.dying;
+
+      if (!needsRelocate) {
+        const hd2 = (bot.x - spawnX) * (bot.x - spawnX) + (bot.z - spawnZ) * (bot.z - spawnZ);
+        if (hd2 < safeR2) {
+          needsRelocate = true;
+        } else if (bot.bodySamples && bot.bodySamples.length > 0) {
+          for (let k = 0; k < bot.bodySamples.length; k++) {
+            const s = bot.bodySamples[k];
+            const dx = s.x - spawnX;
+            const dz = s.z - spawnZ;
+            if (dx * dx + dz * dz < safeR2) {
+              needsRelocate = true;
+              break;
+            }
+          }
+        }
+      }
+
+      // Cap any bot that snowballed in the previous run / menu preview so new runs start fair!
+      const maxStartLen = def.startLen + 38;
+      if (bot.length > maxStartLen) {
+        bot.length = def.startLen + Math.random() * 32;
+        bot.displayLength = bot.length;
+        syncBotScale(bot);
+      }
+
+      if (needsRelocate) {
+        // Pick a clear spot well away from the player's spawn (>= 195m)
+        let sp = findSpawnPos(bot.id, spawnX, spawnZ);
+        for (let attempt = 0; attempt < 20; attempt++) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = 205 + Math.random() * (ARENA_RADIUS - 295);
+          const cx = spawnX + Math.cos(ang) * dist;
+          const cz = spawnZ + Math.sin(ang) * dist;
+          if (Math.hypot(cx, cz) > ARENA_RADIUS - 95) continue;
+          let rockHit = false;
+          for (const r of rockObstacles) {
+            if (Math.hypot(cx - r.x, cz - r.z) < r.radius + 40) {
+              rockHit = true;
+              break;
+            }
+          }
+          if (!rockHit) {
+            sp = { x: cx, z: cz };
+            break;
+          }
+        }
+        bot.x = sp.x;
+        bot.z = sp.z;
+        bot.heading = Math.random() * Math.PI * 2;
+        bot.length = Math.min(maxStartLen, Math.max(def.startLen * 0.9, bot.length));
+        bot.displayLength = bot.length;
+        syncBotScale(bot);
+        bot.alive = true;
+        bot.dying = false;
+        bot.deathTime = 0;
+        bot.deathWaveIdx = 0;
+        bot.respawnTimer = 0;
+        bot.isSurging = false;
+        bot.surgeEnergy = 1.0;
+        bot.diveSink = 0;
+        bot.diveDepth = 0;
+        bot.diveTimer = 0;
+        bot.diveCooldown = 3 + Math.random() * 5;
+        seedBotTrail(bot);
+        bot.bodySamples.length = 0;
+      }
+    }
+  }
+
   return {
     bots,
     update,
     killBot,
     resetAll,
+    rebalanceForNewRun,
     getHeadScreenLabels,
     appendCarvePoints,
     getDiveWaveNodes,

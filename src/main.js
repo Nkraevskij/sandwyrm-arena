@@ -282,6 +282,79 @@ async function init() {
     return { rank, total: botsSystem.bots.length + 1 };
   }
 
+  // Finds the safest open desert spawn point & clear forward heading away from ALL bot bodies, heads, and rocks!
+  function findSafePlayerSpawn() {
+    const maxR = Math.max(120, arena.ARENA_RADIUS - 190);
+    const rocks = environment.rockObstacles;
+    const bots = botsSystem.bots;
+
+    const clearanceAt = (px, pz) => {
+      let minD = 9999;
+      for (let i = 0; i < rocks.length; i++) {
+        const r = rocks[i];
+        const d = Math.hypot(px - r.x, pz - r.z) - (r.radius + 12);
+        if (d < minD) minD = d;
+      }
+      for (let bi = 0; bi < bots.length; bi++) {
+        const b = bots[bi];
+        if (!b.alive) continue;
+        const hd = Math.hypot(px - b.x, pz - b.z) - (b.radius + 16);
+        if (hd < minD) minD = hd;
+        const samples = b.bodySamples;
+        if (samples) {
+          for (let k = 0; k < samples.length; k += 2) {
+            const s = samples[k];
+            const sd = Math.hypot(px - s.x, pz - s.z) - (s.radius + 12);
+            if (sd < minD) minD = sd;
+          }
+        }
+      }
+      return minD;
+    };
+
+    let bestX = 0;
+    let bestZ = 0;
+    let bestHeading = 0.16;
+    let bestScore = -1e9;
+
+    // Evaluate 48 well-distributed candidates (center + 3 concentric rings)
+    for (let attempt = 0; attempt < 48; attempt++) {
+      let cx = 0;
+      let cz = 0;
+      if (attempt > 0) {
+        const ring = attempt <= 12 ? 0.34 : attempt <= 28 ? 0.64 : 0.90;
+        const ang = (attempt * 2.3999632) + Math.random() * 0.25; // golden angle spread
+        const dist = ring * maxR;
+        cx = Math.cos(ang) * dist;
+        cz = Math.sin(ang) * dist;
+      }
+      const centerClr = clearanceAt(cx, cz);
+      if (centerClr < bestScore - 35) continue;
+
+      // Pick the heading with the widest open 115m forward corridor & clean 35m tail!
+      const toCenter = Math.atan2(-cx, cz);
+      for (let hi = 0; hi < 6; hi++) {
+        const h = toCenter + ((hi - 2.5) * 0.52);
+        const fx = Math.sin(h);
+        const fz = -Math.cos(h);
+        const fwdMin = Math.min(
+          clearanceAt(cx + fx * 30, cz + fz * 30),
+          clearanceAt(cx + fx * 65, cz + fz * 65),
+          clearanceAt(cx + fx * 105, cz + fz * 105)
+        );
+        const tailClr = clearanceAt(cx - fx * 32, cz - fz * 32);
+        const score = Math.min(centerClr, fwdMin * 0.95, tailClr * 1.15) + Math.min(centerClr, 180) * 0.25;
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = cx;
+          bestZ = cz;
+          bestHeading = h;
+        }
+      }
+    }
+    return { x: bestX, z: bestZ, heading: bestHeading };
+  }
+
   function startRun(name) {
     playerName = name || 'Rider';
     sound.unlock();
@@ -292,31 +365,13 @@ async function init() {
     stormLevel = 0;
     lastHudUpdateTime = 0;
 
-    // Instant <2ms restart: pick a safe open spawn point away from nearby bots without rebuilding 460 crystals or 15 bot trails!
-    let spawnX = 0;
-    let spawnZ = 0;
-    for (let attempt = 0; attempt < 12; attempt++) {
-      const ang = attempt === 0 ? 0 : (attempt / 12) * Math.PI * 2;
-      const dist = attempt === 0 ? 0 : (110 + (attempt % 3) * 65);
-      const cx = Math.cos(ang) * dist;
-      const cz = Math.sin(ang) * dist;
-      let clear = true;
-      for (const b of botsSystem.bots) {
-        if (b.alive && Math.hypot(b.x - cx, b.z - cz) < 95) {
-          clear = false;
-          break;
-        }
-      }
-      if (clear) {
-        spawnX = cx;
-        spawnZ = cz;
-        break;
-      }
-    }
+    // Instant (<2ms) safe spawn far from ALL bot bodies/rocks + fair bot rebalance + 3.0s spawn shield!
+    const sp = findSafePlayerSpawn();
+    botsSystem.rebalanceForNewRun(sp.x, sp.z, 145);
 
     crystals.cancelAllPulls();
     sandParticles.clear();
-    sandwyrm.reset(spawnX, spawnZ, 0.16, 100);
+    sandwyrm.reset(sp.x, sp.z, sp.heading, 100, 3.0);
     chaseCamera.reset({
       position: sandwyrm.state.position,
       riderWorldPos: sandwyrm.state.riderWorldPos,
