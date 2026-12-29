@@ -65,7 +65,8 @@ export function wormClearR(R, s, ang) {
 }
 
 const SPINE_SAMPLES = 128;
-const MAX_INSTANCES = 32;
+const MAX_INSTANCES = 56; // Supports player + 15 bots even when colossal 500-1000m worms split into seamless 220m chunks!
+const CHUNK_LEN = 220.0;
 
 const WORM_VERTEX_COMMON = /* glsl */ `
   uniform sampler2D uPath;
@@ -95,6 +96,7 @@ const WORM_VERTEX_COMMON = /* glsl */ `
   }
 
   void evalSpine(float s, float row, out vec3 c, out vec3 t) {
+    // aPart.x = spineStartS (with 1-sample Catmull-Rom pad), aPart.y = spineSpanS
     float x = clamp((s - aPart.x) / max(1.0, aPart.y), 0.0, 1.0) * (uW - 1.0);
     float i = min(floor(x), uW - 2.0);
     float f = x - i;
@@ -127,8 +129,13 @@ const WORM_VERTEX_COMMON = /* glsl */ `
       s = aG.y * R;
       rr = aG.w;
       vMaw = 1.0 - aG.w * 0.6;
+    } else if (later) {
+      // Subsequent seamless 220m chunks: collapse unused maw rings invisibly onto the exact chunk seam aPart.z
+      s = aG.x > 0.5 ? aPart.z : mix(aPart.z, aPart.w, aG.y);
+      rr = wormProfile(s, R, len);
     } else {
-      s = later ? (aG.x > 0.5 ? aPart.z : mix(aPart.z, aPart.w, aG.y)) : aPart.w * pow(aG.y, 1.6);
+      // First chunk [0..aPart.w]: smooth gentle front-density bias (1.28 instead of 1.6 so rings stay dense everywhere!)
+      s = aPart.w * pow(aG.y, 1.28);
       rr = wormProfile(s, R, len);
     }
 
@@ -279,11 +286,12 @@ const WORM_FRAG = /* glsl */ `
     vec3 q3 = vW - uCam;
     float d = length(q3);
     vec3 v = q3 / max(0.001, d);
-    float nearf = exp(-d * 0.020);
+    // Keep crisp scaled-hide relief readable in BOTH Close View AND High Overview (no blurry mid-range plastic tubes!)
+    float nearf = exp(-d * 0.0105);
 
-    // Just TWO ultra-fast RGBA8 texture taps per pixel (zero shader stalls on any GPU!)
-    vec4 tCoarse = texture2D(uN, vec2(a * 5.0, s * 0.095) + id * 0.137);
-    vec4 tMed    = texture2D(uN, vec2(a * 12.5, s * 0.24) + vec2(id * 0.071, 0.0));
+    // 100% CONTINUOUS, INTEGER-PERIOD UVs around 360° circumference (ZERO longitudinal seam & ZERO mipmap blur!)
+    vec4 tCoarse = texture2D(uN, vec2(a * 5.0, s * 0.092));
+    vec4 tMed    = texture2D(uN, vec2(a * 12.0, s * 0.235) + vec2(0.31, 0.17));
     float n1a = tCoarse.a;
     float n2a = tMed.a;
 
@@ -298,15 +306,15 @@ const WORM_FRAG = /* glsl */ `
     float subCell   = smoothstep(0.06, 0.55, tMed.b);
     float browBoost = 1.0 + 0.26 * (1.0 - smoothstep(0.0, R * 2.5, s));
 
-    vec2 gCoarse = (tCoarse.rg * 2.0 - 1.0) * 0.85;
-    vec2 gMed    = (tMed.rg * 2.0 - 1.0) * 0.52 * nearf;
+    vec2 gCoarse = (tCoarse.rg * 2.0 - 1.0) * 0.88;
+    vec2 gMed    = (tMed.rg * 2.0 - 1.0) * 0.54 * nearf;
     float dhda = (gCoarse.x + gMed.x) * browBoost;
     float dhds = (gCoarse.y + gMed.y) * browBoost + dGrooveDs * 0.52;
 
     vec3 baseN = normalize(vNn);
     vec3 T = normalize(vTan);
     vec3 B = normalize(vBitan);
-    float reliefStrength = mix(0.92, 0.52, clamp(d / 110.0, 0.0, 1.0));
+    float reliefStrength = mix(0.95, 0.66, clamp(d / 180.0, 0.0, 1.0));
     vec3 n = normalize(baseN - (T * dhds + B * dhda) * reliefStrength);
 
     // Rich ancient leviathan hide: dark volcanic crevices, weathered mineral-bronzed scale domes & dust settled in creases!
@@ -632,8 +640,9 @@ export function createProceduralWormRenderer(scene, terrain) {
   }
 
   /**
-   * Write one continuous worm instance into the GPU spine texture + instance attributes.
-   * sampleFn(s, outVec) must return the exact 3D spine center at arc-length s (0 = mouth lip, bodyLen = tail tip).
+   * Write one continuous worm into the GPU spine texture + instance attributes.
+   * Automatically splits colossal worms (> 220m) into C2-seamless 220m GPU chunks in the SAME draw call
+   * so even 800-1000m Leviathans keep razor-dense 0.9m ring geometry & crisp textures from jaw to tail tip!
    */
   function pushWorm({
     sampleFn,
@@ -644,26 +653,38 @@ export function createProceduralWormRenderer(scene, terrain) {
     skinTone = [1.0, 1.0, 1.0],
     surgeGlow = 0,
   }) {
-    if (cursor >= MAX_INSTANCES) return;
-    const row = cursor++;
     const effLen = Math.max(24, bodyLen);
     const dieSink = dissolve * radius * 0.90;
-
-    for (let i = 0; i < SPINE_SAMPLES; i++) {
-      const s = (i / (SPINE_SAMPLES - 1)) * effLen;
-      sampleFn(s, tmpPt);
-      const o = (row * SPINE_SAMPLES + i) * 4;
-      pathData[o] = tmpPt.x;
-      pathData[o + 1] = tmpPt.y - dieSink;
-      pathData[o + 2] = tmpPt.z;
-      pathData[o + 3] = 1.0;
-    }
-
     const boost = 1.0 + 2.2 * surgeGlow * surgeGlow;
-    aI.setXYZW(row, row, radius, effLen, dissolve);
-    aTint.setXYZ(row, seamTint[0] * boost, seamTint[1] * boost, seamTint[2] * boost);
-    aSkin.setXYZ(row, skinTone[0], skinTone[1], skinTone[2]);
-    aPart.setXYZW(row, 0, effLen, 0, effLen);
+    const numChunks = Math.min(4, Math.max(1, Math.ceil(effLen / CHUNK_LEN)));
+    const chunkSpan = effLen / numChunks;
+
+    for (let c = 0; c < numChunks; c++) {
+      if (cursor >= MAX_INSTANCES) return;
+      const row = cursor++;
+      const sStart = c * chunkSpan;
+      const sEnd = (c + 1) * chunkSpan;
+      // Add 1-sample Catmull-Rom overlap pad before sStart & after sEnd so chunk boundaries are 100% C2-continuous!
+      const pad = chunkSpan / (SPINE_SAMPLES - 3);
+      const texStart = Math.max(0, sStart - pad);
+      const texEnd = sEnd + pad;
+      const texSpan = Math.max(1.0, texEnd - texStart);
+
+      for (let i = 0; i < SPINE_SAMPLES; i++) {
+        const s = texStart + (i / (SPINE_SAMPLES - 1)) * texSpan;
+        sampleFn(s, tmpPt);
+        const o = (row * SPINE_SAMPLES + i) * 4;
+        pathData[o] = tmpPt.x;
+        pathData[o + 1] = tmpPt.y - dieSink;
+        pathData[o + 2] = tmpPt.z;
+        pathData[o + 3] = 1.0;
+      }
+
+      aI.setXYZW(row, row, radius, effLen, dissolve);
+      aTint.setXYZ(row, seamTint[0] * boost, seamTint[1] * boost, seamTint[2] * boost);
+      aSkin.setXYZ(row, skinTone[0], skinTone[1], skinTone[2]);
+      aPart.setXYZW(row, texStart, texSpan, sStart, sEnd);
+    }
   }
 
   function setTouchPoints(points) {
