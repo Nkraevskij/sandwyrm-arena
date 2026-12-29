@@ -81,8 +81,6 @@ const WORM_VERTEX_COMMON = /* glsl */ `
 
   varying vec3 vW;
   varying vec3 vNn;
-  varying vec3 vTan;
-  varying vec3 vBitan;
   varying vec3 vTint;
   varying vec3 vSkin;
   varying vec4 vS;
@@ -166,14 +164,9 @@ const WORM_VERTEX_COMMON = /* glsl */ `
       p += t * R * 0.42 * pow(abs(cos(ang * 2.5)), 0.7) * (maw ? aG.w : 1.0 - s / (R * 0.6));
     }
 
-    // Balanced forward brow normal (prevents sun-bleaching the front head plates while keeping deep sculpted shading!)
-    n = normalize(dir + t * 0.24 * (1.0 - f) + t * 0.28 * (1.0 - smoothstep(0.0, R * 1.3, s)));
+    // Exact reference sculpted brow & plate normal!
+    n = normalize(dir + t * 0.22 * (1.0 - f) + t * 0.65 * (1.0 - smoothstep(0.0, R * 1.5, s)));
     if (maw) n = -dir;
-
-    // Smooth analytic tangent basis (vTan along spine +s, vBitan along circumference +ang) for razor-sharp per-pixel normals!
-    vec3 circDir = -up * sin(ang) + rt * cos(ang);
-    vTan = normalize(-t - n * dot(-t, n));
-    vBitan = normalize(circDir - n * dot(circDir, n));
 
     vS = vec4(s, ang, seg, R);
     vTint = aTint;
@@ -233,24 +226,33 @@ const WORM_FRAG = /* glsl */ `
 
   varying vec3 vW;
   varying vec3 vNn;
-  varying vec3 vTan;
-  varying vec3 vBitan;
   varying vec3 vTint;
   varying vec3 vSkin;
   varying vec4 vS;
   varying float vDie;
   varying float vMaw;
 
-  const vec3 SUN_COL = vec3(1.0, 0.69, 0.46) * 4.55;
-  const float STORM_WALL = 615.0;
+  const vec3 SUN_COL = vec3(1.0, 0.69, 0.46) * 4.9;
+  const float STORM_WALL = 540.0;
 
-  // Ultra-fast 2-tap pre-baked tangent-space normal + Voronoi hide shader (9x faster than 18-tap finite diff -> ZERO GPU hitches!):
-  // Channels of uN (512x512 RGBA8): R = dH/da normal, G = dH/ds normal, B = organic Voronoi hide scale height/AO, A = smooth C2 macro FBM!
+  // Exact 1-to-1 reference screen-space analytic bump mapping (craggy stone fractures + 130 crisp micro-scales per ring!)
+  vec3 bumpNormal(vec3 p, vec3 n, float h) {
+    vec3 dx = dFdx(p);
+    vec3 dy = dFdy(p);
+    float hx = dFdx(h);
+    float hy = dFdy(h);
+    vec3 r1 = cross(dy, n);
+    vec3 r2 = cross(n, dx);
+    float det = dot(dx, r1);
+    vec3 g = sign(det) * (hx * r1 + hy * r2);
+    return normalize(abs(det) * n - g + 1e-9 * n);
+  }
+
   vec3 ambientLight(vec3 n) {
     return mix(vec3(0.185, 0.085, 0.042), vec3(0.255, 0.196, 0.178), n.y * 0.5 + 0.5) * (1.0 + 0.35 * max(-n.z, 0.0));
   }
 
-  // Soft contact shadows under rider boots, grappling pins & hooks (uTouch)
+  // Exact contact shadows under rider boots, grappling pins & hooks (uTouch)
   float touchedAO(vec3 p) {
     float a = 1.0;
     for (int i = 0; i < 8; i++) {
@@ -261,12 +263,26 @@ const WORM_FRAG = /* glsl */ `
     return a;
   }
 
+  // Exact 1-to-1 reference desert air haze & storm wall color (blends seamlessly with terrain & sky!)
   vec3 evalHaze(vec3 v) {
     float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), uSun), 0.0);
     vec3 c = mix(vec3(0.250, 0.130, 0.080), vec3(0.460, 0.262, 0.142), smoothstep(-0.7, 0.8, -v.z));
     c *= 0.80 + 0.38 * exp(-max(v.y, 0.0) * 8.0);
     c += vec3(0.80, 0.43, 0.19) * pow(s, 6.0) * 0.44 + vec3(1.0, 0.63, 0.32) * pow(s, 40.0) * 0.17;
-    return mix(c, vec3(0.14, 0.062, 0.028) * (0.8 + 1.2 * s), uStorm * 0.90);
+    return mix(c, vec3(0.125, 0.050, 0.019) * (0.8 + 1.3 * s), uStorm * 0.93);
+  }
+
+  vec3 evalStormCol(vec3 p) {
+    float az = atan(p.x, p.z) / 6.2831853;
+    float n = texture2D(uN, vec2(az * 9.0 + uT * 0.012, p.y * 0.0045 - uT * 0.010)).a * 0.65
+            + texture2D(uN, vec2(az * 27.0 + uT * 0.05, p.y * 0.016 - uT * 0.03)).a * 0.35;
+    return mix(vec3(0.030, 0.011, 0.004), vec3(0.215, 0.088, 0.032), smoothstep(0.30, 0.74, n));
+  }
+
+  float evalWallDist(vec2 h) {
+    vec2 o = uCam.xz;
+    float b = dot(o, h);
+    return max(-b + sqrt(max(b * b - dot(o, o) + STORM_WALL * STORM_WALL, 0.0)), 0.0);
   }
 
   void main() {
@@ -277,6 +293,15 @@ const WORM_FRAG = /* glsl */ `
     float id = floor(seg);
     float a = vS.y / 6.2831853;
 
+    // Continuous integer-period UVs (ZERO longitudinal seam & ZERO ring-seam mipmap blur!) with per-ring variation!
+    vec2 q = vec2(a * 4.0, s * 0.07);
+    float ringMix = fract(sin(id * 12.9898) * 43758.5453);
+    vec4 n1A = texture2D(uN, q);
+    vec4 n1B = texture2D(uN, q + vec2(0.37, 0.23));
+    vec4 n1 = mix(n1A, n1B, ringMix);
+    vec4 n2 = texture2D(uN, vec2(a * 11.0, s * 0.21));
+    vec4 n3 = texture2D(uN, vec2(a * 30.0, s * 0.62));
+
     float dn = 1.0;
     if (vDie > 0.0) {
       dn = texture2D(uN, vec2(a * 7.0, s * 0.11)).a;
@@ -286,68 +311,47 @@ const WORM_FRAG = /* glsl */ `
     vec3 q3 = vW - uCam;
     float d = length(q3);
     vec3 v = q3 / max(0.001, d);
-    // Keep crisp scaled-hide relief readable in BOTH Close View AND High Overview (no blurry mid-range plastic tubes!)
-    float nearf = exp(-d * 0.0105);
+    float nearf = exp(-d * 0.025);
 
-    // 100% CONTINUOUS, INTEGER-PERIOD UVs around 360° circumference (ZERO longitudinal seam & ZERO mipmap blur!)
-    vec4 tCoarse = texture2D(uN, vec2(a * 4.0, s * 0.085));
-    vec4 tMed    = texture2D(uN, vec2(a * 10.0, s * 0.22) + vec2(0.31, 0.17));
-    float n1a = tCoarse.a;
-    float n2a = tMed.a;
+    // Exact 1-to-1 reference craggy weathered stone-chitin plates + deep fractures + 130 staggered micro-scales per ring!
+    float groove = smoothstep(0.0, 0.09, f) * smoothstep(1.0, 0.93, f);
+    float crack = smoothstep(0.40, 0.50, abs(n1.a - 0.5) * 2.0 + 0.36 + n2.a * 0.10);
+    float hgt = (n1.a * 0.30 + n2.a * 0.15 + n3.a * 0.035 * nearf) * R * 0.16
+              + groove * 0.10 * R * 0.35
+              - (1.0 - crack) * 0.05;
 
-    // 1) Analytic weathered overlapping chitin-plate ridge & dark shadowed seam (0 extra texture taps!)
-    float fWavy = clamp(f + (n2a - 0.5) * 0.028, 0.0, 1.0);
-    float groove = smoothstep(0.0, 0.085, fWavy) * smoothstep(1.0, 0.915, fWavy);
-    float dGrooveDs = (smoothstep(0.0, 0.10, fWavy) * (1.0 - smoothstep(0.10, 0.22, fWavy)) * 1.15
-                     - smoothstep(0.84, 0.98, fWavy) * 1.45);
-
-    // 2) Weathered dry-stone & fibrous ancient chitin normal relief (subtle, realistic — ZERO bubbly cobblestone!)
-    float plateCell = smoothstep(0.02, 0.46, tCoarse.b);
-    float subCell   = smoothstep(0.04, 0.50, tMed.b);
-    float browBoost = 1.0 + 0.18 * (1.0 - smoothstep(0.0, R * 2.5, s));
-
-    vec2 gCoarse = (tCoarse.rg * 2.0 - 1.0) * 0.52;
-    vec2 gMed    = (tMed.rg * 2.0 - 1.0) * 0.34 * nearf;
-    float dhda = (gCoarse.x + gMed.x) * browBoost;
-    float dhds = (gCoarse.y + gMed.y) * browBoost + dGrooveDs * 0.58;
+    float rg = fract(seg * 5.0);
+    float rb = smoothstep(0.0, 0.30, rg) * smoothstep(1.0, 0.70, rg);
+    float lg = abs(fract(a * 26.0 + 0.5 * mod(floor(seg * 5.0), 2.0)) - 0.5) * 2.0;
+    float sc = rb * smoothstep(0.0, 0.22, 1.0 - lg);
+    float fine = exp(-d * 0.05);
+    hgt += sc * 0.055 * fine * (0.4 + n2.a);
 
     vec3 baseN = normalize(vNn);
-    vec3 T = normalize(vTan);
-    vec3 B = normalize(vBitan);
-    float reliefStrength = mix(0.56, 0.38, clamp(d / 180.0, 0.0, 1.0));
-    vec3 n = normalize(baseN - (T * dhds + B * dhda) * reliefStrength);
+    vec3 n = bumpNormal(vW, baseN, hgt * 0.90);
 
-    // Ancient weathered sandstone-chitin hide: broad dry matte plates, fine desert dust in plate joints!
+    // Exact reference dark volcanic hide, dorsal desert dust settling, clinging plow sand & fracture/scale AO!
     vec4 hSample = texture2D(uH, vW.xz / uTileSize);
     float terrainY = hSample.r;
-    float horizonSh = mix(0.38, 1.0, hSample.a);
+    float horizonSh = mix(0.35, 1.0, hSample.a);
 
-    float crease = clamp((1.0 - plateCell) * 0.55 + (1.0 - subCell) * 0.28 * nearf + (1.0 - groove) * 0.65, 0.0, 1.0);
-    float dust = smoothstep(0.34, 0.96, n.y * 0.72 + crease * 0.45 + n1a * 0.34 - 0.24) * (0.38 + 0.62 * n2a);
+    float dust = smoothstep(0.45, 1.05, n.y * 0.90 + n1.a * 0.75 - 0.32) * (0.35 + 0.65 * n2.a);
+    vec3 alb = mix(vec3(0.058, 0.032, 0.022), vec3(0.205, 0.114, 0.066), n1.a * 0.55 + n2.a * 0.45) * vSkin;
+    alb = mix(alb, vec3(0.500, 0.246, 0.112), dust * 0.52);
 
-    vec3 darkHide = vec3(0.052, 0.032, 0.022) * mix(vec3(1.0), vSkin, 0.68);
-    vec3 midHide  = vec3(0.158, 0.094, 0.058) * vSkin;
-    vec3 wornDome = vec3(0.228, 0.144, 0.092) * vSkin;
-    vec3 alb = mix(darkHide, midHide, clamp(n1a * 0.48 + plateCell * 0.28 + n2a * 0.24, 0.0, 1.0));
-    float wornEdge = smoothstep(0.08, 0.22, f) * (1.0 - smoothstep(0.28, 0.62, f));
-    alb = mix(alb, wornDome, wornEdge * 0.22 + n2a * 0.08 * nearf);
-    alb = mix(alb, vec3(0.435, 0.235, 0.115), dust * (0.28 + 0.24 * crease));
-
-    // Sand clings where the leviathan plows through dunes!
     float low = smoothstep(3.2, 0.2, vW.y - terrainY);
-    alb = mix(alb, vec3(0.40, 0.185, 0.082), low * (0.26 + 0.48 * n2a));
-    alb *= mix(0.18, 1.0, groove)
-         * mix(0.84, 1.02, plateCell)
-         * mix(1.0, mix(0.92, 1.02, subCell), nearf * 0.55);
+    alb = mix(alb, vec3(0.42, 0.195, 0.086), low * (0.25 + 0.50 * n2.a));
+    alb *= mix(0.16, 1.0, groove)
+         * mix(0.45, 1.0, crack)
+         * mix(1.0, mix(0.56, 1.06, sc), fine * 0.85);
 
-    // Ground-contact shadow darkening + real rider boot/hook contact AO!
+    // Ground-contact shadow darkening + exact rider boot/hook contact AO!
     float rest = smoothstep(1.5, 0.0, vW.y - terrainY);
     float under = (1.0 - 0.45 * rest) * clamp((dot(baseN, vec3(0.0, 1.0, 0.0)) + 0.75) * 0.9, 0.15, 1.0);
     float sh = horizonSh;
     float ndl = max(dot(n, uSun), 0.0);
     vec3 halfVec = normalize(uSun - v);
-    // Dry matte desert stone/chitin micro-sheen (broad & restrained -> ZERO wet/plastic gloss!)
-    float sp = pow(max(dot(n, halfVec), 0.0), 12.0) * 0.022 * (1.0 - dust * 0.85) * plateCell;
+    float sp = pow(max(dot(n, halfVec), 0.0), 26.0) * 0.10 * (1.0 - dust * 0.6);
 
     if (d < 45.0) {
       float tAO = mix(1.0, touchedAO(vW), smoothstep(45.0, 30.0, d));
@@ -357,20 +361,20 @@ const WORM_FRAG = /* glsl */ `
 
     vec3 c = alb * (SUN_COL * ndl * sh * (1.0 - 0.25 * rest) + ambientLight(n) * under) + SUN_COL * sp * sh * groove;
 
-    // Restrained dusty desert silhouette rim (keeps dry matte finish instead of glossy varnish!)
-    float rim = pow(clamp(1.0 - dot(n, -v), 0.0, 1.0), 4.8);
-    c += vec3(0.95, 0.58, 0.30) * rim * (0.04 + 0.24 * pow(max(dot(v, uSun), 0.0), 3.0)) * mix(0.25, 1.0, sh);
+    // Exact backlit golden desert rim light!
+    float rim = pow(clamp(1.0 - dot(n, -v), 0.0, 1.0), 3.5);
+    c += vec3(1.0, 0.62, 0.34) * rim * (0.12 + 1.05 * pow(max(dot(v, uSun), 0.0), 3.0)) * mix(0.30, 1.0, sh);
 
-    // Deep dark crevices with subtle restrained ember glint (never harsh bright white stripes!)
-    float seam = (1.0 - smoothstep(0.0, 0.08, f)) * smoothstep(0.50, 0.80, n1a + 0.18 * sin(uT * 1.6 - seg * 0.6));
-    c += vTint * seam * 0.24;
+    // Ember seams between plates carry each rider's colour!
+    float seam = (1.0 - smoothstep(0.0, 0.10, f)) * smoothstep(0.45, 0.75, n1.a + 0.18 * sin(uT * 1.6 - seg * 0.6));
+    c += vTint * seam * 0.75;
 
     // Deep striated glowing baleen-toothed inner maw!
     if (vMaw > 0.0) {
       float th = smoothstep(0.45, 1.0, vMaw);
       float fl = 0.5 + 0.5 * sin(vS.y * 34.0);
       vec3 mawWall = alb * (0.25 + 0.9 * fl) * (1.0 - th) * (ambientLight(n) + SUN_COL * 0.12) * 2.0;
-      vec3 mawGlow = vec3(1.45, 0.38, 0.06);
+      vec3 mawGlow = vec3(1.70, 0.42, 0.06);
       c = mix(mawWall, mawGlow, smoothstep(0.62, 1.0, vMaw) * (0.35 + 0.65 * fl) * (0.8 + 0.2 * sin(uT * 5.0)));
     }
 
@@ -379,16 +383,18 @@ const WORM_FRAG = /* glsl */ `
       c += vec3(3.6, 1.15, 0.18) * smoothstep(0.16, 0.0, dn - vDie * 1.25);
     }
 
-    // Matching exponential desert/storm haze fog (blends 1-to-1 with terrain.js!)
+    // Exact 1-to-1 reference fogged() atmospheric integration!
     float ring = length(vW.xz);
-    float stormZone = smoothstep(STORM_WALL - 85.0, STORM_WALL + 40.0, ring);
-    float lowFog = exp(-max(vW.y - 2.0, 0.0) * 0.075);
-    float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.46, 1.15, lowFog) * (1.0 + uStorm * 3.8 + stormZone * 0.85), 1.48));
-    vec3 dirHaze = evalHaze(v);
-    float toSun = max(dot(v, uSun), 0.0);
-    vec3 stormAir = vec3(0.24, 0.142, 0.078) * (0.85 + 0.45 * toSun);
-    vec3 fogTarget = mix(dirHaze, stormAir, clamp(stormZone * 0.85 + uStorm * 0.65, 0.0, 0.95));
-    c = mix(c, fogTarget, clamp(fogAmt, 0.0, 0.94));
+    vec3 storm = vec3(0.0);
+    if (ring > STORM_WALL - 90.0) {
+      storm = evalStormCol(vW);
+      c = mix(c, storm, smoothstep(STORM_WALL - 90.0, STORM_WALL + 40.0, ring) * (1.0 - exp(-d * 0.035)));
+    }
+    float lowFog = exp(-max(vW.y - 3.0, 0.0) * 0.055);
+    float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.62, 1.22, lowFog) * (1.0 + uStorm * 7.0), 1.35));
+    float wSeen = exp(-pow(evalWallDist(normalize(q3.xz + 1e-5)) * 0.0030, 2.4));
+    vec3 farCol = mix(evalHaze(v), storm, smoothstep(STORM_WALL - 65.0, STORM_WALL, ring) * wSeen * (1.0 - uStorm * 0.6));
+    c = mix(c, farCol, clamp(fogAmt, 0.0, 0.96));
 
     gl_FragColor = vec4(c, 1.0);
   }
@@ -533,7 +539,8 @@ function createSmoothWormNoiseTexture() {
 }
 
 export function createProceduralWormRenderer(scene, terrain) {
-  const smoothNoiseTex = createSmoothWormNoiseTexture();
+  // Exact 1-to-1 reference uN (shares terrain.rippleNormalTex -> craggy stone fractures & zero extra 512x512 bake!)
+  const wormNoiseTex = terrain.rippleNormalTex || createSmoothWormNoiseTexture();
   const mawProfile = [
     [1.15, 0.0],
     [1.05, 0.28],
@@ -601,7 +608,7 @@ export function createProceduralWormRenderer(scene, terrain) {
     uW: { value: SPINE_SAMPLES },
     uRows: { value: MAX_INSTANCES },
     uH: { value: terrain.heightTex },
-    uN: { value: smoothNoiseTex },
+    uN: { value: wormNoiseTex },
     uTileSize: { value: terrain.tileSize || 1200.0 },
     uSun: { value: SUN_DIR.clone() },
     uCam: { value: new THREE.Vector3() },

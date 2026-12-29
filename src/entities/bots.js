@@ -527,7 +527,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       bodySamples: [],
       _samplePool: [],
       _yOff: initR * 0.24,
-      _skinTone: [0.75 + new THREE.Color(def.tint).r * 0.65, 0.72 + new THREE.Color(def.tint).g * 0.60, 0.68 + new THREE.Color(def.tint).b * 0.55],
+      _skinTone: [0.72 + new THREE.Color(def.tint).r * 0.42, 0.70 + new THREE.Color(def.tint).g * 0.40, 0.68 + new THREE.Color(def.tint).b * 0.38],
       _sampleFn: null,
     };
     bot._sampleFn = (s, out) => {

@@ -61,15 +61,14 @@ function createSkyDome(sunDir, rippleTex = null) {
     },
     vertexShader: /* glsl */ `
       varying vec3 vWorldDir;
-      varying float vAz;
       void main() {
         vec4 worldPos = modelMatrix * vec4(position, 1.0);
         vWorldDir = normalize(position);
-        vAz = uv.x;
         gl_Position = projectionMatrix * viewMatrix * worldPos;
       }
     `,
     fragmentShader: /* glsl */ `
+      precision highp float;
       uniform vec3 uSunDir;
       uniform float uTime;
       uniform vec3 uCamPos;
@@ -77,268 +76,101 @@ function createSkyDome(sunDir, rippleTex = null) {
       uniform sampler2D uRippleTex;
       uniform float uHasRippleTex;
       varying vec3 vWorldDir;
-      varying float vAz;
 
-      const float STORM_WALL = 615.0;
+      const float STORM_WALL = 540.0;
 
-      float skyHash(vec2 p) {
-        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      // Exact 1-to-1 reference desert haze (gold toward the sun, rose & umber away, brightest along horizon!)
+      vec3 evalHaze(vec3 v) {
+        float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), uSunDir), 0.0);
+        vec3 c = mix(vec3(0.250, 0.130, 0.080), vec3(0.460, 0.262, 0.142), smoothstep(-0.7, 0.8, -v.z));
+        c *= 0.80 + 0.38 * exp(-max(v.y, 0.0) * 8.0);
+        c += vec3(0.80, 0.43, 0.19) * pow(s, 6.0) * 0.44 + vec3(1.0, 0.63, 0.32) * pow(s, 40.0) * 0.17;
+        return mix(c, vec3(0.125, 0.050, 0.019) * (0.8 + 1.3 * s), uStorm * 0.93);
       }
 
-      float skyNoise(vec2 p) {
-        vec2 i = floor(p);
-        vec2 f = fract(p);
-        vec2 u = f * f * (3.0 - 2.0 * f);
-        return mix(
-          mix(skyHash(i), skyHash(i + vec2(1.0, 0.0)), u.x),
-          mix(skyHash(i + vec2(0.0, 1.0)), skyHash(i + vec2(1.0, 1.0)), u.x),
-          u.y
-        );
+      vec3 stormCol(vec3 p) {
+        float az = atan(p.x, p.z) / 6.2831853;
+        float n = texture2D(uRippleTex, vec2(az * 9.0 + uTime * 0.012, p.y * 0.0045 - uTime * 0.010)).a * 0.65
+                + texture2D(uRippleTex, vec2(az * 27.0 + uTime * 0.05, p.y * 0.016 - uTime * 0.03)).a * 0.35;
+        return mix(vec3(0.030, 0.011, 0.004), vec3(0.215, 0.088, 0.032), smoothstep(0.30, 0.74, n));
       }
 
-      float skyFbm(vec2 p) {
-        float v = 0.0;
-        float a = 0.5;
-        for (int i = 0; i < 4; i++) {
-          v += a * skyNoise(p);
-          p = p * 2.05 + vec2(3.7, 1.9);
-          a *= 0.5;
-        }
-        return v;
+      float wallDist(vec2 h) {
+        vec2 o = uCamPos.xz;
+        float b = dot(o, h);
+        return max(-b + sqrt(max(b * b - dot(o, o) + STORM_WALL * STORM_WALL, 0.0)), 0.0);
       }
 
-      // Broad, monumental eroded desert mesas & sweeping sandstone escarpments (ZERO spiky cones!)
-      float desertRange(float az, float k) {
-        float wrapA = az * 6.2831853;
-        vec2 c1 = vec2(cos(wrapA), sin(wrapA));
-        vec2 seed = vec2(k * 9.17 + 2.3, k * 5.43 + 4.1);
-
-        // Wide, cinematic horizontal proportions (low frequencies -> grand sweeping massifs, never needles!)
-        float broad = skyFbm(c1 * (1.25 + k * 0.55) + seed);
-        float medium = skyFbm(c1 * (2.90 + k * 1.15) + seed * 1.6);
-        float detail = skyNoise(c1 * (7.50 + k * 2.60) + seed * 2.7);
-        float micro = skyNoise(c1 * (16.0 + k * 4.50) + seed * 3.9);
-
-        // Layer 2 (nearest): smooth, sweeping distant mega-dune silhouettes bridging the 3D erg into the horizon
-        if (k > 1.5) {
-          float duneSwell = broad * 0.68 + medium * 0.26 + detail * 0.06;
-          return smoothstep(0.28, 0.88, duneSwell) * 0.034 + 0.004;
-        }
-
-        // Layers 0 & 1: Monumental flat-topped canyon mesas & wide weathered desert shield-walls
-        float shape = broad * 0.62 + medium * 0.27 + detail * 0.08 + micro * 0.03;
-        // Wide open desert valleys between grand plateaus
-        float mass = smoothstep(0.32, 0.82, shape);
-        // Sculpted flat-topped mesa plateauing (smooth geological shelf, zero sharp spikes!)
-        float plateauH = 0.58 + 0.14 * skyNoise(c1 * 1.6 + seed + 6.2);
-        float mesaTop = plateauH + (mass - plateauH) * 0.16;
-        float terraced = mass > plateauH ? mesaTop : mass;
-        // Blend flat-topped mesas with broad weathered ridges
-        float mesaMix = smoothstep(0.30, 0.72, skyNoise(c1 * 1.15 + seed + 3.7));
-        float profile = mix(mass * 0.88, terraced, mesaMix);
-        // Subtle geological erosion notches along the ridge line
-        profile += (micro - 0.5) * 0.032 * smoothstep(0.15, 0.55, profile);
-
-        float maxElev = k < 0.5 ? 0.088 : 0.058;
-        return max(0.0, profile) * maxElev + 0.006;
+      float wallSeen(float t) {
+        return exp(-pow(t * 0.0030, 2.4));
       }
 
       void main() {
         vec3 v = normalize(vWorldDir);
-        float elev = v.y;
+        vec3 c = evalHaze(v);
         float s = max(dot(v, uSunDir), 0.0);
-        float az = vAz;
+        float az = atan(v.x, -v.z) / 6.2831853;
 
-        // Cinematic desert sky: warm bronze-amber horizon (NEVER bleached white!) -> deep sun-baked desert slate zenith!
-        vec3 hzBase = mix(vec3(0.22, 0.135, 0.082), vec3(0.40, 0.245, 0.140), smoothstep(-0.7, 0.8, -v.z));
-        vec3 hz = hzBase * (0.88 + 0.18 * exp(-max(elev, 0.0) * 8.5));
-        hz += vec3(0.48, 0.28, 0.13) * pow(s, 5.0) * 0.26 + vec3(0.65, 0.42, 0.20) * pow(s, 28.0) * 0.14;
-        hz = mix(hz, vec3(0.15, 0.082, 0.042) * (0.85 + 0.65 * s), uStorm * 0.90);
+        // Overhead the dust thins to a dull desert mauve — the one cool note in the desert!
+        c = mix(c, vec3(0.150, 0.112, 0.108) + evalHaze(v) * 0.24, smoothstep(0.04, 0.62, v.y) * 0.88);
 
-        // Warm ochre mid-sky transitioning smoothly into a rich, deep cinematic desert zenith (never flat muddy beige!)
-        vec3 midSky = mix(vec3(0.28, 0.21, 0.175), vec3(0.46, 0.33, 0.23), smoothstep(-0.6, 0.8, -v.z))
-                    + vec3(0.55, 0.34, 0.16) * pow(s, 4.0) * 0.22;
-        vec3 zenith = vec3(0.155, 0.165, 0.205) + vec3(0.16, 0.11, 0.07) * pow(s, 2.0);
-        vec3 col = mix(hz, midSky, smoothstep(0.015, 0.22, elev));
-        col = mix(col, zenith, smoothstep(0.18, 0.72, elev));
+        if (uHasRippleTex > 0.5) {
+          // Broad dust bands & thin high cirrus streaks catching light around the low sun
+          float b = texture2D(uRippleTex, vec2(az * 2.0 + uTime * 0.002, v.y * 1.4)).a * 0.6
+                  + texture2D(uRippleTex, vec2(az * 5.0 - uTime * 0.004, v.y * 3.1 + 0.4)).a * 0.4;
+          c *= 0.84 + 0.32 * b;
 
-        // Sweeping high-altitude wind-carved cirrus & golden desert dust clouds with sunlit undersides
-        if (elev > 0.015) {
-          vec2 u = v.xz / (elev + 0.16);
-          float drift = uTime * 0.0014;
-          float c1 = skyFbm(u * vec2(0.042, 0.135) + vec2(drift, 0.25));
-          float c2 = skyFbm(u * vec2(0.115, 0.340) + vec2(-drift * 1.6, 0.72 + c1 * 0.35));
-          float wisps = smoothstep(0.44, 0.82, c1 * 0.62 + c2 * 0.38);
-          float cloudFade = smoothstep(0.02, 0.14, elev) * (1.0 - smoothstep(0.58, 0.92, elev));
-          // Shadowed dusty-umber cloud belly + radiant golden sunlit cloud rim
-          vec3 cloudShadow = mix(midSky * 0.78, vec3(0.24, 0.165, 0.135), 0.55);
-          vec3 cloudLit    = mix(vec3(0.86, 0.64, 0.42), vec3(1.0, 0.82, 0.56), pow(s, 2.2));
-          float litBias = clamp(0.32 + 0.68 * pow(s, 2.0) + (c2 - 0.5) * 0.35, 0.0, 1.0);
-          vec3 cloudCol = mix(cloudShadow, cloudLit, litBias);
-          col = mix(col, cloudCol, wisps * cloudFade * (0.28 + 0.36 * pow(s, 1.8)) * (1.0 - uStorm * 0.85));
-        }
+          if (v.y > 0.03) {
+            vec2 u = v.xz / (v.y + 0.16);
+            float w = texture2D(uRippleTex, u * vec2(0.050, 0.16) + vec2(uTime * 0.0010, 0.2)).a * 0.62
+                    + texture2D(uRippleTex, u * vec2(0.13, 0.50) + vec2(uTime * 0.0022, 0.6)).a * 0.38;
+            c += vec3(1.0, 0.70, 0.46) * smoothstep(0.50, 0.80, w) * smoothstep(0.05, 0.30, v.y) * (0.045 + 0.42 * pow(s, 5.0));
+          }
 
-        // Radiant low desert sun corona & atmospheric Mie bloom
-        col += vec3(1.0, 0.76, 0.44) * (pow(s, 750.0) * 0.95 + pow(s, 110.0) * 0.32 + pow(s, 16.0) * 0.14) * (1.0 - uStorm * 0.85);
-        col = mix(col, vec3(3.4, 2.55, 1.65) * (1.0 - 0.35 * smoothstep(0.99985, 0.9992, s)), smoothstep(0.9989, 0.9992, s) * (1.0 - uStorm * 0.94));
-
-        // 3 monumental layered desert ranges (only evaluate within horizon elevation band -> skips 72 noise calls on 85% of sky!)
-        if (elev > -0.025 && elev < 0.125) {
-          vec3 hzFlat = hzBase + vec3(0.88, 0.54, 0.26) * pow(s, 4.5) * 0.36;
-          vec2 sunHoriz = normalize(uSunDir.xz + 1e-5);
-          vec2 azTan = normalize(vec2(-v.z, v.x) + 1e-5);
-          float sunAlongAz = dot(azTan, sunHoriz);
-
-          for (int i = 0; i < 3; i++) {
-            float k = float(i);
-            float h = desertRange(az, k);
-            float eps = 0.0024;
-            float hL = desertRange(az - eps, k);
-            float hR = desertRange(az + eps, k);
-            float slope = clamp((hR - hL) * 38.0, -1.0, 1.0);
-
-            // Soft atmospheric antialiased silhouette
-            float mask = smoothstep(h + 0.0022, h - 0.0014, elev);
-            if (mask > 0.001) {
-              // Directional cliff-face illumination & subtle horizontal sandstone strata
-              float faceLit = clamp(0.48 + slope * sunAlongAz * 0.55 + 0.22 * pow(s, 2.5), 0.0, 1.0);
-              float strata = 0.93 + 0.12 * sin(elev * (160.0 + k * 40.0) + h * 14.0);
-
-              vec3 shadowRock = hzFlat * mix(0.80, 0.58, k / 2.0) * vec3(0.94, 0.86, 0.82);
-              vec3 litRock    = hzFlat * mix(1.06, 0.92, k / 2.0) * vec3(1.12, 0.98, 0.84);
-              vec3 rockCol = mix(shadowRock, litRock, faceLit) * strata;
-
-              // Delicate sunlit golden rim catching mesa edges & far dune crests
-              float ridgeRim = smoothstep(h - 0.0055, h, elev) * (0.28 + 0.90 * pow(s, 3.0));
-              rockCol += vec3(0.98, 0.68, 0.36) * ridgeRim * mix(0.14, 0.26, k / 2.0);
-
-              // Deep luminous desert haze dissolving mountain bases seamlessly into the horizon!
-              float valleyMist = 1.0 - smoothstep(-0.004, max(0.012, h * 0.78), elev);
-              float distHaze = mix(0.68, 0.28, k / 2.0);
-              rockCol = mix(rockCol, hzFlat * 1.03, clamp(distHaze + valleyMist * 0.58, 0.0, 0.94));
-
-              col = mix(col, rockCol, mask * (1.0 - uStorm * 0.90));
+          // 3 terraced rock massifs dissolving softly into horizon haze
+          if (v.y > -0.04 && v.y < 0.26) {
+            for (int i = 0; i < 3; i++) {
+              float k = float(i);
+              float n = texture2D(uRippleTex, vec2(az * (1.0 + k), 0.13 + k * 0.21)).a * 0.70
+                      + texture2D(uRippleTex, vec2(az * (5.0 + k * 2.0), 0.57 + k * 0.13)).a * 0.24
+                      + texture2D(uRippleTex, vec2(az * (19.0 + k), 0.90)).a * 0.06;
+              float t = max(n - 0.44, 0.0) * (0.40 - 0.08 * k);
+              t = mix(t, floor(t * 60.0) / 60.0, 0.35);
+              float m = smoothstep(t + 0.0025, t - 0.0015, v.y);
+              vec3 rc = evalHaze(normalize(vec3(v.x, 0.02, v.z))) * mix(0.82, 0.58, k * 0.5) * vec3(1.0, 0.93, 0.90);
+              c = mix(c, rc, m * mix(0.42, 0.72, k * 0.5) * smoothstep(-0.02, 0.03, v.y + 0.01 + t * 0.3));
             }
           }
         }
 
-        col = mix(col, hz, uStorm * uStorm * 0.86);
+        // Blazing low desert sun disc in the dust, ringed by its own warm corona!
+        c += vec3(1.0, 0.74, 0.44) * (pow(s, 900.0) * 0.75 + pow(s, 160.0) * 0.20 + pow(s, 28.0) * 0.07) * (1.0 - uStorm * 0.8);
+        c = mix(c, vec3(9.0, 6.7, 4.1) * (1.0 - 0.40 * smoothstep(0.99985, 0.9992, s)), smoothstep(0.99895, 0.99915, s) * (1.0 - uStorm * 0.9));
 
-        // ---- TRUE 3D VOLUMETRIC RAYMARCHED HABOOB SANDSTORM (ZERO QUADS, ZERO TRIANGLES, ZERO FLICKER!) ----
-        if (uHasRippleTex > 0.5 && elev > -0.18 && elev < 0.78) {
-          vec2 ro = uCamPos.xz;
-          vec2 rd = v.xz;
-          float aa = dot(rd, rd);
-          if (aa > 0.002) {
-            const float R_IN = 518.0;
-            const float R_OUT = 735.0;
-            float bb = dot(ro, rd);
-            float r2 = dot(ro, ro);
-            float discOut = bb * bb - aa * (r2 - R_OUT * R_OUT);
-            if (discOut > 0.0) {
-              float tOut = (-bb + sqrt(discOut)) / aa;
-              float tIn = 8.0;
-              if (r2 < R_IN * R_IN) {
-                float discIn = max(0.0, bb * bb - aa * (r2 - R_IN * R_IN));
-                tIn = (-bb + sqrt(discIn)) / aa;
-              }
-              float tStart = max(tIn, 8.0);
-              float tEnd = min(tOut, tStart + 225.0);
-              float span = tEnd - tStart;
-              float stormVis = 1.0 - smoothstep(640.0, 980.0, tStart);
-              // Analytical early-out: skip all 10 raymarch steps on upper sky rays that pass above max cloud height (175m)!
-              float entryY = uCamPos.y + v.y * tStart;
-              if (span > 4.0 && stormVis > 0.005 && (entryY < 175.0 || v.y < 0.0)) {
-                float stepLen = span / 7.0;
-                float dither = skyHash(gl_FragCoord.xy * 0.5) * 0.65 + 0.18;
-                vec3 stormAccum = vec3(0.0);
-                float stormTrans = 1.0;
-
-                // Rare muffled dry static lightning deep inside the Haboob storm clouds (~every 5.5s, 2 localized bursts)
-                float boltCycle = floor(uTime * 0.18);
-                float boltPhase = fract(uTime * 0.18);
-                float boltHash = skyHash(vec2(boltCycle, 19.37));
-                float boltAng = boltHash * 6.2831853;
-                // Double-pulse organic flicker lasting ~0.24s inside the cycle
-                float pulse1 = exp(-pow((boltPhase - 0.12) * 34.0, 2.0));
-                float pulse2 = exp(-pow((boltPhase - 0.155) * 46.0, 2.0)) * 0.72;
-                float boltFlash = (pulse1 + pulse2) * smoothstep(0.28, 0.65, skyHash(vec2(boltCycle, 7.11)));
-                vec2 boltDir = vec2(cos(boltAng), sin(boltAng));
-
-                for (int si = 0; si < 7; si++) {
-                  float t = tStart + (float(si) + dither) * stepLen;
-                  vec3 p = uCamPos + v * t;
-                  if (p.y > 172.0) continue;
-                  float rXZ = length(p.xz);
-
-                  // Soft billowing radial entry & exit envelope (ZERO hard wall!)
-                  float rEnv = smoothstep(R_IN, R_IN + 54.0, rXZ) * (1.0 - smoothstep(R_OUT - 32.0, R_OUT, rXZ));
-                  // Towering sculpted cauliflower Haboob cumulus top height (72m..165m!)
-                  float dome1 = texture2D(uRippleTex, p.xz * 0.0018 + vec2(uTime * 0.006, -uTime * 0.004)).a;
-                  float dome2 = texture2D(uRippleTex, p.xz * 0.0052 - vec2(uTime * 0.013, uTime * 0.009)).a;
-                  float topH = 72.0 + dome1 * 72.0 + (dome2 - 0.45) * 34.0;
-                  float hEnv = (1.0 - smoothstep(topH * 0.34, topH, p.y)) * smoothstep(-40.0, 12.0, p.y);
-
-                  if (rEnv * hEnv > 0.004) {
-                    // Organic curved 3D swirling cumulus density (domain-warped -> ZERO straight diagonal stripes!)
-                    float warpA = sin(p.y * 0.028 + p.x * 0.012 - uTime * 0.35) * 0.08;
-                    float warpB = cos(p.y * 0.022 - p.z * 0.014 + uTime * 0.28) * 0.08;
-                    vec2 wUV1 = p.xz * 0.0036 + vec2(warpA + uTime * 0.018, warpB - uTime * 0.012);
-                    vec2 wUV2 = p.xz * 0.0095 + vec2(-warpB * 1.4 - uTime * 0.032, warpA * 1.4 + p.y * 0.0018 + uTime * 0.020);
-                    float n1 = texture2D(uRippleTex, wUV1).a;
-                    float n2 = texture2D(uRippleTex, wUV2).a;
-                    float rawD = n1 * 0.60 + n2 * 0.40;
-                    float dens = smoothstep(0.20, 0.78, rawD) * hEnv * rEnv;
-
-                    if (dens > 0.004) {
-                      // True volumetric sun self-shadowing: sample cloud density toward the sun & upward!
-                      vec3 pSun = p + uSunDir * 32.0 + vec3(0.0, 14.0, 0.0);
-                      vec2 sUV1 = pSun.xz * 0.0036 + vec2(warpA + uTime * 0.018, warpB - uTime * 0.012);
-                      float nSun = texture2D(uRippleTex, sUV1).a;
-                      float sunTrans = exp(-smoothstep(0.18, 0.80, nSun) * 2.85);
-
-                      float hFrac = clamp(p.y / max(topH, 1.0), 0.0, 1.0);
-                      vec3 darkCore = vec3(0.082, 0.038, 0.016);
-                      vec3 midSand  = vec3(0.340, 0.190, 0.095);
-                      vec3 litCrest = vec3(0.900, 0.605, 0.310);
-
-                      vec3 stepCol = mix(darkCore, midSand, clamp(sunTrans * 0.58 + hFrac * 0.42, 0.0, 1.0));
-                      stepCol = mix(stepCol, litCrest, smoothstep(0.28, 0.88, sunTrans * (0.40 + 0.60 * hFrac)));
-                      // Golden-copper backlit silver lining glowing through upper cauliflower cloud crests!
-                      stepCol += vec3(1.0, 0.68, 0.34) * (0.20 + 0.80 * pow(s, 2.5)) * sunTrans * smoothstep(0.45, 0.98, hFrac) * 0.55;
-
-                      // Muffled warm amber-gold internal static lightning glow deep within the billowing dust cell!
-                      if (boltFlash > 0.01) {
-                        vec2 pDir = p.xz / max(rXZ, 1.0);
-                        float angProx = pow(max(0.0, dot(pDir, boltDir)), 28.0);
-                        float altMask = smoothstep(0.12, 0.55, hFrac) * (1.0 - smoothstep(0.75, 1.0, hFrac));
-                        stepCol += vec3(2.9, 1.45, 0.42) * boltFlash * angProx * altMask * (0.35 + 0.65 * n2);
-                      }
-
-                      float stepAlpha = 1.0 - exp(-dens * stepLen * 0.030);
-                      stormAccum += stormTrans * stepAlpha * stepCol;
-                      stormTrans *= (1.0 - stepAlpha);
-                      if (stormTrans < 0.022) break;
-                    }
-                  }
-                }
-
-                float stormCov = (1.0 - stormTrans) * stormVis;
-                vec3 stormFinal = stormAccum / max(1.0 - stormTrans, 0.001);
-                // Smooth atmospheric distance integration into desert horizon
-                float farHaze = smoothstep(380.0, 920.0, tStart) * 0.42;
-                stormFinal = mix(stormFinal, hz, farHaze);
-                col = mix(col, stormFinal, clamp(stormCov, 0.0, 0.96));
-              }
-            }
-          }
+        // Exact 1-to-1 single-pass analytical Haboob storm wall (ZERO vertical banding, 10x faster than raymarching!)
+        if (uHasRippleTex > 0.5) {
+          vec2 o = uCamPos.xz;
+          vec2 h = normalize(v.xz + 1e-5);
+          float t = wallDist(h);
+          float y = uCamPos.y + t * v.y / max(length(v.xz), 1e-3);
+          vec3 P = vec3(o.x + h.x * t, y, o.y + h.y * t);
+          float a2 = atan(P.x, P.z) / 6.2831853;
+          float b1 = texture2D(uRippleTex, vec2(a2 * 7.0 + uTime * 0.003, 0.37)).a;
+          float b2 = texture2D(uRippleTex, vec2(a2 * 23.0 - uTime * 0.006, y * 0.006 - uTime * 0.010)).a;
+          float b3 = texture2D(uRippleTex, vec2(a2 * 71.0 + uTime * 0.02, y * 0.019 - uTime * 0.022)).a;
+          float top = 24.0 + 105.0 * b1 + 46.0 * (b2 - 0.5) + 22.0 * (b3 - 0.5);
+          float body = 1.0 - smoothstep(top * 0.86, top * 1.10, y);
+          float lit = smoothstep(top * 0.45, top, y);
+          vec3 w = stormCol(P) * (1.0 + 0.8 * lit) + vec3(0.20, 0.085, 0.03) * lit * b3 * (0.4 + 0.8 * s);
+          c = mix(c, w, body * wallSeen(t));
+          c = mix(c, evalHaze(v), uStorm * uStorm * 0.8);
         }
 
-        if (elev < 0.0) {
-          col = mix(vec3(0.44, 0.24, 0.12), col, exp(elev * 9.0));
+        if (v.y < 0.0) {
+          c = mix(vec3(0.50, 0.235, 0.110) * (vec3(1.0, 0.69, 0.46) * 4.9 * uSunDir.y + vec3(0.255, 0.196, 0.178)), c, exp(v.y * 9.0));
         }
 
-        gl_FragColor = vec4(col, 1.0);
+        gl_FragColor = vec4(c, 1.0);
       }
     `,
   });

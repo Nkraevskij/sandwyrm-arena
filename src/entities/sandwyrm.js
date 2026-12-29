@@ -2080,8 +2080,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   }
 
   const activeSkinVisual = {
-    skinTone: [0.54, 0.50, 0.48],
-    seamTint: [0.95, 0.34, 0.06],
+    skinTone: [1.0, 1.0, 1.0],
+    seamTint: [1.0, 0.36, 0.06],
   };
   const touchPts = Array.from({ length: 6 }, () => ({ x: 0, y: -1e4, z: 0, r: 0.6 }));
   const tmpFootL = new THREE.Vector3();
@@ -3231,11 +3231,11 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   }
 
   const SKIN_TONES = {
-    obsidian:  { skinTone: [0.54, 0.50, 0.48], seamTint: [0.95, 0.34, 0.06] },
-    dune_gold: { skinTone: [1.38, 1.12, 0.74], seamTint: [0.95, 0.56, 0.12] },
-    crimson:   { skinTone: [1.28, 0.60, 0.46], seamTint: [1.05, 0.28, 0.08] },
-    ivory:     { skinTone: [1.62, 1.48, 1.26], seamTint: [0.85, 0.60, 0.24] },
-    emerald:   { skinTone: [0.58, 1.04, 0.80], seamTint: [0.28, 0.76, 0.46] },
+    obsidian:  { skinTone: [1.00, 1.00, 1.00], seamTint: [1.00, 0.36, 0.06] },
+    dune_gold: { skinTone: [1.32, 1.08, 0.74], seamTint: [1.00, 0.56, 0.12] },
+    crimson:   { skinTone: [1.28, 0.62, 0.48], seamTint: [1.10, 0.28, 0.08] },
+    ivory:     { skinTone: [1.50, 1.38, 1.20], seamTint: [0.90, 0.62, 0.24] },
+    emerald:   { skinTone: [0.68, 1.08, 0.84], seamTint: [0.30, 0.78, 0.48] },
   };
 
   function setSkin(skinId) {
@@ -3266,7 +3266,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     let shieldGlow = 0.0;
     if (state.spawnShield > 0) {
       const freq = state.spawnShield < 0.9 ? 18.0 : 7.5;
-      shieldGlow = 0.75 + 0.55 * Math.sin(performance.now() * 0.001 * freq);
+      shieldGlow = 0.42 + 0.24 * Math.sin(performance.now() * 0.001 * freq);
     }
     wormRenderer.pushWorm({
       sampleFn: sampleWormSpine,

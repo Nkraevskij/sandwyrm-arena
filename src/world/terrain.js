@@ -23,8 +23,8 @@ const CARVE_TEX_SIZE = 1536;
 const MAX_CAPSULE_STAMPS = 32;
 const CLIPMAP_HALF = 40;
 
-// Lower dramatic golden sun (elev = 0.245 rad = 14.0 deg toward -Z) so sweeping dunes cast long cinematic shadows without darkening valleys
-export const SUN_ELEV = 0.245;
+// Exact 1-to-1 reference low desert sun elevation (hN = 0.29 rad = 16.6 deg toward -Z)
+export const SUN_ELEV = 0.29;
 export const SUN_DIR = new THREE.Vector3(0, Math.sin(SUN_ELEV), -Math.cos(SUN_ELEV)).normalize();
 export const WIND_DIR = new THREE.Vector2(0.19, 0.98).normalize();
 
@@ -625,7 +625,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
   uniform vec4 uDiveNodes[12];
   uniform vec4 uPierceHoles[4];
   const float DESERT_L = ${DESERT_TILE.toFixed(1)};
-  const float STORM_WALL = 558.0;
+  const float STORM_WALL = 540.0;
 
   vec2 worldToCarveUV(vec2 p) {
     return vec2(
@@ -634,9 +634,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     );
   }
 
-  // Refined natural sand banks (+1.45m) & crisp furrow (-1.25m) — never fat bulbous walls on normal riding!
+  // Exact 1-to-1 reference sculpted sand banks (+2.4m) & deep furrow (-1.9m)!
   float carveH(vec4 t) {
-    return t.r * 1.45 - t.g * 1.25;
+    return t.r * 2.4 - t.g * 1.9;
   }
 
   // Live analytical 3D continuous-capsule traveling sand-wave bulge right over a submerged worm!
@@ -712,20 +712,21 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     return vec4(hOut, gOut.x, gOut.y, clamp(darkOut, 0.0, 1.0));
   }
 
-  // Rich, warm bronze-amber desert haze (NEVER bleached white!) matching sky dome & storm base 1:1
+  // Exact 1-to-1 reference desert air haze (gold toward sun, rose & umber away, brightest along horizon!)
   vec3 refHaze(vec3 v, vec3 sunD, float stormAmt) {
     float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), sunD), 0.0);
-    vec3 c = mix(vec3(0.22, 0.135, 0.082), vec3(0.40, 0.245, 0.140), smoothstep(-0.7, 0.8, -v.z));
-    c *= 0.88 + 0.18 * exp(-max(v.y, 0.0) * 8.5);
-    c += vec3(0.48, 0.28, 0.13) * pow(s, 5.0) * 0.26 + vec3(0.65, 0.42, 0.20) * pow(s, 28.0) * 0.14;
-    return mix(c, vec3(0.15, 0.082, 0.042) * (0.85 + 0.65 * s), stormAmt * 0.90);
+    vec3 c = mix(vec3(0.250, 0.130, 0.080), vec3(0.460, 0.262, 0.142), smoothstep(-0.7, 0.8, -v.z));
+    c *= 0.80 + 0.38 * exp(-max(v.y, 0.0) * 8.0);
+    c += vec3(0.80, 0.43, 0.19) * pow(s, 6.0) * 0.44 + vec3(1.0, 0.63, 0.32) * pow(s, 40.0) * 0.17;
+    return mix(c, vec3(0.125, 0.050, 0.019) * (0.8 + 1.3 * s), stormAmt * 0.93);
   }
 
-  // Seamless volumetric haboob dust ground merge matching the 3D raymarched storm palette
+  // Exact 1-to-1 reference storm wall color matching sky dome & worms seamlessly!
   vec3 stormWallCol(vec3 p, sampler2D ripTex, float tSec) {
-    float n = texture2D(ripTex, p.xz * 0.0044 + vec2(tSec * 0.020, -tSec * 0.013)).a * 0.62
-            + texture2D(ripTex, p.xz * 0.0115 - vec2(tSec * 0.036, -tSec * 0.024)).a * 0.38;
-    return mix(vec3(0.145, 0.074, 0.034), vec3(0.390, 0.232, 0.122), smoothstep(0.24, 0.78, n));
+    float az = atan(p.x, p.z) / 6.2831853;
+    float n = texture2D(ripTex, vec2(az * 9.0 + tSec * 0.012, p.y * 0.0045 - tSec * 0.010)).a * 0.65
+            + texture2D(ripTex, vec2(az * 27.0 + tSec * 0.05, p.y * 0.016 - tSec * 0.03)).a * 0.35;
+    return mix(vec3(0.030, 0.011, 0.004), vec3(0.215, 0.088, 0.032), smoothstep(0.30, 0.74, n));
   }
 
   float stormWallDist(vec2 camXZ, vec2 h) {
@@ -734,11 +735,11 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
   }
 
   float stormWallSeen(float tDist) {
-    return exp(-pow(tDist * 0.0024, 2.2));
+    return exp(-pow(tDist * 0.0030, 2.4));
   }
 
   vec3 refAmbient(vec3 n) {
-    return mix(vec3(0.22, 0.115, 0.060), vec3(0.31, 0.255, 0.225), n.y * 0.5 + 0.5) * (1.0 + 0.35 * max(-n.z, 0.0));
+    return mix(vec3(0.185, 0.085, 0.042), vec3(0.255, 0.196, 0.178), n.y * 0.5 + 0.5) * (1.0 + 0.35 * max(-n.z, 0.0));
   }
 
   float sandHash(vec2 p) {
@@ -937,140 +938,115 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         float dip = smoothstep(0.2, -3.4, rise);
         float ridge = lay.g;
         float steep = smoothstep(0.36, 0.66, length(H.yz));
-        float nearF = exp(-d * 0.0115);
-        // Keep mid- and far-distance sculpted sand ripples & wind-carved dune texture physically readable!
-        float midF = exp(-d * 0.0024);
-
-        // Subtle natural macro sand variation derived directly from pre-baked uLay (saves 2 full-screen texture taps!)
-        float biomeRed = smoothstep(0.46, 0.80, lay.b);
-        float biomeBasalt = smoothstep(0.58, 0.86, lay.a) * (0.40 + 0.60 * (1.0 - crest));
+        float nearF = exp(-d * 0.018);
+        float midF = exp(-d * 0.006);
 
         float gust = smoothstep(0.50, 0.72, texture2D(uRippleTex, vec2(sandXZ.x * 0.005 + 0.4, sandXZ.y * 0.013 - uTime * 0.11)).a);
         float hold = mix(0.40, 1.15, smoothstep(0.36, 0.62, lay.a)) * (1.0 - 0.78 * steep) * (1.0 - ripSuppress * 0.85) * (1.0 + 0.45 * gust);
         vec2 creep = vec2(uTime * 0.0006, -uTime * 0.0040);
 
-        // Pre-compute shadow mask so ripples stay crisp on sunlit slopes and melt into silky smooth sand in shadow & afar!
-        float cloudVeil = mix(0.55, 1.0, smoothstep(0.34, 0.58, texture2D(uRippleTex, sandXZ * 0.0011 + vec2(uTime * 0.0012, uTime * 0.0026)).a));
+        float cloudVeil = mix(0.50, 1.0, smoothstep(0.34, 0.58, texture2D(uRippleTex, sandXZ * 0.0011 + vec2(uTime * 0.0012, uTime * 0.0026)).a));
         float castSh = getShadowMask();
         float sh = H.a < 0.004 ? 0.0 : H.a * castSh * cloudVeil;
-        sh *= (1.0 - 0.50 * bankSh);
-        float sunRippleVis = mix(0.18, 1.0, smoothstep(0.06, 0.58, sh));
+        sh *= (1.0 - 0.85 * bankSh);
 
         const float GRAIN = 0.637; // uN.b average far away
-        // Broader, softer, more sculptural wind ripples (0.118 instead of busy 0.172!)
-        vec4 r1 = texture2D(uRippleTex, sandXZ * 0.118 + creep);
-        vec4 r2 = texture2D(uRippleTex, sandXZ.yx * vec2(0.036, -0.036) + 0.3);
+        vec4 r1 = texture2D(uRippleTex, sandXZ * 0.115 + creep);
+        vec4 r2 = texture2D(uRippleTex, sandXZ.yx * vec2(0.031, -0.031) + 0.3);
         vec4 r3 = vec4(0.5, 0.5, GRAIN, 0.5);
-        float fine1 = 1.0 - smoothstep(85.0, 125.0, d);
-        float fine2 = 1.0 - smoothstep(48.0, 82.0, d);
+        float fine1 = 1.0 - smoothstep(90.0, 130.0, d);
+        float fine2 = 1.0 - smoothstep(60.0, 90.0, d);
         float grain = GRAIN;
         if (fine1 > 0.0) {
-          r3 = mix(r3, texture2D(uRippleTex, sandXZ * 0.85), fine1);
+          r3 = mix(r3, texture2D(uRippleTex, sandXZ * 0.61), fine1);
           grain = r3.b;
         }
 
         float lee;
-        float farSilk = exp(-d * 0.0052);
-        vec2 rip = blownRipple(r1.xy - 0.5, lee) * 0.62 * nearF * hold * sunRippleVis
-                 + (r2.xy - 0.5) * 0.36 * farSilk * (1.0 - 0.60 * steep) * mix(0.28, 1.0, sunRippleVis);
+        vec2 rip = blownRipple(r1.xy - 0.5, lee) * 1.20 * nearF * hold
+                 + (r2.xy - 0.5) * 0.50 * midF * (1.0 - 0.60 * steep);
         if (fine2 > 0.0 && ripSuppress < 1.0) {
-          vec4 rF = texture2D(uRippleTex, mat2(0.95, 0.31, -0.31, 0.95) * sandXZ * vec2(0.36, 0.44) + creep * 6.0);
-          rip += (rF.xy - 0.5) * 0.24 * exp(-d * 0.055) * hold * fine2 * sunRippleVis * (1.0 - ripSuppress);
+          vec4 rF = texture2D(uRippleTex, mat2(0.95, 0.31, -0.31, 0.95) * sandXZ * vec2(0.36, 0.44) + creep * 7.0);
+          rip += (rF.xy - 0.5) * 0.85 * exp(-d * 0.055) * hold * fine2 * (1.0 - ripSuppress);
         }
         if (cut > 0.02) {
-          rip += ((r3.xy - 0.5) * 1.45 * nearF + (texture2D(uRippleTex, sandXZ.yx * 0.20).xy - 0.5) * 0.85 * midF) * cut * (1.0 - T.b * 0.65);
+          rip += ((r3.xy - 0.5) * 1.70 * nearF + (texture2D(uRippleTex, sandXZ.yx * 0.23).xy - 0.5) * 1.10 * midF) * cut * (1.0 - T.b * 0.65);
         }
-        // Gentle silky cascading sand texture sliding over the moving underground Dive wave (no harsh black stripes!)
         if (diveW.w > 0.02) {
           vec4 rSlide1 = texture2D(uRippleTex, sandXZ * 0.16 + vec2(uTime * 0.24, -uTime * 0.20));
-          vec4 rSlide2 = texture2D(uRippleTex, sandXZ.yx * 0.34 + vec2(-uTime * 0.32, uTime * 0.26));
-          rip += ((rSlide1.xy - 0.5) * 0.38 + (rSlide2.xy - 0.5) * 0.22) * diveW.w * nearF * sunRippleVis;
+          rip += (rSlide1.xy - 0.5) * 0.42 * diveW.w * nearF;
         }
-        lee *= nearF * min(hold, 1.0) * sunRippleVis * (1.0 - ripSuppress);
+        lee *= nearF * min(hold, 1.0) * (1.0 - ripSuppress);
 
         g += rip;
         vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
 
+        // Exact 1-to-1 reference Ff desert albedo: pale gold crests, warm ochre flanks, rich umber hollows!
         float big = lay.b;
-        // High-contrast cinema desert albedo: luminous cream-gold crests vs deep rich bronze-umber troughs!
-        vec3 alb = mix(vec3(0.415, 0.172, 0.074), vec3(0.555, 0.282, 0.134), big);
-        alb = mix(alb, vec3(0.745, 0.445, 0.235), crest * 0.72);
-        alb = mix(alb, vec3(0.275, 0.112, 0.052), dip * 0.64);
-        alb = mix(alb, mix(vec3(0.45, 0.16, 0.072), vec3(0.66, 0.31, 0.155), crest), biomeRed * 0.32);
-        alb = mix(alb, alb * vec3(0.76, 0.68, 0.60), biomeBasalt * 0.26);
+        vec3 alb = mix(vec3(0.415, 0.172, 0.074), vec3(0.545, 0.272, 0.130), big);
+        alb = mix(alb, vec3(0.655, 0.372, 0.196), crest * 0.60);
+        alb = mix(alb, vec3(0.318, 0.130, 0.062), dip * 0.58);
 
-        alb *= mix(1.0, 0.78 + 0.44 * grain, exp(-d * 0.03));
-        // Crisp, deeply sculpted warm-sand carved furrow & upturned dive ridge
-        alb *= (1.0 - 0.30 * T.g);
+        alb *= mix(1.0, 0.72 + 0.56 * grain, exp(-d * 0.03));
+        alb *= (1.0 - 0.34 * T.g);
         float turnedSand = max(smoothstep(0.30, 0.90, T.b), diveW.w);
-        alb *= (1.0 - 0.54 * turnedSand * (0.45 + 0.55 * grain));
-        // Deep dark shadowed crater cavity right where a worm pierces into/out of the sand (ZERO flat-texture clipping!)
+        alb *= (1.0 - 0.55 * turnedSand * (0.45 + 0.55 * grain));
         if (pierceCr.w > 0.005) {
           alb *= mix(1.0, 0.09, pierceCr.w);
           sh *= (1.0 - pierceCr.w * 0.88);
         }
-        // Soft silky trough shading (zero harsh busy stripes!)
-        alb *= (1.0 - 0.08 * lee);
+        alb *= (1.0 - 0.17 * lee);
 
-        // Dramatic low-sun lighting: rich sunlit golden slopes vs deep dark-bronze shadow faces (zero white blowout!)
-        const vec3 SUN_COL = vec3(1.0, 0.71, 0.46) * 4.45;
+        // Exact 1-to-1 reference SUN lighting, grazing warmth, sky relief & luminous backlit dune crests!
+        const vec3 SUN_COL = vec3(1.0, 0.69, 0.46) * 4.9;
         float ndl = dot(n, uSunDir);
         float lit = max(ndl * 0.94 + 0.06, 0.0) * sh;
-        vec3 lowGrazing = mix(vec3(1.0, 0.60, 0.34), vec3(1.0), smoothstep(0.02, 0.40, ndl));
+        vec3 lowGrazing = mix(vec3(1.0, 0.62, 0.36), vec3(1.0), smoothstep(0.02, 0.40, ndl));
 
         float relief = dot(n - normalize(vec3(-H.y, 1.0, -H.z)), vec3(0.25, 0.3, -1.0));
-        float skyRel = clamp(1.0 + 1.35 * relief - 0.42 * clamp(n.z, -0.6, 0.6), 0.56, 1.75);
-        float shadowDepth = mix(0.74, 1.0, sh);
-        vec3 col = alb * (SUN_COL * lit * lowGrazing + refAmbient(n) * skyRel * shadowDepth * mix(1.0, 0.82, dip) * (1.0 - 0.26 * T.g));
+        float skyRel = clamp(1.0 + 1.4 * relief - 0.4 * clamp(n.z, -0.6, 0.6), 0.6, 1.8);
+        vec3 col = alb * (SUN_COL * lit * lowGrazing + refAmbient(n) * skyRel * mix(1.0, 0.86, dip) * (1.0 - 0.52 * T.g));
 
-        // Subtle golden backlit dune-crest rim (keeps ripples crisp without blinding white glare!)
+        // Forward scatter through wind-lifted sand near crests + bright sunlit knife-edge ridge line!
         float toSun = max(dot(v, uSunDir), 0.0);
         float fw = pow(toSun, 6.0);
         float fres = pow(1.0 - max(dot(-v, n), 0.0), 4.0);
-        col += vec3(1.0, 0.74, 0.44) * fw * fres * 0.32 * mix(0.25, 1.0, sh);
-        col += vec3(1.0, 0.76, 0.46) * ridge * (0.04 + 0.22 * toSun * toSun * toSun) * sh * (0.55 + 0.45 * fres);
+        col += vec3(1.0, 0.64, 0.35) * fw * fres * 0.62 * mix(0.35, 1.0, sh);
+        col += vec3(1.0, 0.66, 0.36) * ridge * (0.05 + 0.42 * toSun * toSun * toSun) * sh * (0.5 + 0.5 * fres);
 
-        // Soft sunlit sand sheen (clamped so steep sun-facing slopes never blow out to white!)
+        // Loose sheen on the way to the sun
         vec3 hv = normalize(uSunDir - v);
-        col += SUN_COL * sh * pow(max(dot(n, hv), 0.0), 22.0) * 0.035 * (1.0 - 0.6 * cut);
+        col += SUN_COL * sh * pow(max(dot(n, hv), 0.0), 18.0) * 0.085 * (1.0 - 0.6 * cut);
 
-        // Screen-space log2 octave quartz sparkle (fine delicate Saharan mineral glint!)
-        if (d < 155.0 && sh > 0.02) {
-          float lv = log2(1.0 / (d * 0.0030 + 0.003));
+        // Screen-space log2 octave quartz sparkle along sunlit crests!
+        if (d < 170.0 && sh > 0.02) {
+          float lv = log2(1.0 / (d * 0.0042 + 0.004));
           float k = floor(lv);
           float frac = fract(lv);
           vec3 mN = normalize(vec3(-H.y - tg.x - rip.x * 0.5, 1.0, -H.z - tg.y - rip.y * 0.5));
           vec3 spk = octaveGlint(sandXZ * exp2(k), mN, hv) * (1.0 - frac)
                    + octaveGlint(sandXZ * exp2(k + 1.0), mN, hv) * frac;
-          col += spk * sh * smoothstep(155.0, 35.0, d) * (0.42 + 1.25 * crest + 0.35 * smoothstep(0.5, 0.7, big)) * (1.0 - 0.7 * cut);
+          col += spk * sh * smoothstep(170.0, 40.0, d) * (0.65 + 1.7 * crest + 0.5 * smoothstep(0.5, 0.7, big))
+               * (1.0 - 0.7 * cut) * (0.35 + 0.65 * smoothstep(-0.4, 0.7, toSun));
         }
 
-        // Subtle warm golden windblown saltation derived from already-fetched gust + r2.a (saves 2 full-screen texture taps!)
-        float sal = smoothstep(0.42, 0.86, gust * 0.62 + r2.a * 0.45) * smoothstep(4.0, 32.0, d) * (0.65 + 0.5 * crest);
+        // Saltation: sheets of sand skating over the surface downwind
+        float sal = smoothstep(0.44, 0.84, gust * 0.62 + r2.a * 0.45) * smoothstep(4.0, 32.0, d) * (0.65 + 0.5 * crest);
         vec3 dirHaze = refHaze(v, uSunDir, uStorm);
-        col = mix(col, dirHaze * vec3(1.08, 0.96, 0.82), sal * 0.22 * (0.35 + 0.65 * sh));
+        col = mix(col, dirHaze * vec3(1.12, 0.96, 0.82), sal * 0.28 * (0.35 + 0.65 * sh));
 
-        // Keep 100% crisp PBR sand ripples, dune shadows & lighting inside the storm zone (NEVER paint blurry noise over terrain!)
+        // Exact 1-to-1 reference fogged() atmospheric integration + Haboob storm wall merge!
         float ring = length(vSandWorldPos.xz);
-        float stormZone = smoothstep(STORM_WALL - 70.0, STORM_WALL + 50.0, ring);
-        // Subtle moody storm-cloud darkening on ground while keeping every sand ripple razor-sharp
-        col *= (1.0 - stormZone * 0.24);
-        // Crisp high-frequency windblown sand saltation skimming across dunes inside the storm
-        if (stormZone > 0.01 || uStorm > 0.01) {
-          float sBoost = max(stormZone * 0.65, uStorm);
-          float wFine1 = texture2D(uRippleTex, vec2(sandXZ.x * 0.045 - uTime * 0.55, sandXZ.y * 0.14 - uTime * 2.2)).a;
-          float wFine2 = texture2D(uRippleTex, vec2(sandXZ.x * 0.095 - uTime * 0.90, sandXZ.y * 0.26 - uTime * 3.1)).a;
-          float fineSalt = smoothstep(0.50, 0.88, wFine1 * 0.55 + wFine2 * 0.45) * smoothstep(3.0, 22.0, d);
-          col = mix(col, dirHaze * vec3(1.12, 0.96, 0.80), fineSalt * sBoost * 0.26);
+        vec3 storm = vec3(0.0);
+        if (ring > STORM_WALL - 90.0) {
+          storm = stormWallCol(vSandWorldPos, uRippleTex, uTime);
+          col = mix(col, storm, smoothstep(STORM_WALL - 90.0, STORM_WALL + 40.0, ring) * (1.0 - exp(-d * 0.035)));
         }
-
-        // Physical exponential atmospheric fog: blends seamlessly into warm bronze storm air (ZERO white snow-band!)
-        float low = exp(-max(vSandWorldPos.y - 2.0, 0.0) * 0.075);
-        float stormFogBoost = 1.0 + uStorm * 3.8 + stormZone * 0.85;
-        float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.46, 1.15, low) * stormFogBoost, 1.48));
-        vec3 stormAirCol = vec3(0.24, 0.142, 0.078) * (0.85 + 0.45 * toSun);
-        vec3 fogTarget = mix(dirHaze, stormAirCol, clamp(stormZone * 0.85 + uStorm * 0.65, 0.0, 0.95));
-        col = mix(col, fogTarget, clamp(fogAmt, 0.0, 0.94));
+        float low = exp(-max(vSandWorldPos.y - 3.0, 0.0) * 0.055);
+        float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.62, 1.22, low) * (1.0 + uStorm * 7.0), 1.35));
+        float wSeen = stormWallSeen(stormWallDist(uCameraPos.xz, normalize(q.xz + 1e-5)));
+        vec3 farCol = mix(dirHaze, storm, smoothstep(STORM_WALL - 65.0, STORM_WALL, ring) * wSeen * (1.0 - uStorm * 0.6));
+        col = mix(col, farCol, clamp(fogAmt, 0.0, 0.96));
 
         gl_FragColor = vec4(col, 1.0);
         `
