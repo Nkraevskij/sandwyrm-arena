@@ -343,14 +343,13 @@ function bakeLayTexture(rippleTex) {
  *     * Underground Dive (m > 0): HUGE rolling +2.4m rippled sand mound (R) + darkened churned crest (B)!
  */
 function createGpuCapsuleTrail(renderer) {
-  const useHalfFloat = Boolean(
-    renderer && (renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float'))
-  );
+  // MUST stay UnsignedByteType (UNORM [0..1]): ReverseSubtractEquation clamps cleanly to 0.0 in UNORM,
+  // whereas signed HalfFloatType goes negative (-50.0) and turns every MaxEquation stamp quad into a sharp rectangle!
   const rt = new THREE.WebGLRenderTarget(CARVE_TEX_SIZE, CARVE_TEX_SIZE, {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
     format: THREE.RGBAFormat,
-    type: useHalfFloat ? THREE.HalfFloatType : THREE.UnsignedByteType,
+    type: THREE.UnsignedByteType,
     depthBuffer: false,
     stencilBuffer: false,
     generateMipmaps: false,
@@ -411,18 +410,21 @@ function createGpuCapsuleTrail(renderer) {
       varying float vM;
       varying float vL;
       void main() {
-        float x = abs(vQ.x) * 2.2;
-        float y = 1.0 - smoothstep(0.28, 1.0, abs(vQ.y));
+        // True rounded capsule distance (ZERO rectangular corners on dives or sharp turns!)
+        float ax = abs(vQ.x) * 2.2;
+        float ay = max(0.0, abs(vQ.y) - 0.35) / 0.65 * 2.2;
+        float dCap = length(vec2(ax, ay));
+        float yCap = 1.0 - smoothstep(0.35, 1.0, abs(vQ.y));
         float side = clamp(1.0 + vL * sign(vQ.x), 0.35, 1.70);
-        float bank = smoothstep(0.58, 1.08, x) * (1.0 - smoothstep(1.12, 1.66 + 0.48 * min(side, 1.0), x)) * side;
-        float furrow = 1.0 - smoothstep(0.46, 1.06, x);
-        // Rolling sand wave ridge when worm dives beneath the desert
-        float mound = 1.0 - smoothstep(0.10, 1.70, x);
-        float darkSub = 1.0 - smoothstep(0.50, 1.50, x);
+        float bank = smoothstep(0.58, 1.08, dCap) * (1.0 - smoothstep(1.12, 1.66 + 0.44 * min(side, 1.0), dCap)) * side;
+        float furrow = 1.0 - smoothstep(0.46, 1.06, dCap);
+        // Smooth circular rolling sand wave mound when worm dives beneath the desert
+        float mound = 1.0 - smoothstep(0.08, 1.85, dCap);
+        float darkSub = 1.0 - smoothstep(0.40, 1.65, dCap);
 
-        float rOut = mix(bank * vK, mound * max(vK, 0.92), vM) * y;
-        float gOut = furrow * y * mix(0.62, 1.0, vK) * (1.0 - vM);
-        float bOut = vM * darkSub * y;
+        float rOut = mix(bank * vK, mound * max(vK, 0.92), vM) * yCap;
+        float gOut = furrow * yCap * mix(0.62, 1.0, vK) * (1.0 - vM);
+        float bOut = vM * darkSub * yCap;
         gl_FragColor = vec4(clamp(rOut, 0.0, 1.0), clamp(gOut, 0.0, 1.0), clamp(bOut, 0.0, 1.0), 1.0);
       }
     `,
