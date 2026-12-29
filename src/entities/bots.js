@@ -992,7 +992,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         const nextSteer = Math.max(-1, Math.min(1, desiredDiff * 2.05));
         bot.wantSteer += (nextSteer - bot.wantSteer) * (avoiding ? 0.85 : 0.62);
         bot.wantDrift = wantCutDrift || Math.abs(desiredDiff) > 0.62;
-        bot.wantSurge = wantSurge && bot.surgeEnergy > 0.26 && bot.length > 82;
+        bot.wantSurge = wantSurge && (bot.isSurging ? bot.surgeEnergy > 0.005 : bot.surgeEnergy > 0.50) && bot.length > 82;
         // Bots organically Dive both defensively (boxed in!) AND occasionally for desert ambush maneuvers
         const ambushDive = !avoiding && rival && rival.d > 48 && rival.d < 130 && Math.random() < 0.032;
         const roamDive = !avoiding && !lockedOnGoal && !bot.isSurging && Math.random() < 0.008;
@@ -1015,10 +1015,11 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       const smoothSink = bot.diveSink * bot.diveSink * (3 - 2 * bot.diveSink);
       bot.diveDepth = smoothSink * (bot.radius + 9.5);
 
-      // Surge energy + crystal drop trail while surging
-      if (bot.wantSurge && bot.length > 72 && bot.surgeEnergy > 0.05) {
+      // Surge energy (exact 1-to-1 with player: 3.0s duration, 5.0s recharge, >50% required to activate!)
+      const botCanSurge = bot.isSurging ? bot.surgeEnergy > 0.005 : bot.surgeEnergy > 0.50;
+      if (bot.wantSurge && bot.length > 72 && botCanSurge) {
         bot.isSurging = true;
-        bot.surgeEnergy = Math.max(0, bot.surgeEnergy - dt * 0.38);
+        bot.surgeEnergy = Math.max(0, bot.surgeEnergy - dt / 3.0);
         bot.length = Math.max(68, bot.length - 7.0 * dt);
         bot.surgeDropAccum += dt;
         if (bot.surgeDropAccum >= 0.34) {
@@ -1028,7 +1029,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         }
       } else {
         bot.isSurging = false;
-        bot.surgeEnergy = Math.min(1, bot.surgeEnergy + dt * (0.08 + (bot.wantDrift ? 0.28 : 0)));
+        bot.surgeEnergy = Math.min(1, bot.surgeEnergy + dt / 5.0);
         bot.surgeDropAccum = 0;
       }
 

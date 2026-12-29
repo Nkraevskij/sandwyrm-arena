@@ -2626,31 +2626,31 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     state.segmentCount = computeSegmentCount(state.displayLength, segSpacing);
 
     // Exact 1-to-1 Ep movement flow:
-    // Drift (Shift): lasts 5.0s at full charge, recharges in 5.0s (locks out on empty until 20% recharged!)
+    // Drift (Shift): lasts 5.0s at full charge, recharges in 5.0s (requires >50% charge to activate!)
     // Pressing Dive immediately cancels active Drift so the rider crouches cleanly into the sand plunge!
     const wantDrift = Boolean(options.drifting) && !state.diveActive;
-    if (wantDrift && !state.driftLocked && state.driftEnergy > 0.02) {
+    const canStartOrHoldDrift = state.driftActive ? state.driftEnergy > 0.005 : state.driftEnergy > 0.50;
+    if (wantDrift && canStartOrHoldDrift) {
       state.driftActive = true;
       state.driftEnergy = Math.max(0, state.driftEnergy - dt / 5.0);
-      if (state.driftEnergy <= 0.005) state.driftLocked = true;
     } else {
       state.driftActive = false;
       state.driftEnergy = Math.min(1, state.driftEnergy + dt / 5.0);
-      if (state.driftLocked && state.driftEnergy >= 0.20) state.driftLocked = false;
     }
+    state.driftLocked = !state.driftActive && state.driftEnergy <= 0.50;
     state.driftFactor += ((state.driftActive ? 1 : 0) - state.driftFactor) * (1 - Math.exp(-10.0 * dt));
 
-    // Surge charge: lasts 4.5s at full charge, recharges in 10.0s (locks out on empty until 25% recharged!)
-    if (state.surgeLocked && state.surgeCharge >= 0.25) state.surgeLocked = false;
-    const canSurge = surging && !state.driftActive && !state.surgeLocked && state.length > 52 && state.surgeCharge > 0.01 && !options.disableSurgeDrain;
+    // Surge charge: lasts 3.0s at full charge, recharges in 5.0s (requires >50% charge to activate!)
+    const canStartOrHoldSurge = state.isSurgingActive ? state.surgeCharge > 0.005 : state.surgeCharge > 0.50;
+    const canSurge = surging && !state.driftActive && state.length > 52 && canStartOrHoldSurge && !options.disableSurgeDrain;
     const effectiveSurge = options.disableSurgeDrain ? surging : canSurge;
     state.isSurgingActive = effectiveSurge;
     if (effectiveSurge) {
-      state.surgeCharge = Math.max(0, state.surgeCharge - dt / 4.5);
-      if (state.surgeCharge <= 0.005) state.surgeLocked = true;
+      state.surgeCharge = Math.max(0, state.surgeCharge - dt / 3.0);
     } else {
-      state.surgeCharge = Math.min(1, state.surgeCharge + dt / 10.0);
+      state.surgeCharge = Math.min(1, state.surgeCharge + dt / 5.0);
     }
+    state.surgeLocked = !state.isSurgingActive && state.surgeCharge <= 0.50;
 
     const targetSurge = effectiveSurge ? 1 : 0;
     state.surgeFactor += (targetSurge - state.surgeFactor) * (1 - Math.exp(-(effectiveSurge ? 4.8 : 5.6) * dt));
@@ -2675,7 +2675,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     const baseSpeed = 30;
     const surgeSpeed = 52;
 
-    // Dive energy: lasts 5.0s underground, recharges in 5.0s (min 20% to re-engage, 0.5s min hold)
+    // Dive energy: lasts 5.0s underground, recharges in 5.0s (requires >50% charge to re-engage, 0.5s min hold)
     const wasDiving = state.diveActive;
     const wantDive = Boolean(options.diving);
     if (wantDive) {
@@ -2691,13 +2691,13 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       }
     } else {
       state.diveEnergy = Math.min(1, state.diveEnergy + dt / 5.0);
-      if (wantDive && !state.diveLatch && !state.isAirborne && state.sink <= 0.06 && state.diveEnergy >= 0.20) {
+      if (wantDive && !state.diveLatch && !state.isAirborne && state.sink <= 0.06 && state.diveEnergy > 0.50) {
         state.diveActive = true;
         state.diveLatch = true;
         state.diveTimer = 0;
       }
     }
-    state.diveLocked = !state.diveActive && state.diveEnergy < 0.20;
+    state.diveLocked = !state.diveActive && state.diveEnergy <= 0.50;
 
     // Exact 1-to-1 reference dive plunge geyser ($u + Qu)!
     if (state.diveActive && !wasDiving) {
