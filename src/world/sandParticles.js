@@ -12,9 +12,9 @@ import { createNormalPuffTexture } from '../entities/sandwyrm.js';
  * - Premultiplied alpha blending handles volumetric clouds AND additive quartz glints in 1 pass.
  */
 export function createDesertSandParticles(scene, terrain) {
-  // Generous ring-buffer pools (1 draw call!): soft translucent sand-mist veil + 7,200 fine individual ballistic grains!
-  const MAX_PUFFS = 1600;
-  const MAX_GRAINS = 7200;
+  // Tight high-performance ring-buffer pools (1 draw call!): soft sand-mist veil + 3,600 fine individual ballistic grains!
+  const MAX_PUFFS = 960;
+  const MAX_GRAINS = 3600;
   const TOTAL = MAX_PUFFS + MAX_GRAINS;
   const DESERT_L = terrain.tileSize || 1200.0;
 
@@ -233,7 +233,9 @@ export function createDesertSandParticles(scene, terrain) {
   const camRel = new Float32Array(TOTAL);  // grains: camera-motion stretch weight
 
   const distSq = new Float32Array(TOTAL);
+  const groundY = new Float32Array(TOTAL);
   const sortBuf = new Float64Array(MAX_PUFFS);
+  let particleFrame = 0;
 
   let puffCursor = 0;
   let grainCursor = 0;
@@ -263,6 +265,7 @@ export function createDesertSandParticles(scene, terrain) {
     kindArr[i] = kind;
     gravArr[i] = grav;
     pullArr[i] = Math.min(0.95, Math.max(0, pull));
+    groundY[i] = grav > 2.0 ? getTerrainHeight(x, z) : -9999;
   }
 
   function spawnGrain(x, y, z, u, v, w, sz, lifeSec, isSpark = 0, camStretch = 0.14) {
@@ -281,6 +284,7 @@ export function createDesertSandParticles(scene, terrain) {
     rot0[i] = Math.random();
     kindArr[i] = isSpark;
     camRel[i] = camStretch;
+    groundY[i] = getTerrainHeight(x, z);
   }
 
   // Per-worm emission accumulators (slot 0 = player, 1..15 = bots)
@@ -759,8 +763,9 @@ export function createDesertSandParticles(scene, terrain) {
     // Precompute drag constants ONCE per frame (saves 960 Math.exp() calls/frame!)
     const dragHeavy = Math.exp(-dt * 0.8);
     const dragLight = Math.exp(-dt * 1.7);
+    const gTick = (++particleFrame) & 3;
 
-    // Step physics for all active puffs & grains
+    // Step physics for all active puffs & grains (cached groundY refreshed only when descending near terrain -> ~3x faster!)
     for (let i = 0; i < TOTAL; i++) {
       if (life[i] <= 0) {
         distSq[i] = -1;
@@ -784,9 +789,13 @@ export function createDesertSandParticles(scene, terrain) {
       py[i] += vy[i] * dt;
       pz[i] += vz[i] * dt;
 
-      // Real physical ground-landing: falling sand NEVER vanishes in mid-air — it lands on the dune & settles cleanly!
+      // Real physical ground-landing: falling sand NEVER vanishes in mid-air — refresh terrain height only when near landing!
       if ((i >= MAX_PUFFS || gravArr[i] > 2.0) && vy[i] < 0) {
-        const gH = getTerrainHeight(px[i], pz[i]);
+        let gH = groundY[i];
+        if (py[i] <= gH + 3.2 || (i & 3) === gTick) {
+          gH = getTerrainHeight(px[i], pz[i]);
+          groundY[i] = gH;
+        }
         if (py[i] <= gH + 0.12) {
           py[i] = gH + 0.08;
           vy[i] = 0;

@@ -1982,9 +1982,11 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     let sh = startHeading;
     for (let i = 0; i < seedSteps; i++) {
       xs[i] = sx;
-      ys[i] = sampleRideHeight(sx, sz, sh);
+      ys[i] = i === 0 ? state.surfaceY : sampleRideHeight(sx, sz, sh);
       zs[i] = sz;
-      sh += Math.sin(i * 0.048) * 0.045;
+      // Smooth heading ramp starting from 0 at i=0 so crossing the spawn-seed seam NEVER jolts the rider!
+      const curveEnv = i < 16 ? i / 16 : 1.0;
+      sh += Math.sin(i * 0.048) * 0.045 * curveEnv;
       sx -= Math.sin(sh) * 1.0;
       sz += Math.cos(sh) * 1.0;
     }
@@ -2011,24 +2013,23 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     const s = Math.min(dist - trAcc, maxS);
     const c = Math.floor(s);
     const l = s - c;
-    const i0 = (trHead - Math.max(c - 1, 0)) & TRAIL_MASK;
     const i1 = (trHead - c) & TRAIL_MASK;
     const i2 = (trHead - c - 1) & TRAIL_MASK;
     const i3 = (trHead - c - 2) & TRAIL_MASK;
-    // Exact Catmull-Rom cubic weights (1-to-1 Ep.along()) -> C1-continuous, zero polygonal kinks on turns or tail!
+    // Exact C1-continuous Catmull-Rom using live head as p0 when c === 0 (ZERO 1m neck kink!)
+    const p0x = c > 0 ? trX[(trHead - (c - 1)) & TRAIL_MASK] : state.x;
+    const p0y = c > 0 ? trY[(trHead - (c - 1)) & TRAIL_MASK] : state.surfaceY;
+    const p0z = c > 0 ? trZ[(trHead - (c - 1)) & TRAIL_MASK] : state.z;
     const l2 = l * l;
     const l3 = l2 * l;
-    const m = c > 0 ? (-0.5 * l + l2 - 0.5 * l3) : 0;
-    const h = 1.0 - 2.5 * l2 + 1.5 * l3;
-    const g = 0.5 * l + 2.0 * l2 - 1.5 * l3;
+    const w0 = -0.5 * l + l2 - 0.5 * l3;
+    const w1 = 1.0 - 2.5 * l2 + 1.5 * l3;
+    const w2 = 0.5 * l + 2.0 * l2 - 1.5 * l3;
     const w3 = -0.5 * l2 + 0.5 * l3;
-    const v = c > 0 ? 0 : (-0.5 * l + l2 - 0.5 * l3);
-    const w1 = h + 2.0 * v;
-    const w2 = g - v;
     return outVec.set(
-      trX[i0] * m + trX[i1] * w1 + trX[i2] * w2 + trX[i3] * w3,
-      trY[i0] * m + trY[i1] * w1 + trY[i2] * w2 + trY[i3] * w3,
-      trZ[i0] * m + trZ[i1] * w1 + trZ[i2] * w2 + trZ[i3] * w3
+      p0x * w0 + trX[i1] * w1 + trX[i2] * w2 + trX[i3] * w3,
+      p0y * w0 + trY[i1] * w1 + trY[i2] * w2 + trY[i3] * w3,
+      p0z * w0 + trZ[i1] * w1 + trZ[i2] * w2 + trZ[i3] * w3
     );
   }
 
@@ -2518,20 +2519,33 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     }
   }
 
-  function getBodySamples(outArr = []) {
+  const bodySamplePool = [];
+  const defaultBodyOut = [];
+
+  function getBodySamples(outArr = defaultBodyOut) {
     outArr.length = 0;
     if (!state.alive) return outArr;
-    // Cover the ENTIRE visual procedural body (up to 1500m+!), matching wormRenderer.js 1-to-1!
+    // Cover the ENTIRE visual procedural body (up to 1500m+!) with ZERO per-frame heap allocations!
     const fullBodyLen = Math.max(46, state.displayLength * 0.78);
     const tailHalf = Math.min(fullBodyLen, 560.0) * 0.5;
     const stepS = Math.max(3.4, baseRadius * 0.88);
+    let idx = 0;
     for (let s = baseRadius * 1.9; s < fullBodyLen - baseRadius * 1.2; s += stepS) {
       const tailScale = Math.pow(Math.max(0, Math.min(1, (fullBodyLen - s) / Math.max(1, tailHalf))), 0.55);
       if (tailScale < 0.16) continue;
       sampleTrail(s, tmpSamplePt);
       // Skip segments physically buried beneath the desert sand!
       if (tmpSamplePt.y < getTerrainHeight(tmpSamplePt.x, tmpSamplePt.z) - 1.6) continue;
-      outArr.push({ x: tmpSamplePt.x, z: tmpSamplePt.z, radius: baseRadius * tailScale * 0.92 });
+      let slot = bodySamplePool[idx];
+      if (!slot) {
+        slot = { x: 0, z: 0, radius: 0 };
+        bodySamplePool[idx] = slot;
+      }
+      slot.x = tmpSamplePt.x;
+      slot.z = tmpSamplePt.z;
+      slot.radius = baseRadius * tailScale * 0.92;
+      outArr.push(slot);
+      idx++;
     }
     return outArr;
   }
@@ -3251,6 +3265,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       seamTint: state.spawnShield > 0 ? [1.25, 0.88, 0.32] : activeSkinVisual.seamTint,
       skinTone: activeSkinVisual.skinTone,
       surgeGlow: Math.max(state.surgeFactor, shieldGlow),
+      isHero: true,
     });
   }
 

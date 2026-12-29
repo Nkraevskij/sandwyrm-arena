@@ -7,9 +7,9 @@ import { getTerrainHeight } from '../world/terrain.js';
  * - Head vs sandstone rock  => victim dies (scatters crystal line)
  * - Own body never kills
  */
-export function checkCollisions({ playerWorm, botsSystem, rockObstacles, onPlayerDeath, onBotDeath, ignorePlayerDeath = false }) {
+export function checkCollisions({ playerWorm, playerBody: cachedPlayerBody = null, botsSystem, rockObstacles, onPlayerDeath, onBotDeath, ignorePlayerDeath = false }) {
   const pState = playerWorm.state;
-  const playerBody = pState.alive ? playerWorm.getBodySamples() : [];
+  const playerBody = pState.alive ? (cachedPlayerBody || playerWorm.getBodySamples()) : [];
   const bots = botsSystem.bots;
 
   // 1) Player head collisions (only while alive and not in start-screen preview)

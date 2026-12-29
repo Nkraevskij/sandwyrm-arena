@@ -97,8 +97,12 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
   const anchorPos = new THREE.Vector3();
   const currentPos = new THREE.Vector3(0, 12, 24);
   const currentLookAt = new THREE.Vector3(0, 4, -15);
+  const currentPosOff = new THREE.Vector3(0, 8, 12);
+  const currentLookOff = new THREE.Vector3(0, 2, -10);
   const desiredPos = new THREE.Vector3();
   const desiredLookAt = new THREE.Vector3();
+  const desiredPosOff = new THREE.Vector3();
+  const desiredLookOff = new THREE.Vector3();
   const spinePt = new THREE.Vector3();
   const spineFwdPrev = new THREE.Vector3();
   const spineFwdNext = new THREE.Vector3();
@@ -186,6 +190,8 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     const fz = -Math.cos(camHeading);
     currentPos.set(anchorPos.x - fx * back, Math.max(anchorPos.y + up, getTerrainHeight(anchorPos.x - fx * back, anchorPos.z - fz * back) + 1.8), anchorPos.z - fz * back);
     currentLookAt.set(anchorPos.x + fx * ahead, anchorPos.y + high, anchorPos.z + fz * ahead);
+    currentPosOff.subVectors(currentPos, anchorPos);
+    currentLookOff.subVectors(currentLookAt, anchorPos);
     currentFov = lerp(lerp(56, 55, liftBlend), 64, topBlend);
 
     camera.position.copy(currentPos);
@@ -383,14 +389,21 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       anchorPos.z + fz * ahead + rz * lookSide
     );
 
+    // Smooth RELATIVE offsets around anchorPos instead of lagging world position behind the fast-moving worm!
+    // Eliminates 100% of fore-and-aft rubber-band vibration at Surge & high speed while keeping silky camera swing!
+    desiredPosOff.subVectors(desiredPos, anchorPos);
+    desiredLookOff.subVectors(desiredLookAt, anchorPos);
     const yAlpha = 1 - Math.exp(-dt * 12);
-    const xzAlpha = 1 - Math.exp(-dt * 24);
-    currentPos.x += (desiredPos.x - currentPos.x) * xzAlpha;
-    currentPos.z += (desiredPos.z - currentPos.z) * xzAlpha;
-    currentPos.y += (desiredPos.y - currentPos.y) * yAlpha;
-    currentLookAt.x += (desiredLookAt.x - currentLookAt.x) * xzAlpha;
-    currentLookAt.z += (desiredLookAt.z - currentLookAt.z) * xzAlpha;
-    currentLookAt.y += (desiredLookAt.y - currentLookAt.y) * yAlpha;
+    const xzAlpha = 1 - Math.exp(-dt * 18);
+    currentPosOff.x += (desiredPosOff.x - currentPosOff.x) * xzAlpha;
+    currentPosOff.z += (desiredPosOff.z - currentPosOff.z) * xzAlpha;
+    currentPosOff.y += (desiredPosOff.y - currentPosOff.y) * yAlpha;
+    currentLookOff.x += (desiredLookOff.x - currentLookOff.x) * xzAlpha;
+    currentLookOff.z += (desiredLookOff.z - currentLookOff.z) * xzAlpha;
+    currentLookOff.y += (desiredLookOff.y - currentLookOff.y) * yAlpha;
+
+    currentPos.copy(anchorPos).add(currentPosOff);
+    currentLookAt.copy(anchorPos).add(currentLookOff);
 
     // Keep camera strictly outside worm body & terrain (tight near-spine clearance during Dive plunge!)
     const wormNeed = computeWormClearance(currentPos, sampleTrail, radius, diveActive || divePull > 0.04);

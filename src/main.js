@@ -639,9 +639,11 @@ async function init() {
         riderSpring: sandwyrm.state.riderSpring,
       });
       crystals.update(dt, elapsed, camera.position);
-      botsSystem.update(dt, elapsed, sandwyrm, camera);
+      const previewPlayerBody = sandwyrm.getBodySamples();
+      botsSystem.update(dt, elapsed, sandwyrm, camera, previewPlayerBody);
       checkCollisions({
         playerWorm: sandwyrm,
+        playerBody: previewPlayerBody,
         botsSystem,
         rockObstacles: environment.rockObstacles,
         ignorePlayerDeath: true,
@@ -726,11 +728,13 @@ async function init() {
       }
 
       crystals.update(dt, elapsed, camera.position);
-      botsSystem.update(dt, elapsed, sandwyrm, camera);
+      const playPlayerBody = sandwyrm.getBodySamples();
+      botsSystem.update(dt, elapsed, sandwyrm, camera, playPlayerBody);
 
       if (mode === 'playing') {
         checkCollisions({
           playerWorm: sandwyrm,
+          playerBody: playPlayerBody,
           botsSystem,
           rockObstacles: environment.rockObstacles,
           onPlayerDeath: handlePlayerDeath,
@@ -872,9 +876,9 @@ async function init() {
       gradePass.uniforms.uSurgeFactor.value *= 0.9;
     }
 
-    // Update unified continuous GPU procedural worm renderer (player + all 15 bots in ONE draw call!)
+    // Update unified continuous GPU procedural worm renderer (2-tier lossless LOD: hero shadows near + lightweight far!)
     const activeFog = chaseCamera.getMode() === 'top' ? 0.00068 : (mode === 'start' ? 0.0029 : 0.00195);
-    wormRenderer.beginFrame(elapsed, camera.position, activeFog, stormLevel);
+    wormRenderer.beginFrame(elapsed, camera, activeFog, stormLevel);
     sandwyrm.pushToWormRenderer(wormRenderer);
     botsSystem.pushToWormRenderer(wormRenderer, camera.position);
     wormRenderer.setTouchPoints(sandwyrm.getTouchPoints());
@@ -1035,20 +1039,21 @@ async function init() {
     },
   };
 
-  let lastTime = performance.now();
-  let smoothDt = 1 / 60;
+  // Pre-compile all WebGL shaders & warm up both LOD worm meshes during loading (ZERO 400ms mid-game shader freeze!)
+  stepSimulation(0.016, 0);
+  renderer.compile(scene, camera);
   if (loadingOverlay) loadingOverlay.classList.add('hidden');
+
+  let lastTime = null;
 
   function animate(now) {
     requestAnimationFrame(animate);
-    const rawDt = Math.min(Math.max((now - lastTime) / 1000, 0.002), 0.045);
+    // Exact rAF wall-clock delta (ZERO lagged smoothDt EMA -> ZERO rubber-band micro-stutter on vsync jitter!)
+    const rawDt = lastTime === null ? (1 / 60) : (now - lastTime) / 1000;
     lastTime = now;
+    const dt = Math.min(Math.max(rawDt, 0.001), 0.050);
 
-    // Exponential dt smoothing eliminates OS/vsync jitter so worm physics & chase camera feel 100% locked!
-    smoothDt += (rawDt - smoothDt) * 0.28;
-    const dt = Math.min(Math.max(smoothDt, 0.004), 0.033);
-
-    fpsAccum += rawDt;
+    fpsAccum += Math.max(rawDt, 0.001);
     fpsFrames++;
     if (fpsAccum >= 0.45) {
       currentFps = fpsFrames / fpsAccum;
@@ -1059,8 +1064,6 @@ async function init() {
     stepSimulation(dt, now);
   }
 
-  // First scenic frame
-  stepSimulation(0.016, 0);
   requestAnimationFrame(animate);
 
   window.addEventListener('beforeunload', () => {

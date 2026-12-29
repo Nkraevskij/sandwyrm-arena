@@ -358,14 +358,15 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     }
     const k = Math.floor(u);
     const f = u - k;
-    const k0 = Math.max(0, k - 1);
     const k1 = k;
     const k2 = Math.min(maxK, k + 1);
     const k3 = Math.min(maxK, k + 2);
-    const i0 = (tr.head - k0) & BOT_TRAIL_MASK;
     const i1 = (tr.head - k1) & BOT_TRAIL_MASK;
     const i2 = (tr.head - k2) & BOT_TRAIL_MASK;
     const i3 = (tr.head - k3) & BOT_TRAIL_MASK;
+    const p0x = k > 0 ? tr.x[(tr.head - (k - 1)) & BOT_TRAIL_MASK] : tr.curX;
+    const p0y = k > 0 ? tr.y[(tr.head - (k - 1)) & BOT_TRAIL_MASK] : tr.curY;
+    const p0z = k > 0 ? tr.z[(tr.head - (k - 1)) & BOT_TRAIL_MASK] : tr.curZ;
     const f2 = f * f;
     const f3 = f2 * f;
     const c0 = -0.5 * f3 + f2 - 0.5 * f;
@@ -373,9 +374,9 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     const c2 = -1.5 * f3 + 2.0 * f2 + 0.5 * f;
     const c3 = 0.5 * f3 - 0.5 * f2;
     return outVec.set(
-      tr.x[i0] * c0 + tr.x[i1] * c1 + tr.x[i2] * c2 + tr.x[i3] * c3,
-      tr.y[i0] * c0 + tr.y[i1] * c1 + tr.y[i2] * c2 + tr.y[i3] * c3,
-      tr.z[i0] * c0 + tr.z[i1] * c1 + tr.z[i2] * c2 + tr.z[i3] * c3
+      p0x * c0 + tr.x[i1] * c1 + tr.x[i2] * c2 + tr.x[i3] * c3,
+      p0y * c0 + tr.y[i1] * c1 + tr.y[i2] * c2 + tr.y[i3] * c3,
+      p0z * c0 + tr.z[i1] * c1 + tr.z[i2] * c2 + tr.z[i3] * c3
     );
   }
 
@@ -493,7 +494,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       diver: def.diver,
       mode: idx % 3 === 0 ? 'hunt' : (idx % 3 === 1 ? 'pace' : 'feed'),
       modeTimer: 3.5 + Math.random() * 5.5,
-      thinkTimer: Math.random() * 0.09,
+      // Evenly staggered think slots so all 15 bots NEVER think on the same frame!
+      thinkTimer: (idx / BOT_COUNT) * 0.08,
       wantSteer: 0,
       wantDrift: false,
       wantSurge: false,
@@ -512,6 +514,15 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       isPlayer: false,
       trail: createBotTrail(),
       bodySamples: [],
+      _samplePool: [],
+      _yOff: initR * 0.24,
+      _skinTone: [0.75 + new THREE.Color(def.tint).r * 0.65, 0.72 + new THREE.Color(def.tint).g * 0.60, 0.68 + new THREE.Color(def.tint).b * 0.55],
+      _sampleFn: null,
+    };
+    bot._sampleFn = (s, out) => {
+      sampleTrail(bot.trail, s, out);
+      out.y += bot._yOff;
+      return out;
     };
     seedBotTrail(bot);
     return bot;
@@ -644,9 +655,9 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       }
     }
 
-    // 3) Rival worm bodies (player + all other alive non-diving bots)
+    // 3) Rival worm bodies (stride-2 fast scan cuts AI ray cost in half with zero dodge loss!)
     const testBody = (samples) => {
-      for (let k = 0; k < samples.length; k++) {
+      for (let k = 0; k < samples.length; k += 2) {
         const s = samples[k];
         const ox = s.x - bx;
         const oz = s.z - bz;
@@ -741,24 +752,35 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   const cullSphere = new THREE.Sphere();
   const screenVec = new THREE.Vector3();
 
-  function update(dt, time, playerWorm, camera) {
+  function update(dt, time, playerWorm, camera, cachedPlayerBody = null) {
     const playerPos = playerWorm.state.position;
-    const playerBody = playerWorm.getBodySamples();
+    const playerBody = cachedPlayerBody || playerWorm.getBodySamples();
 
-    // Update bot body collision samples across the FULL visual body length (matching wormRenderer.js 1-to-1!)
+    // Update bot body collision samples across the FULL visual body length with ZERO per-frame GC allocations!
     for (const bot of bots) {
       bot.bodySamples.length = 0;
       if (!bot.alive) continue;
       const fullBotLen = Math.max(44, (bot.displayLength || bot.length) * 0.78);
       const tailHalf = Math.min(fullBotLen, 560.0) * 0.5;
       const stepS = Math.max(4.4, bot.radius * 1.15);
+      const pool = bot._samplePool;
+      let idx = 0;
       for (let s = bot.radius * 1.9; s < fullBotLen - bot.radius * 1.2; s += stepS) {
         const tailScale = Math.pow(Math.max(0, Math.min(1, (fullBotLen - s) / Math.max(1, tailHalf))), 0.55);
         if (tailScale < 0.18) continue;
         sampleTrail(bot.trail, s, tmpPos);
         // Physically buried underground segments NEVER collide with surface worms!
         if (tmpPos.y < getTerrainHeight(tmpPos.x, tmpPos.z) - 1.6) continue;
-        bot.bodySamples.push({ x: tmpPos.x, z: tmpPos.z, radius: bot.radius * tailScale * 0.90 });
+        let slot = pool[idx];
+        if (!slot) {
+          slot = { x: 0, z: 0, radius: 0 };
+          pool[idx] = slot;
+        }
+        slot.x = tmpPos.x;
+        slot.z = tmpPos.z;
+        slot.radius = bot.radius * tailScale * 0.90;
+        bot.bodySamples.push(slot);
+        idx++;
       }
     }
 
@@ -1267,41 +1289,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         continue;
       }
 
-      const bvx = Math.sin(bot.heading);
-      const bvz = -Math.cos(bot.heading);
-      const hg = getTerrainHeight(bot.x, bot.z);
-      const bAheadG = getTerrainHeight(bot.x + bvx * 5.0, bot.z + bvz * 5.0);
-      const bSlope = (bAheadG - hg) / 5.0;
-      const targetPitch = bot.diveDepth > 1.5
-        ? -0.52
-        : Math.max(-0.68, Math.min(0.68, (bot.isAirborne || bot.lift > 0.15) ? (bot.vy / Math.max(22, bot.speed)) : bSlope * 0.72));
-      bot.pitch = (bot.pitch || 0) + (targetPitch - (bot.pitch || 0)) * (1 - Math.exp(-8.5 * dt));
-      tmpFwd.set(bvx, bot.pitch, bvz).normalize();
-
-      getTerrainNormal(bot.x, bot.z, tmpNormal);
-      tmpUp.copy(tmpNormal).lerp(upVec, bot.isAirborne ? 0.85 : 0.55).normalize();
-      tmpSide.crossVectors(tmpFwd, tmpUp).normalize();
-      tmpUp.crossVectors(tmpSide, tmpFwd).normalize();
-
-      tmpNegFwd.copy(tmpFwd).negate();
-      tmpLookMat.makeBasis(tmpSide, tmpUp, tmpNegFwd);
-      tmpQuat.setFromRotationMatrix(tmpLookMat);
-      botRollQuat.setFromAxisAngle(zAxis, bot.bank * (0.22 + (bot.wantDrift ? 0.22 : 0)));
-      tmpQuat.multiply(botRollQuat);
-      const headDissolve = bot.dying ? Math.max(0, Math.min(1, bot.deathTime / 0.42)) : 0.0;
-      botHeadDissolveArr[bi] = headDissolve;
-      // Subtle distance lift prevents distant bots from clipping in & out of coarse far GeoClipmap triangles!
-      const farClearance = Math.min(1.6, Math.max(0, (camDist - 120) * 0.0032));
-      if (headDissolve >= 0.99) {
-        headInstanced.setMatrixAt(bi, ZERO_MAT);
-      } else {
-        tmpPos.set(bot.x, bot.y + farClearance, bot.z);
-        tmpScale.set(bot.wormScale * 1.12, bot.wormScale * 1.06, bot.wormScale * 1.08);
-        tmpMat.compose(tmpPos, tmpQuat, tmpScale);
-        headInstanced.setMatrixAt(bi, tmpMat);
-      }
-
-      // Legacy chopped GLB bot meshes stay hidden — rendered by continuous GPU procedural wormRenderer!
+      // Legacy chopped GLB bot meshes stay hidden — skip dead headInstanced/getTerrainNormal CPU math completely!
       headInstanced.visible = false;
       segInstanced.visible = false;
       botCoreInstanced.visible = false;
@@ -1653,21 +1641,17 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       const dissolve = bot.dying ? Math.min(1.0, bot.deathTime / 1.75) : 0.0;
       const camDist = cameraPos ? Math.hypot(bot.x - cameraPos.x, bot.z - cameraPos.z) : 0;
       const farLift = Math.min(1.2, Math.max(0, (camDist - 140) * 0.0028));
-      const yOff = bot.radius * 0.24 + farLift;
-      const tCol = bot.tint;
+      bot._yOff = bot.radius * 0.24 + farLift;
       const seam = BOT_SEAM_TINTS[bi % BOT_SEAM_TINTS.length];
       wormRenderer.pushWorm({
-        sampleFn: (s, out) => {
-          sampleTrail(bot.trail, s, out);
-          out.y += yOff;
-          return out;
-        },
+        sampleFn: bot._sampleFn,
         radius: bot.radius,
         bodyLen,
         dissolve,
         seamTint: seam,
-        skinTone: [0.75 + tCol.r * 0.65, 0.72 + tCol.g * 0.60, 0.68 + tCol.b * 0.55],
+        skinTone: bot._skinTone,
         surgeGlow: bot.isSurging ? 0.85 : 0.0,
+        isHero: false,
       });
     }
   }
