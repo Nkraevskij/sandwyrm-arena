@@ -2141,6 +2141,39 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     headGroup.position.copy(state.position);
     headGroup.updateMatrixWorld(true);
 
+    // ALWAYS update exact rider saddle world position (s = 2.31 * R) even while diving underground
+    // so the camera anchor NEVER freezes or teleports on Dive entry or Breach exit!
+    const sRide = wormRiderS(baseRadius);
+    sampleWormSpine(sRide, riderSpinePos);
+    sampleWormSpine(Math.max(0, sRide - 0.65), tmpPrev);
+    sampleWormSpine(sRide + 0.65, tmpNext);
+    riderSpineFwd.subVectors(tmpPrev, tmpNext);
+    if (riderSpineFwd.lengthSq() < 1e-6) riderSpineFwd.copy(tmpForward);
+    else riderSpineFwd.normalize();
+
+    const flankAmt = getFlankFactor(riderSpring);
+    const flankRad = flankAmt * RIDER_CFG.flank * Math.PI / 180.0;
+    const cosPhi = Math.cos(flankRad);
+    const sinPhi = Math.sin(flankRad);
+
+    riderSpineR.crossVectors(riderSpineFwd, upVec);
+    if (riderSpineR.lengthSq() < 1e-5) riderSpineR.set(1, 0, 0);
+    else riderSpineR.normalize();
+    riderSpineU.crossVectors(riderSpineR, riderSpineFwd).normalize();
+
+    const surfR = wormSurfaceR(baseRadius, sRide) - 0.02;
+    riderFlankN
+      .copy(riderSpineU)
+      .multiplyScalar(cosPhi)
+      .addScaledVector(riderSpineR, sinPhi)
+      .normalize();
+    riderRoot.position
+      .copy(riderSpinePos)
+      .addScaledVector(riderFlankN, surfR);
+
+    if (!state.riderWorldPos) state.riderWorldPos = new THREE.Vector3();
+    state.riderWorldPos.copy(riderRoot.position);
+
     // Hide rider & ropes cleanly whenever the worm is buried underground so the rider NEVER pokes through the sand!
     const riderVisible = state.diveDepth < 2.8;
     riderRoot.visible = riderVisible;
@@ -2155,35 +2188,6 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     }
 
     if (riderVisible) {
-      // Exact 1-to-1 reference T$ surface frame at s = xJ(R) = 2.31 * R (the sculpted flat saddle behind the brow!)
-      const sRide = wormRiderS(baseRadius);
-      sampleWormSpine(sRide, riderSpinePos);
-      sampleWormSpine(Math.max(0, sRide - 0.65), tmpPrev);
-      sampleWormSpine(sRide + 0.65, tmpNext);
-      riderSpineFwd.subVectors(tmpPrev, tmpNext);
-      if (riderSpineFwd.lengthSq() < 1e-6) riderSpineFwd.copy(tmpForward);
-      else riderSpineFwd.normalize();
-
-      const flankAmt = getFlankFactor(riderSpring);
-      const flankRad = flankAmt * RIDER_CFG.flank * Math.PI / 180.0;
-      const cosPhi = Math.cos(flankRad);
-      const sinPhi = Math.sin(flankRad);
-
-      riderSpineR.crossVectors(riderSpineFwd, upVec);
-      if (riderSpineR.lengthSq() < 1e-5) riderSpineR.set(1, 0, 0);
-      else riderSpineR.normalize();
-      riderSpineU.crossVectors(riderSpineR, riderSpineFwd).normalize();
-
-      const surfR = wormSurfaceR(baseRadius, sRide) - 0.02;
-      riderFlankN
-        .copy(riderSpineU)
-        .multiplyScalar(cosPhi)
-        .addScaledVector(riderSpineR, sinPhi)
-        .normalize();
-      riderRoot.position
-        .copy(riderSpinePos)
-        .addScaledVector(riderFlankN, surfR);
-
       riderBasisX.crossVectors(riderSpineFwd, riderFlankN).normalize();
       riderBasisZ.copy(riderSpineFwd).negate();
       riderBasisMat.makeBasis(riderBasisX, riderFlankN, riderBasisZ);
@@ -2195,8 +2199,6 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       riderModelPivot.rotation.set(0, Math.PI, 0);
       riderModelPivot.scale.setScalar(liveRiderWorldScale);
       riderRoot.updateMatrixWorld(true);
-      if (!state.riderWorldPos) state.riderWorldPos = new THREE.Vector3();
-      state.riderWorldPos.copy(riderRoot.position);
 
       // Exact 1-to-1 reference E$ & CJ(R) grappling pins right behind the 5 mouth brow petals (sPin = 0.7524 * R)!
       const pinCfg = wormPinConfig(baseRadius);
@@ -2390,6 +2392,20 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     state.bank = 0;
     state.speed = 24;
     state.surgeFactor = 0;
+    state.driftFactor = 0;
+    state.driftEnergy = 1.0;
+    state.driftLocked = false;
+    state.driftActive = false;
+    state.driftSlide = false;
+    state.driftBuild = 0;
+    state.driftPower = 0;
+    state.lean = 0;
+    state.heightRel = 0;
+    riderSpring.at = 0;
+    riderSpring.speed = 0;
+    riderSpring.held = 0;
+    riderSpring.tug = 0;
+    riderSpring.rein = 0;
     state.isSurgingActive = false;
     state.radius = baseRadius;
     state.length = len;
@@ -2432,9 +2448,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     rightHandHook.visible = false;
     coreTube.mesh.visible = false;
     wake.mesh.visible = false;
-    headGroup.visible = true;
-    bodyInstanced.visible = true;
-    tailLodInstanced.visible = true;
+    headGroup.visible = false;
+    bodyInstanced.visible = false;
+    tailLodInstanced.visible = false;
     // Initial head impact sand explosion!
     const rScale = Math.max(1.0, baseRadius / 3.6);
     const gH = getTerrainHeight(state.x, state.z);

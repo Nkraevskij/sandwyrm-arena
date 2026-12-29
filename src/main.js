@@ -332,9 +332,11 @@ async function init() {
     }
 
     crystals.cancelAllPulls();
+    sandParticles.clear();
     sandwyrm.reset(spawnX, spawnZ, 0.16, 100);
     chaseCamera.reset({
       position: sandwyrm.state.position,
+      riderWorldPos: sandwyrm.state.riderWorldPos,
       heading: sandwyrm.state.heading,
       radius: sandwyrm.state.radius,
     });
@@ -578,6 +580,7 @@ async function init() {
       });
       chaseCamera.update(dt, {
         position: sandwyrm.state.position,
+        riderWorldPos: sandwyrm.state.riderWorldPos,
         heading: sandwyrm.state.heading,
         steer,
         surgeFactor: 0,
@@ -586,6 +589,9 @@ async function init() {
         bank: sandwyrm.state.bank,
         driftFactor: 0,
         diveActive: previewDive,
+        speed: sandwyrm.state.speed,
+        heightRel: sandwyrm.state.heightRel,
+        riderSpring: sandwyrm.state.riderSpring,
       });
       crystals.update(dt, elapsed, camera.position);
       botsSystem.update(dt, elapsed, sandwyrm, camera);

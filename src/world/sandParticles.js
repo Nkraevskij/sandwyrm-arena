@@ -12,9 +12,9 @@ import { createNormalPuffTexture } from '../entities/sandwyrm.js';
  * - Premultiplied alpha blending handles volumetric clouds AND additive quartz glints in 1 pass.
  */
 export function createDesertSandParticles(scene, terrain) {
-  // Generous ring-buffer pools (1 draw call!) for rich dense pouring sand grains & velvety dust plumes
-  const MAX_PUFFS = 2000;
-  const MAX_GRAINS = 5200;
+  // Generous ring-buffer pools (1 draw call!): soft translucent sand-mist veil + 7,200 fine individual ballistic grains!
+  const MAX_PUFFS = 1600;
+  const MAX_GRAINS = 7200;
   const TOTAL = MAX_PUFFS + MAX_GRAINS;
   const DESERT_L = terrain.tileSize || 1200.0;
 
@@ -80,23 +80,23 @@ export function createDesertSandParticles(scene, terrain) {
 
         vec3 fly = (viewMatrix * vec4(aV.xyz, 0.0)).xyz;
         if (aC.w > 0.5) {
-          // Exact reference qc ballistic sand streaks & sunlit quartz sparks!
-          vec2 dir = fly.xy * 0.014;
+          // Fine individual pouring desert sand grains with subtle crisp motion trail (never huge needles or cards!)
+          vec2 dir = fly.xy * 0.0055;
           float len = length(dir) + 1e-4;
-          float w = max(aP.w, -c.z * 0.0012);
+          float w = max(aP.w, -c.z * 0.00105);
           dir /= len;
-          float streak = min(len, w * 5.5 + 0.42);
+          float streak = min(len, w * 2.2 + 0.09);
           c.xy += dir * q.y * (w + streak) + vec2(-dir.y, dir.x) * q.x * w;
           vU = q;
         } else {
-          // Volumetric puff or velocity-stretched arching sand sheet (exact reference pull stretch!)
+          // Ultra-soft rolling desert dust veil (gentle stretch <= 1.32x -> ZERO flying rectangular cards!)
           float ang = aC.y;
           float pull = fract(aC.z);
           float sp = length(fly.xy);
           vec2 s2 = q * aP.w;
           if (pull > 0.01 && sp > 0.5) {
             ang = atan(-fly.y, fly.x);
-            s2 *= vec2(1.0 + pull * min(sp * 0.11, 1.7), 1.0 - pull * 0.28);
+            s2 *= vec2(1.0 + pull * min(sp * 0.045, 0.34), 1.0 - pull * 0.12);
           }
           float s = sin(ang);
           float k = cos(ang);
@@ -176,33 +176,27 @@ export function createDesertSandParticles(scene, terrain) {
           return;
         }
 
-        // ---- Exact 1-to-1 Reference Jc Sculptural Volumetric Sand Curtains & Plumes ----
+        // ---- Silky Translucent Volumetric Sand-Mist Haze (ZERO visible card edges!) ----
         vec4 t = texture2D(uPuff, vU);
         vec2 localUv = fract(vU * 2.0);
         vec2 centered = localUv * 2.0 - 1.0;
         float r2 = dot(centered, centered);
         if (r2 >= 1.0) discard;
-        // Edge-fraying turbulent desert cloud (fades from outer edges in as it ages — zero flat cutouts!)
-        float n = texture2D(uRippleTex, vU * 0.62 + vec2(vC.y * 0.31, vC.y * 0.17 - uTime * 0.015)).a;
-        float body = t.r * smoothstep(-0.10, 0.42, t.r + 0.30 - vAge * 0.85 * (1.35 - n) - (0.62 - n) * 0.50);
-        body *= pow(1.0 - r2, 0.65);
-        float a = body * vC.x * smoothstep(1.0, 5.5, vZ);
+        // Deep smooth Gaussian edge feather (reaches 0 well inside quad!) + organic noise breakup
+        float softRad = pow(1.0 - r2, 2.25);
+        float n = texture2D(uRippleTex, localUv * 0.72 + vec2(vC.y * 0.31, vC.y * 0.17 - uTime * 0.018)).a;
+        float body = softRad * mix(0.55, 1.0, t.r) * mix(0.72, 1.22, n) * (1.0 - vAge * 0.35);
+        float a = body * vC.x * 0.62 * smoothstep(1.4, 6.2, vZ);
         if (a < 0.003) discard;
 
-        // 3D rounded volumetric sun wrapping: bright golden sunlit crowns, rich umber undersides, glowing backlit rims!
+        // 3D rounded volumetric sun wrapping: warm golden sunlit tops, rich umber undersides, backlit glow!
         vec3 N = vec3(t.ba * 2.0 - 1.0, 0.0);
-        N.z = sqrt(max(1.0 - dot(N.xy, N.xy), 0.05));
+        N.z = sqrt(max(1.0 - dot(N.xy, N.xy), 0.06));
         float wrap = clamp(dot(normalize(N), vL) * 0.5 + 0.5, 0.0, 1.0);
-        float lit = mix(0.16, 1.0, wrap * wrap) * (0.50 + 0.50 * t.g) * duneSh;
+        float lit = mix(0.18, 0.96, wrap * wrap) * (0.52 + 0.48 * t.g) * duneSh;
 
-        vec3 col = mix(vec3(0.200, 0.095, 0.048), vec3(1.22, 0.625, 0.268), lit);
-        col += vec3(1.0, 0.60, 0.28) * fs * (0.22 + 1.15 * (1.0 - body)) * (0.35 + 0.65 * t.g) * duneSh;
-
-        if (vC.w > 0.10 && vC.w < 0.25) {
-          // Dense falling sand sheet: crisp golden crown contrast visible even against sunlit dunes!
-          col = mix(col, mix(vec3(0.30, 0.135, 0.055), vec3(1.95, 1.08, 0.44), smoothstep(0.25, 0.95, wrap * (0.45 + 0.55 * t.g))) * duneSh, 0.72);
-          a = 1.0 - pow(1.0 - min(a, 1.0), 1.85);
-        }
+        vec3 col = mix(vec3(0.22, 0.105, 0.052), vec3(1.12, 0.60, 0.27), lit);
+        col += vec3(0.95, 0.58, 0.26) * fs * (0.20 + 0.85 * (1.0 - body)) * (0.35 + 0.65 * t.g) * duneSh;
 
         col = applyFog(col, vW, vDir);
         gl_FragColor = vec4(col * a, a);
@@ -492,38 +486,46 @@ export function createDesertSandParticles(scene, terrain) {
         }
       }
 
-      // 3) Exact 1-to-1 Reference Ql Towering Drift Rooster-Tail Wall (20m golden backlit sand curtain off outside flank!)
+      // 3) Drift Rooster-Tail Wall: thousands of individual pouring sand grains + silky golden sand-mist veil (ZERO card edges!)
       const dBuild = worm.driftBuild !== undefined ? worm.driftBuild : driftFactor;
       const dSide = worm.driftDir !== undefined && worm.driftDir === worm.driftWDir ? -worm.driftDir : driftSide;
       const rStrength = dSide !== 0
         ? smoothstep(0.20, 0.90, dBuild) * smoothstep(0.28, 0.95, driftFactor)
         : 0;
       if (rStrength > 0.04) {
-        const sc = 0.70 + R * 0.10;
+        const sc = 0.70 + R * 0.09;
         const rPulse = 0.85 + 0.20 * Math.sin(time * 5.0 + slot) + 0.12 * Math.sin(time * 13.7 + slot);
-        roosterAcc[slot] += rStrength * 225 * (isPlayer ? 1.0 : 0.55) * dt;
+        roosterAcc[slot] += rStrength * 145 * (isPlayer ? 1.0 : 0.45) * dt;
         while (roosterAcc[slot] >= 1) {
           roosterAcc[slot] -= 1;
           const tPow = Math.pow(Math.random(), 1.5);
           const nearHead = Math.random() < 0.5;
-          const heavySheet = nearHead || Math.random() < 0.62;
           sampleTrail(R * tPow * (nearHead ? 1.6 : 6.5), tmpPt);
           const lat = dSide * R * rnd(0.95, 1.25);
           const sx = tmpPt.x + rx * lat;
           const sz = tmpPt.z + rz * lat;
           const sy = getTerrainHeight(sx, sz) + 0.22;
           const latSpd = (nearHead ? rnd(3, 9) : rnd(8, 15) * (1.1 - tPow * 0.3)) * sc;
-          const upSpd = (nearHead ? rnd(14, 26) : (heavySheet ? rnd(10, 19) : rnd(4, 8))) * sc * rPulse * rStrength;
-          const fwdM = speed * (nearHead ? rnd(0.65, 1.05) : rnd(0.10, 0.60));
+          const upSpd = (nearHead ? rnd(13, 23) : rnd(8, 16)) * sc * rPulse * rStrength;
+          const fwdM = speed * (nearHead ? rnd(0.65, 1.02) : rnd(0.15, 0.60));
           const u = rx * dSide * latSpd + fx * fwdM;
           const w = rz * dSide * latSpd + fz * fwdM;
-          if (heavySheet) {
-            spawnPuff(sx, sy, sz, u, upSpd, w, rnd(0.9, 1.6) * sc, rnd(3.5, 6.0) * sc, rnd(1.4, 2.1), rnd(0.75, 0.96) * rStrength, 0.5, 13.0, 0.75);
-          } else {
-            spawnPuff(sx, sy, sz, u * 0.6, upSpd, w * 0.6, rnd(1.6, 2.6) * sc, rnd(6.0, 10.0) * sc, rnd(1.8, 3.0), rnd(0.32, 0.50) * rStrength, 0, 0, 0);
+          // Soft silky translucent dust veil (NEVER hard opaque cards!)
+          if (Math.random() < 0.62) {
+            spawnPuff(sx + rnd(-0.6, 0.6), sy, sz + rnd(-0.6, 0.6), u * 0.82, upSpd * 0.82, w * 0.82, rnd(0.95, 1.65) * sc, rnd(2.8, 5.2) * sc, rnd(1.2, 2.0), rnd(0.28, 0.46) * rStrength, 0, 12.5, 0.22);
           }
-          for (let k = 0; k < 3; k++) {
-            spawnGrain(sx, sy, sz, u * rnd(0.70, 1.30), upSpd * rnd(0.80, 1.30), w * rnd(0.70, 1.30), rnd(0.016, 0.055), rnd(0.8, 1.6), 0, 0.65);
+          // Dense waterfall of individual pouring ballistic sand grains!
+          for (let k = 0; k < 10; k++) {
+            spawnGrain(
+              sx + rnd(-0.9, 0.9), sy + rnd(0, 0.8), sz + rnd(-0.9, 0.9),
+              u * rnd(0.68, 1.32) + rnd(-2.5, 2.5),
+              upSpd * rnd(0.65, 1.35),
+              w * rnd(0.68, 1.32) + rnd(-2.5, 2.5),
+              rnd(0.015, 0.044),
+              rnd(1.1, 2.3),
+              k === 0 && Math.random() < 0.3 ? 1 : 0,
+              0.42
+            );
           }
         }
       }
@@ -949,38 +951,41 @@ export function createDesertSandParticles(scene, terrain) {
     const gY = getTerrainHeight(x, z);
     const fx = Math.sin(heading) * speed * fwdCarry;
     const fz = -Math.cos(heading) * speed * fwdCarry;
-    const sc = 0.72 + radius * 0.10;
+    const sc = 0.72 + radius * 0.09;
     for (let i = 0; i < colCount; i++) {
       const ang = ((i + rnd(0.9)) / colCount) * Math.PI * 2;
       const ca = Math.cos(ang);
       const sa = Math.sin(ang);
       const bx = x + ca * radius * 0.9;
       const bz = z + sa * radius * 0.9;
-      const upMax = rnd(11, 23) * power * sc;
+      const upMax = rnd(11, 22) * power * sc;
       const outMax = rnd(3, 9) * power;
-      for (let tier = 1; tier <= 6; tier++) {
-        const t = (tier + rnd(0.6)) / 6;
-        spawnPuff(
-          bx, gY + rnd(0.6), bz,
-          ca * outMax * (0.5 + t * 0.7) + fx,
-          upMax * t,
-          sa * outMax * (0.5 + t * 0.7) + fz,
-          (1.7 - t) * sc,
-          rnd(2.2, 3.6) * (1.5 - t * 0.6) * sc,
-          rnd(1.3, 2.1),
-          rnd(0.60, 0.90),
-          0.5, 17.0, 0.80
-        );
-        for (let k = 0; k < 3; k++) {
-          const sJ = rnd(0.75, 1.20);
+      for (let tier = 1; tier <= 5; tier++) {
+        const t = (tier + rnd(0.6)) / 5;
+        if (tier % 2 === 1) {
+          spawnPuff(
+            bx + rnd(-0.6, 0.6), gY + rnd(0.6), bz + rnd(-0.6, 0.6),
+            ca * outMax * (0.5 + t * 0.7) + fx,
+            upMax * t * 0.85,
+            sa * outMax * (0.5 + t * 0.7) + fz,
+            (1.6 - t * 0.7) * sc,
+            rnd(2.4, 4.0) * sc,
+            rnd(1.3, 2.2),
+            rnd(0.32, 0.50),
+            0, 14.5, 0.22
+          );
+        }
+        for (let k = 0; k < 7; k++) {
+          const sJ = rnd(0.68, 1.32);
           spawnGrain(
-            bx, gY + 0.4, bz,
-            ca * outMax * sJ + fx,
-            upMax * t * sJ * 1.1,
-            sa * outMax * sJ + fz,
-            rnd(0.02, 0.055),
-            rnd(1.0, 2.2),
-            0, 0.75
+            bx + rnd(-0.9, 0.9), gY + rnd(0.2, 0.9), bz + rnd(-0.9, 0.9),
+            ca * outMax * sJ + fx + rnd(-2.2, 2.2),
+            upMax * t * sJ * 1.05,
+            sa * outMax * sJ + fz + rnd(-2.2, 2.2),
+            rnd(0.016, 0.046),
+            rnd(1.3, 2.6),
+            k === 0 && Math.random() < 0.28 ? 1 : 0,
+            0.45
           );
         }
       }
@@ -990,7 +995,7 @@ export function createDesertSandParticles(scene, terrain) {
           ca * outMax * 0.5 + fx * 0.6,
           rnd(2, 6) * power,
           sa * outMax * 0.5 + fz * 0.6,
-          rnd(2.0, 3.5), rnd(6, 10) * power * sc, rnd(2.4, 4.4), rnd(0.22, 0.36),
+          rnd(1.8, 3.0), rnd(5, 8) * power * sc, rnd(2.2, 3.8), rnd(0.20, 0.34),
           0, 0, 0
         );
       }

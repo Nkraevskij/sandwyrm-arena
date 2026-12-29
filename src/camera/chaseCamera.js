@@ -269,12 +269,12 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     const camOpenFov = absRoll * 6.0;
     const camRumble = absRoll * (1 - liftBlend * 0.7);
 
-    // Anchor directly to rider saddle (l = T$(worm)), lifted safely above sand during Dive!
-    const baseAnchor = riderWorldPos && !diveActive ? riderWorldPos : position;
+    // ALWAYS anchor continuously to riderWorldPos (even while diving!) -> ZERO 1-frame teleport on Dive start or exit!
+    const baseAnchor = riderWorldPos || position;
     const groundAtAnchor = getTerrainHeight(baseAnchor.x, baseAnchor.z);
-    const divePull = smoothstep(0, 6, groundAtAnchor - position.y);
+    const divePull = smoothstep(0, 6.5, groundAtAnchor - position.y);
     const airPull = smoothstep(2.0, 9.0, heightRel);
-    const safeAnchorY = Math.max(baseAnchor.y, groundAtAnchor + 0.85);
+    const safeAnchorY = Math.max(baseAnchor.y, groundAtAnchor + 1.15);
 
     // Spine tangent yaw right at the rider's saddle (reference p = atan2(c.t.x, -c.t.z))
     let spineYaw = heading;
@@ -353,12 +353,13 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       anchorPos.z + fz * ahead + rz * lookSide
     );
 
-    const yAlpha = 1 - Math.exp(-dt * 16);
-    currentPos.x = desiredPos.x;
-    currentPos.z = desiredPos.z;
+    const yAlpha = 1 - Math.exp(-dt * 12);
+    const xzAlpha = 1 - Math.exp(-dt * 24);
+    currentPos.x += (desiredPos.x - currentPos.x) * xzAlpha;
+    currentPos.z += (desiredPos.z - currentPos.z) * xzAlpha;
     currentPos.y += (desiredPos.y - currentPos.y) * yAlpha;
-    currentLookAt.x = desiredLookAt.x;
-    currentLookAt.z = desiredLookAt.z;
+    currentLookAt.x += (desiredLookAt.x - currentLookAt.x) * xzAlpha;
+    currentLookAt.z += (desiredLookAt.z - currentLookAt.z) * xzAlpha;
     currentLookAt.y += (desiredLookAt.y - currentLookAt.y) * yAlpha;
 
     // Keep camera strictly outside worm body & terrain
