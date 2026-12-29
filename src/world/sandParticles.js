@@ -80,12 +80,12 @@ export function createDesertSandParticles(scene, terrain) {
 
         vec3 fly = (viewMatrix * vec4(aV.xyz, 0.0)).xyz;
         if (aC.w > 0.5) {
-          // Ultra-fine ballistic velocity-stretched desert sand grain or quartz glint
-          vec2 dir = fly.xy * 0.011;
+          // Crisp individual falling desert sand grains (gentle natural motion blur <= 1.45x, NEVER rigid hull/capsule streaks!)
+          vec2 dir = fly.xy * 0.004;
           float len = length(dir) + 1e-4;
-          float w = max(aP.w * 0.62, -c.z * 0.00062);
+          float w = max(aP.w * 0.78, -c.z * 0.00088);
           dir /= len;
-          float streak = min(len, w * 3.4);
+          float streak = min(len, w * 0.52);
           c.xy += dir * q.y * (w + streak) + vec2(-dir.y, dir.x) * q.x * w;
           vU = q;
         } else {
@@ -270,7 +270,7 @@ export function createDesertSandParticles(scene, terrain) {
     pullArr[i] = Math.min(0.95, Math.max(0, pull));
   }
 
-  function spawnGrain(x, y, z, u, v, w, sz, lifeSec, isSpark = 0, camStretch = 0.65) {
+  function spawnGrain(x, y, z, u, v, w, sz, lifeSec, isSpark = 0, camStretch = 0.14) {
     const i = MAX_PUFFS + grainCursor;
     grainCursor = (grainCursor + 1) % MAX_GRAINS;
     px[i] = x;

@@ -444,7 +444,7 @@ function createGpuCapsuleTrail(renderer) {
       void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
     `,
     fragmentShader: /* glsl */ `
-      void main() { gl_FragColor = vec4(0.025, 0.028, 0.038, 0.0); }
+      void main() { gl_FragColor = vec4(0.013, 0.014, 0.015, 0.0); }
     `,
   });
   const fadeScene = new THREE.Scene();
@@ -495,8 +495,8 @@ function createGpuCapsuleTrail(renderer) {
     const m = typeof diveMix === 'boolean' ? (diveMix ? 1.0 : 0.0) : clamp(diveMix, 0.0, 1.0);
     aSData[i4] = x;
     aSData[i4 + 1] = z;
-    // Sleek sculpted canal width so furrows stay clean and proportional
-    aSData[i4 + 2] = Math.max(2.0, radiusMeters * (m > 0.2 ? 0.56 : 0.39));
+    // Proportional sculpted canal width: wide enough to frame the worm's flanks & bold rolling ridge when Diving!
+    aSData[i4 + 2] = Math.max(2.4, radiusMeters * (m > 0.2 ? 0.85 : 0.62));
     aSData[i4 + 3] = Math.max(3.2, halfLen);
     aDData[i4] = Math.sin(heading);
     aDData[i4 + 1] = -Math.cos(heading);
@@ -625,9 +625,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     );
   }
 
-  // Exact reference carve(t): +2.4m thrown-up sunlit banks / underground dive mound, -1.9m crisp furrow!
+  // Sculpted sand banks (+2.8m) / underground dive ridge, deep crisp furrow (-2.2m)!
   float carveH(vec4 t) {
-    return t.r * 2.4 - t.g * 1.9;
+    return t.r * 2.8 - t.g * 2.2;
   }
 
   // Live analytical 3D continuous-capsule traveling sand-wave bulge right over a submerged worm!
@@ -795,7 +795,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
 
         // Real 3D sculpted sand banks (+2.4m), canyons (-1.9m), and LIVE traveling 3D underground Dive sand waves (player + bots!)
         float camDist = distance(clipAt, uCameraPos.xz);
-        float deepCarve = 1.0 - smoothstep(42.0, 96.0, camDist);
+        float deepCarve = 1.0 - smoothstep(95.0, 195.0, camDist);
         if (deepCarve > 0.0) {
           vec2 cUV = worldToCarveUV(clipAt);
           if (cUV.x > 0.006 && cUV.x < 0.994 && cUV.y > 0.006 && cUV.y < 0.994) {
@@ -887,7 +887,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           float hD = carveH(texture2D(uCarveMap, cUV + vec2(0.0, -du)));
           // Note: cUV.y is flipped vs +Z, so dh/dz = (hD - hU) / wStep
           tg = vec2((hR - hL) / wStep, (hD - hU) / wStep);
-          g += tg * 1.15;
+          g += tg * 1.48;
 
           // Sunward bank casts crisp soft shadow into furrow floor (sun is toward -Z -> +cUV.y)
           if (H.a > 0.004 && T.g > 0.04) {
@@ -975,8 +975,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         alb = mix(alb, alb * vec3(0.76, 0.68, 0.60), biomeBasalt * 0.28);
 
         alb *= mix(1.0, 0.72 + 0.56 * grain, exp(-d * 0.03));
-        // Natural warm-sand carved furrow (clearly visible fresh track without turning into black roads!)
-        alb *= (1.0 - 0.20 * T.g);
+        // Crisp, deeply sculpted warm-sand carved furrow & upturned dive ridge
+        alb *= (1.0 - 0.30 * T.g);
         float turnedSand = max(smoothstep(0.30, 0.90, T.b), diveW.w);
         alb *= (1.0 - 0.54 * turnedSand * (0.45 + 0.55 * grain));
         // Deep dark shadowed crater cavity right where a worm pierces into/out of the sand (ZERO flat-texture clipping!)
