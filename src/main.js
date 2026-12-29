@@ -93,14 +93,19 @@ const CinematicGradeShader = {
 
       vec2 center = baseUv - 0.5;
       float r2 = dot(center * vec2(1.45, 1.0), center * vec2(1.45, 1.0));
-      float smearK = uSurgeFactor * r2 * 0.088;
-      float split = 0.0014 * (1.0 + uSurgeFactor * 1.4);
+      float smearK = uSurgeFactor * r2 * 0.082;
       vec3 col;
-      if (smearK > 0.0012) {
-        vec3 s0 = texture2D(tDiffuse, baseUv).rgb;
-        vec3 s1 = texture2D(tDiffuse, baseUv - center * (smearK * 0.5)).rgb;
-        vec3 s2 = texture2D(tDiffuse, baseUv - center * smearK).rgb;
-        col = max((s0 + s1 + s2) * 0.3333, vec3(0.0));
+      if (smearK > 0.0022) {
+        float split = 0.0014 * (1.0 + uSurgeFactor * 1.4);
+        vec3 sum = vec3(0.0);
+        for (int i = 0; i < 3; i++) {
+          float f = float(i) * 0.5;
+          float off = f * smearK;
+          sum.r += texture2D(tDiffuse, baseUv - center * (off - split)).r;
+          sum.g += texture2D(tDiffuse, baseUv - center * off).g;
+          sum.b += texture2D(tDiffuse, baseUv - center * (off + split)).b;
+        }
+        col = max(sum * 0.33333, vec3(0.0));
       } else {
         col = max(texture2D(tDiffuse, baseUv).rgb, vec3(0.0));
       }
@@ -230,7 +235,7 @@ async function init() {
     if (typeof hud !== 'undefined' && hud?.syncCameraMode) hud.syncCameraMode(next);
   });
 
-  // Single-sample HDR HalfFloat RenderTarget (eliminates 2x MSAA 1080p bandwidth wall -> 3x faster GPU at 1080p!)
+  // Single-sample HalfFloat HDR RenderTarget (eliminates heavy D3D11 2x MSAA HalfFloat ResolveSubresource bandwidth stall at 1080p!)
   const composerTarget = new THREE.WebGLRenderTarget(initBuf.w, initBuf.h, {
     type: THREE.HalfFloatType,
     samples: 0,
@@ -478,7 +483,7 @@ async function init() {
     renderer.setSize(w, h, false);
     composer.setPixelRatio(1);
     composer.setSize(w, h);
-    bloomPass.resolution.set(Math.ceil(w / 4), Math.ceil(h / 4));
+    bloomPass.setSize(Math.ceil(w / 4), Math.ceil(h / 4));
   }
   window.addEventListener('resize', onResize);
   window.addEventListener('orientationchange', () => {
@@ -881,18 +886,23 @@ async function init() {
     gradePass.uniforms.uTime.value = elapsed;
     renderFrame();
 
-    // Update HUD at ~10 Hz (or always immediately when stepped manually in tests)
+    // Smooth 60Hz nameplate tracking (pure GPU transform: translate3d -> zero 10Hz label stutter over moving bots!)
+    if (mode === 'playing') {
+      const labels60 = botsSystem.getHeadScreenLabels(camera, window.innerWidth, window.innerHeight);
+      hud.updateNameplatesOnly(labels60);
+    }
+
+    // Update HUD counters/minimap/leaderboard at ~10 Hz (or always immediately when stepped manually in tests)
     if (nowMs - lastHudUpdateTime >= 100 || nowMs === 0) {
       lastHudUpdateTime = nowMs;
       if (mode === 'playing') {
-        const labels = botsSystem.getHeadScreenLabels(camera, window.innerWidth, window.innerHeight);
         hud.updateHud({
           playerState: sandwyrm.state,
           bots: botsSystem.bots,
           rocks: environment.rockObstacles,
           playerName,
           boundaryInfo,
-          labels,
+          labels: null,
           fps: currentFps,
           triangles: lastTriangles,
           calls: lastCalls,

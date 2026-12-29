@@ -594,6 +594,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     uCarveMap: { value: trailSys.texture },
     uFogDensity: { value: 0.0029 },
     uStorm: { value: 0.0 },
+    uHasDiveWave: { value: 0.0 },
+    uHasPierce: { value: 0.0 },
     // Live 3D traveling sand-wave spines during underground Dive:
     // 3 worms x 4 nodes (0..3 = player, 4..7 = nearest diving bot, 8..11 = 2nd nearest diving bot)
     uDiveNodes: {
@@ -618,6 +620,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
   const TERRAIN_COMMON_GLSL = /* glsl */ `
   uniform sampler2D uHeightTex;
   uniform sampler2D uCarveMap;
+  uniform float uHasDiveWave;
+  uniform float uHasPierce;
   uniform vec4 uDiveNodes[12];
   uniform vec4 uPierceHoles[4];
   const float DESERT_L = ${DESERT_TILE.toFixed(1)};
@@ -769,6 +773,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     shader.uniforms.uCarveMap = uniforms.uCarveMap;
     shader.uniforms.uFogDensity = uniforms.uFogDensity;
     shader.uniforms.uStorm = uniforms.uStorm;
+    shader.uniforms.uHasDiveWave = uniforms.uHasDiveWave;
+    shader.uniforms.uHasPierce = uniforms.uHasPierce;
     shader.uniforms.uDiveNodes = uniforms.uDiveNodes;
     shader.uniforms.uPierceHoles = uniforms.uPierceHoles;
 
@@ -817,10 +823,14 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         }
         float diveWaveFade = 1.0 - smoothstep(240.0, 420.0, camDist);
         if (diveWaveFade > 0.0) {
-          vec4 dwV = evalDiveWave(clipAt, uTime);
-          sandH += dwV.x * diveWaveFade;
-          vec4 crV = evalPierceCraters(clipAt);
-          sandH += crV.x * diveWaveFade;
+          if (uHasDiveWave > 0.5) {
+            vec4 dwV = evalDiveWave(clipAt, uTime);
+            sandH += dwV.x * diveWaveFade;
+          }
+          if (uHasPierce > 0.5) {
+            vec4 crV = evalPierceCraters(clipAt);
+            sandH += crV.x * diveWaveFade;
+          }
         }
         // Tuck the 1-ring inner safety overlap (ix/iz == CLIPMAP_HALF/2 - 1) cleanly below the finer ring
         if (clipC > 1.5 && max(abs(position.x), abs(position.z)) < ${(CLIPMAP_HALF * 0.5 - 0.5).toFixed(1)}) {
@@ -903,16 +913,22 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           }
         }
 
-        // Live analytical 3D traveling sand bulge + sunken 3D entry/exit funnel craters!
-        vec4 diveW = evalDiveWave(sandXZ, uTime);
-        if (diveW.w > 0.005) {
-          g += diveW.yz * 1.15;
+        // Live analytical 3D traveling sand bulge + sunken 3D entry/exit funnel craters (skipped when inactive -> 0 GPU cost!)
+        vec4 diveW = vec4(0.0);
+        if (uHasDiveWave > 0.5) {
+          diveW = evalDiveWave(sandXZ, uTime);
+          if (diveW.w > 0.005) {
+            g += diveW.yz * 1.15;
+          }
+          // Soften rigid wind-ripples across freshly churned underground sand wave (silky sliding sand, NO black tiger stripes!)
+          ripSuppress = clamp(max(ripSuppress, diveW.w * 0.72), 0.0, 1.0);
         }
-        // Soften rigid wind-ripples across freshly churned underground sand wave (silky sliding sand, NO black tiger stripes!)
-        ripSuppress = clamp(max(ripSuppress, diveW.w * 0.72), 0.0, 1.0);
-        vec4 pierceCr = evalPierceCraters(sandXZ);
-        if (pierceCr.w > 0.002 || abs(pierceCr.x) > 0.02) {
-          g += pierceCr.yz * 1.45;
+        vec4 pierceCr = vec4(0.0);
+        if (uHasPierce > 0.5) {
+          pierceCr = evalPierceCraters(sandXZ);
+          if (pierceCr.w > 0.002 || abs(pierceCr.x) > 0.02) {
+            g += pierceCr.yz * 1.45;
+          }
         }
 
         vec4 lay = texture2D(uLayTex, hUV);
@@ -925,11 +941,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         // Keep mid- and far-distance sculpted sand ripples & wind-carved dune texture physically readable!
         float midF = exp(-d * 0.0024);
 
-        // Subtle natural macro sand variation (warm golden ergs + subtle iron-ochre wind drifts + mineral bands — NO artificial flat patches!)
-        float biomeRedNoise = texture2D(uRippleTex, sandXZ * 0.00075 + vec2(0.18, 0.63)).a;
-        float biomeRed = smoothstep(0.48, 0.80, biomeRedNoise);
-        float streakNoise = texture2D(uRippleTex, vec2(sandXZ.x * 0.0055, sandXZ.y * 0.0011) + vec2(0.35, 0.12)).a;
-        float biomeBasalt = smoothstep(0.62, 0.86, streakNoise) * (0.40 + 0.60 * (1.0 - crest));
+        // Subtle natural macro sand variation derived directly from pre-baked uLay (saves 2 full-screen texture taps!)
+        float biomeRed = smoothstep(0.46, 0.80, lay.b);
+        float biomeBasalt = smoothstep(0.58, 0.86, lay.a) * (0.40 + 0.60 * (1.0 - crest));
 
         float gust = smoothstep(0.50, 0.72, texture2D(uRippleTex, vec2(sandXZ.x * 0.005 + 0.4, sandXZ.y * 0.013 - uTime * 0.11)).a);
         float hold = mix(0.40, 1.15, smoothstep(0.36, 0.62, lay.a)) * (1.0 - 0.78 * steep) * (1.0 - ripSuppress * 0.85) * (1.0 + 0.45 * gust);
@@ -952,7 +966,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         float grain = GRAIN;
         if (fine1 > 0.0) {
           r3 = mix(r3, texture2D(uRippleTex, sandXZ * 0.85), fine1);
-          grain = r3.b * 0.6 + mix(GRAIN, texture2D(uRippleTex, sandXZ * 3.1).b, fine1) * 0.4;
+          grain = r3.b;
         }
 
         float lee;
@@ -1031,10 +1045,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           col += spk * sh * smoothstep(155.0, 35.0, d) * (0.42 + 1.25 * crest + 0.35 * smoothstep(0.5, 0.7, big)) * (1.0 - 0.7 * cut);
         }
 
-        // Subtle warm golden windblown saltation without ever whitening distant dunes!
-        float s1 = texture2D(uRippleTex, vec2(sandXZ.x * 0.012 + uTime * 0.02, sandXZ.y * 0.05 - uTime * 0.62)).a;
-        float s2 = texture2D(uRippleTex, vec2(sandXZ.x * 0.031 - uTime * 0.03, sandXZ.y * 0.11 - uTime * 1.15)).a;
-        float sal = smoothstep(0.54, 0.86, s1 * 0.6 + s2 * 0.5 + 0.05 * gust) * smoothstep(4.0, 32.0, d) * (0.65 + 0.5 * crest);
+        // Subtle warm golden windblown saltation derived from already-fetched gust + r2.a (saves 2 full-screen texture taps!)
+        float sal = smoothstep(0.42, 0.86, gust * 0.62 + r2.a * 0.45) * smoothstep(4.0, 32.0, d) * (0.65 + 0.5 * crest);
         vec3 dirHaze = refHaze(v, uSunDir, uStorm);
         col = mix(col, dirHaze * vec3(1.08, 0.96, 0.82), sal * 0.22 * (0.35 + 0.65 * sh));
 
@@ -1073,24 +1085,30 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
 
   function setDiveWave(nodes = null) {
     const arr = uniforms.uDiveNodes.value;
+    let any = 0.0;
     for (let i = 0; i < 12; i++) {
       if (nodes && i < nodes.length && nodes[i]) {
         arr[i].set(nodes[i].x, nodes[i].z, nodes[i].r, nodes[i].s);
+        if (nodes[i].s > 0.005) any = 1.0;
       } else {
         arr[i].set(0, -1e5, 6, 0);
       }
     }
+    uniforms.uHasDiveWave.value = any;
   }
 
   function setPierceHoles(holes = null) {
     const arr = uniforms.uPierceHoles.value;
+    let any = 0.0;
     for (let i = 0; i < 4; i++) {
       if (holes && i < holes.length && holes[i]) {
         arr[i].set(holes[i].x, holes[i].z, holes[i].r, holes[i].s);
+        if (holes[i].s > 0.01) any = 1.0;
       } else {
         arr[i].set(0, -1e5, 6, 0);
       }
     }
+    uniforms.uHasPierce.value = any;
   }
 
   function update(time, focusX, focusZ, cameraPos, dt = 0.016, fogDensity = 0.0029, stormAmt = 0.0) {

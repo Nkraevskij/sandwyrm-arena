@@ -786,7 +786,7 @@ export function createHud({
       if (b.alive) lbEntries.push({ name: b.name, length: b.length, isPlayer: false });
     }
     updateLeaderboard(lbEntries, playerName);
-    updateNameplates(labels);
+    if (labels) updateNameplates(labels);
     drawMinimap(playerState, bots, rocks);
 
     if (statsBadge) {
@@ -806,6 +806,7 @@ export function createHud({
     spawnPickupPopup,
     showKillBanner,
     updateHud,
+    updateNameplatesOnly: updateNameplates,
     updateStatsOnly,
     getPlayerName,
     syncCameraMode: (camMode) => applyCameraSelection(camMode, false),

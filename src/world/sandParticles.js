@@ -61,7 +61,6 @@ export function createDesertSandParticles(scene, terrain) {
     uniforms,
     vertexShader: /* glsl */ `
       uniform vec3 uSunDir;
-      uniform sampler2D uHeightTex;
       attribute vec4 aP; // xyz = world pos, w = radius/width
       attribute vec4 aC; // x = alpha, y = rot/seed, z = tileId + pull(fract), w = kind (0=puff, 0.15=dense sheet, 1=grain, 2=spark)
       attribute vec4 aV; // xyz = relative velocity, w = normalized age (0..1)
@@ -71,9 +70,6 @@ export function createDesertSandParticles(scene, terrain) {
       varying vec3 vL;
       varying float vZ;
       varying float vAge;
-      varying vec2 vTerrainInfo; // x = terrainH, y = duneSh (computed ONCE per vertex instead of per pixel!)
-
-      const float DESERT_L = ${DESERT_L.toFixed(1)};
 
       void main() {
         vec4 c = viewMatrix * vec4(aP.xyz, 1.0);
@@ -81,8 +77,6 @@ export function createDesertSandParticles(scene, terrain) {
         vC = aC;
         vAge = aV.w;
         vL = vec3(0.0, 0.5, 0.86);
-        vec4 hTexV = texture2D(uHeightTex, aP.xz / DESERT_L);
-        vTerrainInfo = vec2(hTexV.r, mix(0.34, 1.0, hTexV.a));
 
         vec3 fly = (viewMatrix * vec4(aV.xyz, 0.0)).xyz;
         if (aC.w > 0.5) {
@@ -138,7 +132,6 @@ export function createDesertSandParticles(scene, terrain) {
       varying vec3 vL;
       varying float vZ;
       varying float vAge;
-      varying vec2 vTerrainInfo;
 
       const float DESERT_L = ${DESERT_L.toFixed(1)};
 
@@ -161,8 +154,9 @@ export function createDesertSandParticles(scene, terrain) {
         vec3 vDir = normalize(vW - uCamPos);
         float toSun = max(dot(vDir, uSunDir), 0.0);
         float fs = pow(toSun, 3.0);
-        float terrainH = vTerrainInfo.x;
-        float duneSh = vTerrainInfo.y;
+        vec4 hTex = texture2D(uHeightTex, vW.xz / DESERT_L);
+        float terrainH = hTex.r;
+        float duneSh = mix(0.34, 1.0, hTex.a);
 
         // ---- Fine Natural Desert Sand Grit & Rare Sunlit Quartz Glints ----
         if (vC.w > 0.5) {
@@ -190,9 +184,9 @@ export function createDesertSandParticles(scene, terrain) {
         vec2 centered = localUv * 2.0 - 1.0;
         float r2 = dot(centered, centered);
         if (r2 >= 1.0) discard;
-        // Organic turbulent edge-fraying + smooth circular fade + seamless terrain height-softening!
+        // Organic turbulent edge-fraying using baked fractal t.g (eliminates 3rd texture fetch on high-overdraw puffs!)
         float softRad = pow(1.0 - r2, 1.55);
-        float n = texture2D(uRippleTex, localUv * 0.68 + vec2(vC.y * 0.31, vC.y * 0.17 - uTime * 0.016)).a;
+        float n = t.g;
         float fray = smoothstep(-0.08, 0.48, t.r + 0.28 - vAge * 0.78 * (1.30 - n) - (0.58 - n) * 0.45);
         float body = softRad * t.r * fray;
         float terrainSoft = smoothstep(-0.65, 1.25, vW.y - terrainH);
