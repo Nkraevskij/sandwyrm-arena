@@ -39,15 +39,15 @@ export function wormSurfaceR(R, s) {
   return R * (head + plate);
 }
 
-/** Exact grappling hook pin placement right behind the 5 brow jaw petals (CJ) */
+/** Exact grappling hook anchor deep inside the first armor seam behind the 5 brow petals (CJ) */
 export function wormPinConfig(R) {
   const sRide = wormRiderS(R);
-  const sPin = 1.14 * WORM_PLATE_PITCH * R; // ~0.7524 * R (right at the brow collar behind the mouth!)
+  const sPin = 1.12 * WORM_PLATE_PITCH * R; // ~0.74 * R (long natural V-span forward to the brow seam!)
   return {
     sPin,
     ahead: sRide - sPin,
-    angle: 0.80 - 0.07 * (R - 2.7),
-    up: 0.12,
+    angle: 0.72 - 0.05 * (R - 2.7),
+    up: 0.01, // tucked right into the dark armor plate seam (no floating ring!)
   };
 }
 

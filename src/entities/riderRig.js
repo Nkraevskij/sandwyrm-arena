@@ -57,10 +57,10 @@ function dF(e, { late = RIDER_CFG.late } = RIDER_CFG) {
   return sstep(0.5 * Math.max(0, late), 1 - 0.45 * Math.max(0, -late), e);
 }
 
-const pF = 12.5;
-const mF = 0.7;
-const hF = 10.5;
-const gF = 0.42;
+const pF = 9.2;
+const mF = 0.82;
+const hF = 6.8;
+const gF = 0.78;
 const SUB_DT = 1 / 120;
 
 export function createRiderSpringState() {
@@ -112,12 +112,12 @@ export function stepRiderSpring(n, dt, { slide, steerDir, lean, surgeA, air, y }
     n.tug = clamp(n.tug + n.tugSpeed * h, -1.25, 1.25);
   }
 
-  n.held = (slide && n.at > 0.85) ? n.held + dt : damp(n.held, 0, 6, dt);
-  n.y = (n.y === null || Math.abs(n.y - y) > 6) ? y : damp(n.y, y, 7, dt);
-  n.give = damp(n.give, clamp((n.y - y) * 0.35, -0.13, 0.10), 14, dt);
+  n.held = (slide && n.at > 0.85) ? n.held + dt : damp(n.held, 0, 5.0, dt);
+  n.y = (n.y === null || Math.abs(n.y - y) > 6) ? y : damp(n.y, y, 5.5, dt);
+  n.give = damp(n.give, clamp((n.y - y) * 0.28, -0.10, 0.09), 6.0, dt);
   const cVal = dF(n.at) + Math.max(0, n.at - 1);
-  n.rein = damp(n.rein, slide ? 0 : lean * 0.3 * (1 - cVal), 12, dt);
-  n.tuck = damp(n.tuck, air ? 0.45 * (1 - sstep(0, 0.5, surgeA)) : 0, 8, dt);
+  n.rein = damp(n.rein, slide ? 0 : lean * 0.3 * (1 - cVal), 7.5, dt);
+  n.tuck = damp(n.tuck, air ? 0.42 * (1 - sstep(0, 0.5, surgeA)) : 0, 5.5, dt);
 }
 
 export function getFlankFactor(n) {
@@ -165,13 +165,13 @@ const BASE_POSE = {
   nod: -0.2,
   bank: 0,
   spin: 0,
-  // Natural braced forward-pulling rein stance: fists at lower chest/ribcage pulling taut cables from brow hooks!
-  hand: [-0.34, 0.72, 0.54],
+  // Natural braced forward-pulling rein stance: hands forward-outside ribs with clean V-line down to brow seams!
+  hand: [-0.38, 0.78, 0.52],
   blade: [0, -0.18, 1],
-  other: [0.34, 0.71, 0.55],
+  other: [0.39, 0.81, 0.55],
   blade2: [0, -0.18, 1],
-  elbow: [-0.44, -0.78, -0.42],
-  elbow2: [0.44, -0.78, -0.42],
+  elbow: [-0.50, -0.58, -0.44],
+  elbow2: [0.51, -0.54, -0.46],
   firm: 1,
   grip: 0.78,
   splay: 0.8,
@@ -654,24 +654,25 @@ export function computeRiderPose(
     (m > 0 ? ie : lineL).toArray(S.haul2.to);
   }
 
-  // Living breathing, athletic dune-wave knee pump & high-speed desert rumble
-  const wavePump = Math.sin(t * 3.4) * 0.028 * notDrift * (1 - 0.5 * surge);
-  S.hip[0] += (Math.sin(t * 1.7) * 0.016 + Math.sin(t * 3.9) * 0.006) * notDrift * (1 - surge);
-  S.hip[1] += (give * 1.25 + wavePump + Math.sin(t * 5.3) * 0.010) * lerp(0.25, 1, notDrift) * (1 - 0.65 * surge);
-  S.bend += (-give * 0.95 - wavePump * 0.8 + Math.sin(t * 2.3) * 0.015) * notDrift;
-  S.arch += Math.sin(t * 1.3 + 1) * 0.026;
+  // Fluid, weighty human breathing & dune-wave knee absorption (zero high-frequency jitter!)
+  const wavePump = Math.sin(t * 2.15) * 0.026 * notDrift * (1 - 0.45 * surge);
+  const breath = Math.sin(t * 1.45) * 0.018;
+  S.hip[0] += (Math.sin(t * 1.35) * 0.020 + Math.sin(t * 2.7) * 0.006) * notDrift * (1 - surge);
+  S.hip[1] += (give * 0.95 + wavePump + breath * 0.4) * lerp(0.25, 1, notDrift) * (1 - 0.60 * surge);
+  S.bend += (-give * 0.72 - wavePump * 0.65 + breath * 0.9) * notDrift;
+  S.arch += Math.sin(t * 1.15 + 1.0) * 0.024;
 
   const ae = rush * notDrift;
-  const oe = Math.sin(t * 9.7) * 0.6 + Math.sin(t * 15.1 + 1) * 0.4;
-  S.hip[1] += ae * (oe * 0.016 - 0.03) * (1 - surge);
-  S.hip[2] -= ae * oe * 0.006 * (1 - surge);
-  S.turn[1] += ae * (0.05 - oe * 0.02) * (1 - surge);
-  S.bend += ae * (Math.sin(t * 3.1) * 0.025 + Math.sin(t * 4.7 + 2) * 0.015);
-  S.nod += give * 0.6 * notDrift;
+  const oe = Math.sin(t * 3.1) * 0.65 + Math.sin(t * 4.8 + 1.2) * 0.35;
+  S.hip[1] += ae * (oe * 0.010 - 0.026) * (1 - surge);
+  S.hip[2] -= ae * oe * 0.004 * (1 - surge);
+  S.turn[1] += ae * (0.045 - oe * 0.014) * (1 - surge);
+  S.bend += ae * (Math.sin(t * 2.2) * 0.018 + Math.sin(t * 3.6 + 1.7) * 0.010);
+  S.nod += give * 0.45 * notDrift;
 
-  const se = Math.sin(t * 7.1) * 0.006;
-  S.hand[1] += (se - give * 0.25) * notDrift;
-  S.other[1] -= (se + give * 0.25) * notDrift;
+  const se = Math.sin(t * 2.8) * 0.008;
+  S.hand[1] += (se - give * 0.18) * notDrift;
+  S.other[1] -= (se + give * 0.18) * notDrift;
 
   for (const fk of FOOT_KEYS) {
     const f = S[fk];
@@ -745,12 +746,19 @@ export class ReferenceRiderPuppet {
       if (src.isBone) {
         const clean = src.name.replace(/^mixamorig:?/i, '');
         byCleanName.set(clean, dst);
+        // Hierarchical follow-through smoothing rates: grounded legs crisp, torso weighty, arms/head silky!
+        let smoothRate = 11.5;
+        if (/^(Hips|(Left|Right)(UpLeg|Leg|Foot|Toe))/i.test(clean)) smoothRate = 15.0;
+        else if (/^(Spine|LeftShoulder|RightShoulder)/i.test(clean)) smoothRate = 9.5;
+        else if (/^((Left|Right)(Arm|ForeArm|Hand)|Neck|Head)$/i.test(clean)) smoothRate = 8.8;
+        else if (/Hand(Thumb|Index|Middle|Ring|Pinky)/i.test(clean)) smoothRate = 40.0;
         bonePairs.push({
           puppetBone: dst,
           renderBone: src,
           restQuat: src.quaternion.clone(),
           restPos: src.position.clone(),
           isHips: /^hips$/i.test(clean),
+          smoothRate,
         });
       }
       for (const ch of src.children) {
@@ -1025,8 +1033,8 @@ export class ReferenceRiderPuppet {
     const S = computeRiderPose(inputs, this, this.poseBuf);
     this.pose(S);
     const useSmooth = this.hasSmoothed && dt > 0 && dt < 0.12;
-    const alpha = useSmooth ? (1 - Math.exp(-24 * dt)) : 1;
     for (const p of this.bonePairs) {
+      const alpha = useSmooth ? (1 - Math.exp(-(p.smoothRate || 11.0) * dt)) : 1;
       if (alpha >= 0.999) {
         p.renderBone.quaternion.copy(p.puppetBone.quaternion);
         if (p.isHips) p.renderBone.position.copy(p.puppetBone.position);

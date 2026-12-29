@@ -990,11 +990,11 @@ function applyUpperConvexHull(arr, count) {
  * - Worm armor cylinder clearance + upper convex hull so ropes stretch taut over curved scales without ever clipping
  * - Subtle living wind flutter on free spans + distance-adaptive thickness so ropes stay crisp at any camera angle
  */
-function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSegs = 6) {
+function createPhysicalWrappedRope(baseRadius = 0.030, nodeCount = 44, radialSegs = 6) {
   const ropeMat = new THREE.MeshStandardMaterial({
-    color: 0x3f2c1c,
-    roughness: 0.90,
-    metalness: 0.06,
+    color: 0x1e130a,
+    roughness: 0.96,
+    metalness: 0.0,
   });
   const segs = nodeCount - 1;
   const vertCount = nodeCount * radialSegs;
@@ -1035,22 +1035,16 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
   const pUp = new THREE.Vector3();
   const baseRight = new THREE.Vector3();
   const refUp = new THREE.Vector3(0, 1, 0);
-  const wCenter = new THREE.Vector3();
-  const wUp = new THREE.Vector3();
-  const wFwd = new THREE.Vector3();
-  const wSide = new THREE.Vector3();
-  const tmpV = new THREE.Vector3();
-  const tmpCyl = new THREE.Vector3();
   const tmpAxis = new THREE.Vector3();
 
   function updateRope(
     pinWorld,
     handWorld,
     {
-      sagDepth = 0.14,
+      sagDepth = 0.085,
       time = 0,
       speedNorm = 0.6,
-      tension = 0.5,
+      tension = 0.65,
       sideSign = 1,
       bank = 0,
       wound = null,
@@ -1059,11 +1053,10 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
       cameraPos = null,
     } = {}
   ) {
-    // 1) Exact 1-to-1 xZ() base / waist-wrap polyline (44 nodes)
+    // 1) Exact 1-to-1 xZ() base / waist-wrap polyline (44 nodes: [0..43], armor seam -> closed fist palm center)
     const straightCount = buildWrappedRopePlaces(places, pinWorld, handWorld, wound, standMatrix);
 
-    // 2) Living dynamic rope physics: taut high-tension hum when pulling/surging,
-    //    real catenary sag + traveling wind-whip wave + lateral turn bow on relaxed/cruising side!
+    // 2) Living physical cable catenary sag + subtle wind-wave (taut under load, gentle weighty curve at cruise!)
     if (straightCount > 2) {
       pTan.subVectors(places[straightCount - 1], pinWorld);
       if (pTan.lengthSq() < 1e-6) pTan.set(0, 0, -1);
@@ -1072,33 +1065,32 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
       if (baseRight.lengthSq() < 1e-4) baseRight.set(1, 0, 0);
       else baseRight.normalize();
 
-      const slack = Math.max(0.06, 1.0 - tension * 0.88);
+      const slack = Math.max(0.06, 1.0 - tension * 0.86);
       const phase = sideSign * 1.9;
       for (let i = 1; i < straightCount - 1; i++) {
         const t = i / (straightCount - 1);
         const env = 4.0 * t * (1.0 - t);
-        // Smooth, natural low-frequency braided-cable sway (ZERO zig-zag kink!)
-        const w1 = Math.sin(t * 4.2 - time * (8.5 + speedNorm * 5.5) + phase);
-        const w2 = Math.sin(t * 7.8 - time * (13.0 + speedNorm * 7.5) - phase * 0.6);
-        const whipAmp = (0.026 + speedNorm * 0.048) * slack * env;
-        const latBow = (w1 * 0.72 + w2 * 0.28) * whipAmp + (-bank * 0.16) * slack * env;
-        const vertWhip = (w1 * 0.55 - w2 * 0.45) * whipAmp * 0.55;
+        const w1 = Math.sin(t * 3.6 - time * (6.2 + speedNorm * 4.2) + phase);
+        const w2 = Math.sin(t * 6.8 - time * (9.8 + speedNorm * 5.5) - phase * 0.6);
+        const whipAmp = (0.014 + speedNorm * 0.028) * slack * env;
+        const latBow = (w1 * 0.75 + w2 * 0.25) * whipAmp + (-bank * 0.11) * slack * env;
+        const vertWhip = (w1 * 0.55 - w2 * 0.45) * whipAmp * 0.40;
         places[i].addScaledVector(baseRight, latBow);
-        places[i].y += -env * sagDepth * 0.72 + vertWhip;
+        places[i].y += -env * sagDepth + vertWhip;
       }
     }
 
-    // 3) Multi-segment CURVED worm-spine armor clearance + Upper Convex Hull tautness (De + eQ):
-    //    Tests EVERY node against the actual curved 4-segment spine polyline [seg0..seg3] + dorsal ridge crest
-    //    so ropes NEVER clip through worm armor plates even in tight 180° Drift U-turns or wind-whip sag!
+    // 3) EXACT per-node tapered worm-spine armor clearance + Upper Convex Hull (ZERO 90-deg coat-hanger kink!):
+    //    Evaluates exact local wormSurfaceR/wormClearR at each node's actual arc-length sLocal along the tapered head!
     if (armorClear && straightCount > 2) {
-      const { spinePts, armorTopR, armorSideR } = armorClear;
+      const { spinePts, baseRadius: wR, sPin, sRide } = armorClear;
       const segCount = (spinePts ? spinePts.length : 0) - 1;
       let anyHit = false;
       for (let i = 0; i < straightCount; i++) {
         const pt = places[i];
         let bestDistSq = Infinity;
         let bestCx = pt.x, bestCy = pt.y, bestCz = pt.z;
+        let bestU = 0;
         for (let s = 0; s < segCount; s++) {
           const a = spinePts[s];
           const b = spinePts[s + 1];
@@ -1113,6 +1105,7 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
           if (d2 < bestDistSq) {
             bestDistSq = d2;
             bestCx = cx; bestCy = cy; bestCz = cz;
+            bestU = (s + u) / segCount;
           }
         }
         radDirs[i].set(pt.x - bestCx, pt.y - bestCy, pt.z - bestCz);
@@ -1120,13 +1113,12 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
         if (dist > 1e-5) radDirs[i].multiplyScalar(1.0 / dist);
         else radDirs[i].set(0, 1, 0);
 
-        // Elliptical armor profile with smooth clearance above dorsal ridge (zero L-bend at pin & zero clipping!)
-        const upDot = Math.max(0, radDirs[i].y);
-        const sideDot = Math.sqrt(Math.max(0, 1 - upDot * upDot));
-        const localR = Math.hypot(armorSideR * sideDot, armorTopR * upDot) + 0.06;
-        const tSpan = i / (straightCount - 1);
-        const pinBlend = tSpan < 0.22 ? (tSpan / 0.22) * (tSpan / 0.22) * (3 - 2 * (tSpan / 0.22)) : 1.0;
-        const need = (localR - dist) * pinBlend;
+        // Exact tapered worm radius at this exact spine position sLocal & polar angle from dorsal up!
+        const sLocal = sPin + (sRide - sPin) * bestU;
+        const polarAng = Math.acos(Math.max(-1, Math.min(1, radDirs[i].y)));
+        const localR = wormClearR(wR, sLocal, polarAng) + 0.03;
+        const pinEase = i < 5 ? i / 5 : 1.0;
+        const need = (localR - dist) * pinEase;
         pushDepths[i] = need > 0 ? need : 0;
         if (need > 0 && i > 0 && i < straightCount - 1) anyHit = true;
       }
@@ -1152,7 +1144,7 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
       if (pTan.lengthSq() < 1e-8) pTan.set(0, 0, -1);
       else pTan.normalize();
 
-      // Parallel transport normal frame along the 44 nodes (zero twist-pinch even around 360° waist wrap!)
+      // Parallel transport normal frame along all nodes (zero twist-pinch even around 360° waist wrap!)
       pRight.addScaledVector(pTan, -pRight.dot(pTan));
       if (pRight.lengthSq() < 1e-6) {
         pRight.set(Math.abs(pTan.y) < 0.9 ? 0 : 1, Math.abs(pTan.y) < 0.9 ? 1 : 0, 0);
@@ -1164,7 +1156,7 @@ function createPhysicalWrappedRope(baseRadius = 0.026, nodeCount = 44, radialSeg
       let rad = baseRadius;
       if (cameraPos) {
         const camD = pt.distanceTo(cameraPos);
-        rad = Math.min(0.068, Math.max(baseRadius, camD * 0.00145));
+        rad = Math.min(0.068, Math.max(baseRadius, camD * 0.00165));
       }
 
       for (let j = 0; j < radialSegs; j++) {
@@ -1271,14 +1263,15 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   const headAnchorRightObj = new THREE.Object3D();
   headGroup.add(headAnchorRightObj);
 
-  const hookGeo = new THREE.TorusGeometry(0.10, 0.03, 6, 10);
-  const hookMat = new THREE.MeshStandardMaterial({ color: 0x4b3b2a, roughness: 0.78, metalness: 0.35 });
+  // Forged desert maker-hook iron pins wedged directly into the worm's forward armor seam!
+  const hookGeo = new THREE.TorusGeometry(0.14, 0.042, 6, 12);
+  const hookMat = new THREE.MeshStandardMaterial({ color: 0x3b2c1e, roughness: 0.55, metalness: 0.65 });
   const leftHook = new THREE.Mesh(hookGeo, hookMat);
-  leftHook.rotation.y = Math.PI / 2;
   const rightHook = new THREE.Mesh(hookGeo, hookMat);
-  rightHook.rotation.y = Math.PI / 2;
-  headGroup.add(leftHook);
-  headGroup.add(rightHook);
+  leftHook.frustumCulled = false;
+  rightHook.frustumCulled = false;
+  scene.add(leftHook);
+  scene.add(rightHook);
 
   function applyScaleFromLength(len) {
     baseRadius = computeWormRadius(len);
@@ -1837,9 +1830,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
   scene.add(riderRoot);
 
-  // World-space physical 44-node 6-sided wrapped ropes (convex-hull armor clearance + 360° waist wrap!)
-  const leftRope = createPhysicalWrappedRope(0.025, 44, 6);
-  const rightRope = createPhysicalWrappedRope(0.025, 44, 6);
+  // World-space physical 44-node 6-sided matte dark cables (exact tapered-head clearance + 360° waist wrap!)
+  const leftRope = createPhysicalWrappedRope(0.030, 44, 6);
+  const rightRope = createPhysicalWrappedRope(0.030, 44, 6);
   scene.add(leftRope.mesh);
   scene.add(rightRope.mesh);
 
@@ -1872,9 +1865,15 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
   const ropeArmorClear = {
     spinePts: [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()],
-    armorTopR: 3.6,
-    armorSideR: 3.2,
+    baseRadius: 3.4,
+    sPin: 3.0,
+    sRide: 7.8,
   };
+  const tmpRiderTargetQuat = new THREE.Quaternion();
+  const tmpHandTailDir = new THREE.Vector3();
+  const tmpFingerA = new THREE.Vector3();
+  const tmpFingerB = new THREE.Vector3();
+  let hasRiderQuatInit = false;
   let lastCameraPos = null;
 
   const wake = createSandWake(86);
@@ -2174,15 +2173,18 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     if (!state.riderWorldPos) state.riderWorldPos = new THREE.Vector3();
     state.riderWorldPos.copy(riderRoot.position);
 
-    // Hide rider & ropes cleanly whenever the worm is buried underground so the rider NEVER pokes through the sand!
+    // Hide rider, hooks & ropes cleanly whenever the worm is buried underground so nothing pokes through the sand!
     const riderVisible = state.diveDepth < 2.8;
     riderRoot.visible = riderVisible;
     leftRope.mesh.visible = riderVisible;
     rightRope.mesh.visible = riderVisible;
-    leftHandHook.visible = riderVisible;
-    rightHandHook.visible = riderVisible;
+    leftHook.visible = riderVisible;
+    rightHook.visible = riderVisible;
+    leftHandHook.visible = false;
+    rightHandHook.visible = false;
 
     if (!riderVisible) {
+      hasRiderQuatInit = false;
       for (let i = 0; i < touchPts.length; i++) touchPts[i].y = -1e4;
       return;
     }
@@ -2191,7 +2193,13 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       riderBasisX.crossVectors(riderSpineFwd, riderFlankN).normalize();
       riderBasisZ.copy(riderSpineFwd).negate();
       riderBasisMat.makeBasis(riderBasisX, riderFlankN, riderBasisZ);
-      riderRoot.quaternion.setFromRotationMatrix(riderBasisMat);
+      tmpRiderTargetQuat.setFromRotationMatrix(riderBasisMat);
+      if (hasRiderQuatInit && dt > 0 && dt < 0.12) {
+        riderRoot.quaternion.slerp(tmpRiderTargetQuat, 1 - Math.exp(-12.5 * dt));
+      } else {
+        riderRoot.quaternion.copy(tmpRiderTargetQuat);
+        hasRiderQuatInit = true;
+      }
 
       // Proportional heroic rider scaling as the worm grows from 100m to 500m+
       const liveRiderWorldScale = riderPuppetWorldScale * Math.pow(Math.max(1.0, baseRadius / 3.55), 0.36);
@@ -2200,7 +2208,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       riderModelPivot.scale.setScalar(liveRiderWorldScale);
       riderRoot.updateMatrixWorld(true);
 
-      // Exact 1-to-1 reference E$ & CJ(R) grappling pins right behind the 5 mouth brow petals (sPin = 0.7524 * R)!
+      // Exact forward armor-seam grappling hooks (sPin ~ 0.94*R, ~30 deg off crest so hooks & draped cables read cleanly!)
       const pinCfg = wormPinConfig(baseRadius);
       const sPin = pinCfg.sPin;
       sampleWormSpine(sPin, pinSpinePos);
@@ -2225,13 +2233,18 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         .copy(pinSpinePos)
         .addScaledVector(pinSpineU, Math.cos(pinAng) * pinR)
         .addScaledVector(pinSpineR, Math.sin(pinAng) * pinR);
+
+      // Tuck ropes cleanly into the dark brow armor seam (no floating torus rings!)
       leftHook.visible = false;
       rightHook.visible = false;
 
-      // Exact 5-point curved spine clearance from brow pin (sPin) to rider saddle (sRide)
+      // Exact 5-point curved spine clearance from armor hook (sPin) to rider saddle (sRide)
       for (let k = 0; k < 5; k++) {
         sampleWormSpine(sPin + ((sRide - sPin) * k) / 4, ropeArmorClear.spinePts[k]);
       }
+      ropeArmorClear.baseRadius = baseRadius;
+      ropeArmorClear.sPin = sPin;
+      ropeArmorClear.sRide = sRide;
 
       // Transform armor pin world positions into 1.80m puppet space (lines[0]=Left, lines[1]=Right)
       tmpInvMountMat.copy(riderModelPivot.matrixWorld).invert();
@@ -2270,23 +2283,16 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       touchPts[2].x = tmpPinLeftW.x; touchPts[2].y = tmpPinLeftW.y; touchPts[2].z = tmpPinLeftW.z; touchPts[2].r = 0.72;
       touchPts[3].x = tmpPinRightW.x; touchPts[3].y = tmpPinRightW.y; touchPts[3].z = tmpPinRightW.z; touchPts[3].r = 0.72;
 
-      // Taut, weighty dark cables from rider hands to mouth brow hooks (1-to-1 reference tension!)
+      // Real taut braided cable physics: subtle natural drape at cruise, snapping razor-taut under Surge/Drift/Turn!
       const speedNorm = Math.min(1.4, state.speed / 38.0);
       const pullDir = flankAmt * 0.95 + riderSpring.tug * 0.60;
-      const baseSag = Math.max(0.015, 0.055 - state.surgeFactor * 0.035 - Math.abs(flankAmt) * 0.03 - (state.isAirborne ? 0.02 : 0));
-      const leftSag = Math.max(0.008, baseSag - Math.max(0, pullDir) * 0.035 + Math.max(0, -pullDir) * 0.025);
-      const rightSag = Math.max(0.008, baseSag - Math.max(0, -pullDir) * 0.035 + Math.max(0, pullDir) * 0.025);
-      const leftTension = Math.max(0.55, Math.min(1.0, 0.72 + state.surgeFactor * 0.24 + Math.max(0, pullDir) * 0.26));
-      const rightTension = Math.max(0.55, Math.min(1.0, 0.72 + state.surgeFactor * 0.24 + Math.max(0, -pullDir) * 0.26));
+      const baseSag = Math.max(0.018, 0.085 - state.surgeFactor * 0.060 - Math.abs(flankAmt) * 0.055 - (state.isAirborne ? 0.03 : 0));
+      const leftSag = Math.max(0.012, baseSag - Math.max(0, pullDir) * 0.050 + Math.max(0, -pullDir) * 0.040);
+      const rightSag = Math.max(0.012, baseSag - Math.max(0, -pullDir) * 0.050 + Math.max(0, pullDir) * 0.040);
+      const leftTension = Math.max(0.55, Math.min(1.0, 0.72 + state.surgeFactor * 0.25 + Math.max(0, pullDir) * 0.26));
+      const rightTension = Math.max(0.55, Math.min(1.0, 0.72 + state.surgeFactor * 0.25 + Math.max(0, -pullDir) * 0.26));
 
-      const midS = 0.5 * (sPin + sRide);
-      ropeArmorClear.armorTopR = wormClearR(baseRadius, midS, 0.0) + 0.06;
-      ropeArmorClear.armorSideR = wormSurfaceR(baseRadius, midS) + 0.05;
-
-      // Weld each rope DIRECTLY into the center of each curled closed fist (palm midpoint between Middle1 & Middle2 -> ZERO gap!)
-      leftHandHook.visible = false;
-      rightHandHook.visible = false;
-
+      // Weld each rope directly into the exact center of each curled closed fist (palm midpoint -> ZERO gap!)
       if (riderBones.LeftHandMiddle1) {
         riderBones.LeftHandMiddle1.getWorldPosition(tmpHandW);
         if (riderBones.LeftHandMiddle2) {
@@ -2409,6 +2415,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     state.driftPower = 0;
     state.lean = 0;
     state.heightRel = 0;
+    hasRiderQuatInit = false;
     riderSpring.at = 0;
     riderSpring.speed = 0;
     riderSpring.held = 0;
@@ -2448,10 +2455,12 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     onDeathCrystalCb = onCrystalDrop;
     deathWaveCursor = 0;
     deathCrystalStride = Math.max(1, Math.floor(state.segmentCount / 26));
-    // Hide rider, ropes & dark inner core immediately so glowing molten-cracking plates crumble cleanly!
+    // Hide rider, hooks, ropes & dark inner core immediately so glowing molten-cracking plates crumble cleanly!
     riderRoot.visible = false;
     leftRope.mesh.visible = false;
     rightRope.mesh.visible = false;
+    leftHook.visible = false;
+    rightHook.visible = false;
     leftHandHook.visible = false;
     rightHandHook.visible = false;
     coreTube.mesh.visible = false;
