@@ -145,12 +145,14 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
 
   const defSkin = PLAYER_SKINS[0];
   const dissolveUniform = { value: 0.0 };
+  const sandClingUniform = { value: 0.0 };
   const skinFlankUniform = { value: new THREE.Color(defSkin.flank) };
   const skinRidgeUniform = { value: new THREE.Color(defSkin.ridge) };
   const skinBevelUniform = { value: new THREE.Color(defSkin.bevel) };
   const skinGlowUniform = { value: new THREE.Vector3(...defSkin.glow) };
 
   mat.userData.uDissolve = dissolveUniform;
+  mat.userData.uSandCling = sandClingUniform;
   mat.userData.uSkinFlank = skinFlankUniform;
   mat.userData.uSkinRidge = skinRidgeUniform;
   mat.userData.uSkinBevel = skinBevelUniform;
@@ -161,6 +163,7 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
     shader.uniforms.uIsHead = { value: isHead ? 1.0 : 0.0 };
     shader.uniforms.uIsPlayer = { value: isPlayer ? 1.0 : 0.0 };
     shader.uniforms.uDissolve = dissolveUniform;
+    shader.uniforms.uSandCling = sandClingUniform;
     shader.uniforms.uSkinFlank = skinFlankUniform;
     shader.uniforms.uSkinRidge = skinRidgeUniform;
     shader.uniforms.uSkinBevel = skinBevelUniform;
@@ -207,6 +210,7 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         uniform sampler2D uSandstoneTex;
         uniform float uIsHead;
         uniform float uIsPlayer;
+        uniform float uSandCling;
         uniform vec3 uSkinFlank;
         uniform vec3 uSkinRidge;
         uniform vec3 uSkinBevel;
@@ -259,6 +263,15 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         float shelfDust = smoothstep(0.32, 0.85, wn.y) * (1.0 - edgeBevel * 0.75) * smoothstep(0.02, 0.12, origLum);
         float dustNoise = smoothstep(0.30, 0.76, sTop.b * 0.65 + sGrain.r * 0.35);
         hide = mix(hide, sandDust, shelfDust * dustNoise * mix(0.36, 0.20, uIsPlayer));
+
+        // Dynamic desert sand coating clinging to dorsal plates after emerging from underground Dive (blows off in patches over 2-3s!)
+        if (uIsPlayer > 0.5 && uSandCling > 0.005) {
+          float topCatch = smoothstep(0.18, 0.78, wn.y);
+          float patchNoise = sTop.b * 0.52 + sBroad.r * 0.30 + sGrain.r * 0.18;
+          float clingMask = topCatch * smoothstep(1.0 - uSandCling * 1.18, 1.0 - uSandCling * 0.42 + 0.14, patchNoise);
+          vec3 freshSand = vec3(0.76, 0.55, 0.33) * (0.86 + 0.28 * sGrain.r);
+          hide = mix(hide, freshSand, clamp(clingMask * 0.90, 0.0, 0.90));
+        }
 
         // Restrained, thin warm-amber glint ONLY inside deep inter-segment joints (NO fat neon dorsal stripe!)
         float playerSeamGlint = 0.0;
@@ -319,7 +332,7 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         `
       );
   };
-  mat.customProgramCacheKey = () => `worm-sandstone-${isPlayer ? 'player' : 'bot'}-${isHead ? 'head' : 'body'}-v8`;
+  mat.customProgramCacheKey = () => `worm-sandstone-${isPlayer ? 'player' : 'bot'}-${isHead ? 'head' : 'body'}-v9`;
   mat.needsUpdate = true;
   return mat;
 }

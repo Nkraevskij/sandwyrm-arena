@@ -80,7 +80,17 @@ const CinematicGradeShader = {
     }
 
     void main() {
-      vec2 center = vUv - 0.5;
+      // Subtle rising desert heat-mirage shimmer localized strictly to the distant horizon band (0 extra draw calls!)
+      float heatBand = smoothstep(0.48, 0.68, vUv.y) * smoothstep(0.92, 0.72, vUv.y) * (1.0 - uSurgeFactor * 0.65);
+      vec2 baseUv = vUv;
+      if (heatBand > 0.005) {
+        float hw1 = sin(vUv.y * 128.0 - uTime * 5.2 + vUv.x * 26.0);
+        float hw2 = cos(vUv.y * 212.0 - uTime * 7.6 - vUv.x * 40.0);
+        baseUv.x += (hw1 * 0.65 + hw2 * 0.35) * 0.00085 * heatBand;
+        baseUv.y += (hw2 * 0.55 - hw1 * 0.45) * 0.00042 * heatBand;
+      }
+
+      vec2 center = baseUv - 0.5;
       float r2 = dot(center * vec2(1.45, 1.0), center * vec2(1.45, 1.0));
       float smearK = uSurgeFactor * r2 * 0.088;
       float split = 0.0014 * (1.0 + uSurgeFactor * 1.4);
@@ -90,13 +100,13 @@ const CinematicGradeShader = {
         for (int i = 0; i < 5; i++) {
           float f = float(i) / 4.0;
           float off = f * smearK;
-          sum.r += texture2D(tDiffuse, vUv - center * (off - split)).r;
-          sum.g += texture2D(tDiffuse, vUv - center * off).g;
-          sum.b += texture2D(tDiffuse, vUv - center * (off + split)).b;
+          sum.r += texture2D(tDiffuse, baseUv - center * (off - split)).r;
+          sum.g += texture2D(tDiffuse, baseUv - center * off).g;
+          sum.b += texture2D(tDiffuse, baseUv - center * (off + split)).b;
         }
         col = max(sum * 0.20, vec3(0.0));
       } else {
-        col = max(texture2D(tDiffuse, vUv).rgb, vec3(0.0));
+        col = max(texture2D(tDiffuse, baseUv).rgb, vec3(0.0));
       }
 
       // Subtle out-of-focus sand grit specks on the lens during Drift / Dive / Breach
@@ -287,6 +297,7 @@ async function init() {
       }
     }
 
+    crystals.cancelAllPulls();
     sandwyrm.reset(spawnX, spawnZ, 0.16, 100);
     chaseCamera.reset({
       position: sandwyrm.state.position,
@@ -324,6 +335,7 @@ async function init() {
     deathOrbitHeight = 22;
 
     // 1) Head-to-tail molten golden-crack disintegration wave erupting into sand dust & glowing crystal line!
+    crystals.cancelAllPulls();
     const dropEst = Math.min(28, Math.max(12, Math.floor(finalLen / 6)));
     const valEach = Math.max(2.5, (finalLen * 0.6) / dropEst);
     sandwyrm.startDeathDissolve((cx, cz) => crystals.spawnDropped(cx, cz, valEach));
@@ -606,8 +618,13 @@ async function init() {
       if (stormFatal || sandwyrm.state.length <= 40) {
         handlePlayerDeath(stormFatal ? 'Consumed by the Sandstorm' : 'Exhausted outside the arena');
       } else {
-        // Player collects crystals with generous head pickup radius + floating "+1" / "+N" popup!
-        const picked = crystals.collectNear(sandwyrm.state.x, sandwyrm.state.z, sandwyrm.state.radius + 7.5);
+        // Magnetic crystal pull: crystals within ~10-14m lift off the sand and arc right into the worm's jaws!
+        const mh = sandwyrm.state.heading;
+        const mr = sandwyrm.state.radius;
+        const mouthX = sandwyrm.state.x + Math.sin(mh) * (mr * 0.72);
+        const mouthY = sandwyrm.state.y + 0.55;
+        const mouthZ = sandwyrm.state.z - Math.cos(mh) * (mr * 0.72);
+        const picked = crystals.attractAndCollectPlayer(mouthX, mouthY, mouthZ, mr + 12.5, dt, elapsed);
         if (picked.gained > 0) {
           sandwyrm.addLength(picked.gained);
           sound.playPickup();

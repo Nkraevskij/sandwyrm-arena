@@ -1548,6 +1548,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     sink: 0,
     belowSand: false,
     diveDepth: 0,
+    sandCling: 0,
     diveEnergy: 1.0,
     diveLocked: false,
     diveLatch: false,
@@ -1940,6 +1941,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     state.sink = 0;
     state.belowSand = false;
     state.diveDepth = 0;
+    state.sandCling = 0;
+    if (headMaterial?.userData?.uSandCling) headMaterial.userData.uSandCling.value = 0.0;
+    if (segmentMaterial?.userData?.uSandCling) segmentMaterial.userData.uSandCling.value = 0.0;
     state.diveEnergy = 1.0;
     state.diveLocked = false;
     state.diveLatch = false;
@@ -2536,9 +2540,29 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       if (options.onImpact) options.onImpact(1.35);
     }
 
+    // Track clinging sand layer on dorsal armor after underground Dive (sheds over ~2.6s in the desert wind!)
+    if (state.diveDepth > 2.2) {
+      state.sandCling = Math.min(1.0, state.sandCling + dt * 2.5);
+    } else if (state.sandCling > 0) {
+      const shedRate = 0.34 + state.surgeFactor * 0.26 + state.driftFactor * 0.22;
+      state.sandCling = Math.max(0.0, state.sandCling - dt * shedRate);
+    }
+    if (headMaterial?.userData?.uSandCling) headMaterial.userData.uSandCling.value = state.sandCling;
+    if (segmentMaterial?.userData?.uSandCling) segmentMaterial.userData.uSandCling.value = state.sandCling;
+
     updateVisuals(time, steer, dt);
     const activeBodyLen = state.segmentCount * segSpacing + 28;
     if (sandParticles) {
+      if (state.sandCling > 0.04 && state.diveDepth < 1.8) {
+        sandParticles.emitSandShedding(dt, {
+          heading: state.heading,
+          speed: state.speed,
+          radius: baseRadius,
+          sandCling: state.sandCling,
+          sampleTrail,
+          activeBodyLen,
+        });
+      }
       if (options.cameraPos) {
         sandParticles.emitWorm(0, dt, time, options.cameraPos, {
           x: state.x,

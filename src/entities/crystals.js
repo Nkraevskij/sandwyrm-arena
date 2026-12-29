@@ -93,6 +93,12 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
   // Slot arrays
   const active = new Uint8Array(MAX_CRYSTALS);
   const isDropped = new Uint8Array(MAX_CRYSTALS);
+  const pulling = new Uint8Array(MAX_CRYSTALS);
+  const pullT = new Float32Array(MAX_CRYSTALS);
+  const pullStartX = new Float32Array(MAX_CRYSTALS);
+  const pullStartY = new Float32Array(MAX_CRYSTALS);
+  const pullStartZ = new Float32Array(MAX_CRYSTALS);
+  const pullArcH = new Float32Array(MAX_CRYSTALS);
   const posX = new Float32Array(MAX_CRYSTALS);
   const posY = new Float32Array(MAX_CRYSTALS);
   const posZ = new Float32Array(MAX_CRYSTALS);
@@ -153,6 +159,8 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
   function writeSlot(i, x, z, value, dropped) {
     active[i] = 1;
     isDropped[i] = dropped ? 1 : 0;
+    pulling[i] = 0;
+    pullT[i] = 0;
     posX[i] = x;
     posZ[i] = z;
     posY[i] = getTerrainHeight(x, z) + (dropped ? 1.55 : 1.05);
@@ -195,6 +203,8 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     ambientCount = 0;
     for (let i = 0; i < MAX_CRYSTALS; i++) {
       active[i] = 0;
+      pulling[i] = 0;
+      pullT[i] = 0;
       mesh.setMatrixAt(i, ZERO_MAT);
       glowMesh.setMatrixAt(i, ZERO_MAT);
     }
@@ -259,6 +269,98 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     }
   }
 
+  /**
+   * Smoothly pulls crystals within pullRadius off the sand in a sweeping magnetic arc right into the player's jaws!
+   * Awards length & returns pickup coordinates the moment each arcing crystal enters the mouth.
+   */
+  function attractAndCollectPlayer(mouthX, mouthY, mouthZ, pullRadius, dt, time = 0) {
+    const r2 = pullRadius * pullRadius;
+    let gained = 0;
+    let count = 0;
+    let lastX = mouthX;
+    let lastY = mouthY;
+    let lastZ = mouthZ;
+    let glowDirty = false;
+    let matDirty = false;
+
+    for (let i = 0; i < MAX_CRYSTALS; i++) {
+      if (!active[i]) continue;
+
+      if (!pulling[i]) {
+        const dx = posX[i] - mouthX;
+        const dz = posZ[i] - mouthZ;
+        if (dx * dx + dz * dz <= r2) {
+          pulling[i] = 1;
+          pullT[i] = 0;
+          pullStartX[i] = posX[i];
+          pullStartY[i] = posY[i] + Math.sin(time * 2.4 + phase[i]) * 0.48;
+          pullStartZ[i] = posZ[i];
+          pullArcH[i] = 2.4 + (i % 5) * 0.42;
+          glowMesh.setMatrixAt(i, ZERO_MAT);
+          glowDirty = true;
+        }
+      }
+
+      if (pulling[i]) {
+        pullT[i] += dt / 0.20;
+        const t = pullT[i];
+        if (t >= 1.0) {
+          gained += valueArr[i];
+          count++;
+          lastX = mouthX;
+          lastY = mouthY;
+          lastZ = mouthZ;
+          active[i] = 0;
+          pulling[i] = 0;
+          pullT[i] = 0;
+          mesh.setMatrixAt(i, ZERO_MAT);
+          matDirty = true;
+          if (!isDropped[i]) {
+            ambientCount = Math.max(0, ambientCount - 1);
+          }
+        } else {
+          const u = t * t * (3.0 - 2.0 * t);
+          const arcLift = Math.sin(t * Math.PI) * pullArcH[i];
+          const cx = pullStartX[i] + (mouthX - pullStartX[i]) * u;
+          const cy = pullStartY[i] + (mouthY - pullStartY[i]) * u + arcLift;
+          const cz = pullStartZ[i] + (mouthZ - pullStartZ[i]) * u;
+          const s = baseScale[i] * (1.0 + Math.sin(t * Math.PI) * 0.28) * (1.0 - t * t * 0.72);
+          const p = phase[i];
+          dummy.position.set(cx, cy, cz);
+          dummy.rotation.set(t * 4.5 + p, time * spinSpeed[i] * 3.8 + t * 8.0 + p, t * 3.2);
+          dummy.scale.set(s, s, s);
+          dummy.updateMatrix();
+          mesh.setMatrixAt(i, dummy.matrix);
+          matDirty = true;
+        }
+      }
+    }
+
+    if (glowDirty) glowMesh.instanceMatrix.needsUpdate = true;
+    if (matDirty) mesh.instanceMatrix.needsUpdate = true;
+    return { gained, count, x: lastX, y: lastY, z: lastZ };
+  }
+
+  function cancelAllPulls() {
+    let glowDirty = false;
+    for (let i = 0; i < MAX_CRYSTALS; i++) {
+      if (active[i] && pulling[i]) {
+        pulling[i] = 0;
+        pullT[i] = 0;
+        const gs = baseScale[i] * (isDropped[i] ? 7.8 : 5.8);
+        slopeNorm.set(normX[i], normY[i], normZ[i]);
+        slopeQuat.set(quatX[i], quatY[i], quatZ[i], quatW[i]);
+        dummy.position.set(posX[i] + slopeNorm.x * 0.22, posY[i] - 0.85 + slopeNorm.y * 0.22, posZ[i] + slopeNorm.z * 0.22);
+        dummy.quaternion.copy(slopeQuat);
+        dummy.scale.set(gs, 1, gs);
+        dummy.updateMatrix();
+        glowMesh.setMatrixAt(i, dummy.matrix);
+        glowDirty = true;
+      }
+    }
+    if (glowDirty) glowMesh.instanceMatrix.needsUpdate = true;
+  }
+
   function collectNear(x, z, radius) {
     const r2 = radius * radius;
     let gained = 0;
@@ -267,7 +369,7 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     let lastY = 0;
     let lastZ = z;
     for (let i = 0; i < MAX_CRYSTALS; i++) {
-      if (!active[i]) continue;
+      if (!active[i] || pulling[i]) continue;
       const dx = posX[i] - x;
       const dz = posZ[i] - z;
       if (dx * dx + dz * dz <= r2) {
@@ -299,7 +401,7 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     const fx = heading !== null ? Math.sin(heading) : 0;
     const fz = heading !== null ? -Math.cos(heading) : 0;
     for (let i = 0; i < MAX_CRYSTALS; i++) {
-      if (!active[i]) continue;
+      if (!active[i] || pulling[i]) continue;
       const dx = posX[i] - x;
       const dz = posZ[i] - z;
       const d2 = dx * dx + dz * dz;
@@ -351,7 +453,7 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     let glowDirty = false;
 
     for (let i = 0; i < MAX_CRYSTALS; i++) {
-      if (!active[i]) continue;
+      if (!active[i] || pulling[i]) continue;
       if (isDropped[i]) {
         lifeLeft[i] -= dt;
         if (lifeLeft[i] <= 0) {
@@ -389,6 +491,8 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     mesh,
     spawnDropped,
     spawnBurstAlongTrail,
+    attractAndCollectPlayer,
+    cancelAllPulls,
     collectNear,
     findNearestForBot,
     seedAmbient,

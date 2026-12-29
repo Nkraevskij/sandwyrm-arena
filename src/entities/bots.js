@@ -67,8 +67,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   botHeadGeo.setAttribute('aDissolve', botHeadDissolveAttr);
 
   const headInstanced = new THREE.InstancedMesh(botHeadGeo, headLodMaterial, BOT_COUNT);
-  // Player head/rider/core cast crisp shadows; skipping 11 distant bot head shadow passes saves ~53K shadow tris/frame!
-  headInstanced.castShadow = false;
+  // Real directional sun shadows for nearby bot heads (only heads inside the 115m shadow frustum rasterize!)
+  headInstanced.castShadow = true;
   headInstanced.receiveShadow = true;
   headInstanced.frustumCulled = false;
   headInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -108,6 +108,22 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   botCoreInstanced.frustumCulled = false;
   botCoreInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
   scene.add(botCoreInstanced);
+
+  // Ultra-lightweight shadow-only capsule proxy (24 tris/seg, closest 3 bots within 155m!)
+  // Casts real soft directional sun shadows onto the dunes so giant rivals feel massive & grounded (~0.15ms GPU!)
+  const MAX_SHADOW_SEGS = 144;
+  const botShadowGeo = new THREE.CylinderGeometry(0.49, 0.49, 0.44, 6);
+  botShadowGeo.rotateX(Math.PI / 2);
+  const botShadowMat = new THREE.MeshBasicMaterial({
+    colorWrite: false,
+    depthWrite: false,
+  });
+  const botShadowInstanced = new THREE.InstancedMesh(botShadowGeo, botShadowMat, MAX_SHADOW_SEGS);
+  botShadowInstanced.castShadow = true;
+  botShadowInstanced.receiveShadow = false;
+  botShadowInstanced.frustumCulled = false;
+  botShadowInstanced.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  scene.add(botShadowInstanced);
 
   const ZERO_MAT = new THREE.Matrix4().makeScale(0, 0, 0);
 
@@ -1202,6 +1218,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     renderOrder.sort((a, b) => a.camDist - b.camDist);
 
     let segCursor = 0;
+    let shadowCursor = 0;
+    let shadowBotsUsed = 0;
     let riderCursor = 0;
     botDustAccum += dt;
     const emitBotDust = botDustAccum >= 0.04;
@@ -1279,6 +1297,10 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       const renderSegMax = Math.min(bot.segmentCount, targetCap, remainingSlots);
       const strideRatio = bot.segmentCount / Math.max(1, renderSegMax);
       const effSpacing = bot.segSpacing * Math.min(3.4, strideRatio);
+
+      // Cast real soft directional sun shadows onto dunes for the closest 3 bots within the directional shadow frustum!
+      const castBotShadow = bot.alive && camDist < 165 && shadowBotsUsed < 3 && shadowCursor < MAX_SHADOW_SEGS;
+      if (castBotShadow) shadowBotsUsed++;
 
       // Pure C1-continuous spline height (ZERO hard Math.min kinks on hill crests!) + far GeoClipmap clearance
       const evalBotSpineY = (pt, tNorm, tailTVal, tailScaleVal) => {
@@ -1373,6 +1395,11 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
           } else {
             botCoreInstanced.setMatrixAt(segCursor, ZERO_MAT);
           }
+          if (castBotShadow && shadowCursor < MAX_SHADOW_SEGS && segDissolve < 0.35) {
+            tmpScale.set(bs * 1.02, bs * 0.96, bs * zStretch * 0.92);
+            tmpMat.compose(tmpPos, tmpQuat, tmpScale);
+            botShadowInstanced.setMatrixAt(shadowCursor++, tmpMat);
+          }
           segCursor++;
         }
       }
@@ -1419,10 +1446,12 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
 
     segInstanced.count = segCursor;
     botCoreInstanced.count = segCursor;
+    botShadowInstanced.count = shadowCursor;
     riderInstanced.count = riderCursor;
     headInstanced.instanceMatrix.needsUpdate = true;
     segInstanced.instanceMatrix.needsUpdate = true;
     botCoreInstanced.instanceMatrix.needsUpdate = true;
+    botShadowInstanced.instanceMatrix.needsUpdate = true;
     riderInstanced.instanceMatrix.needsUpdate = true;
     botHeadDissolveAttr.needsUpdate = true;
     botSegDissolveAttr.needsUpdate = true;

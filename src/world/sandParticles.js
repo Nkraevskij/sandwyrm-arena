@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getTerrainHeight, SUN_DIR } from './terrain.js';
+import { getTerrainHeight, SUN_DIR, WIND_DIR } from './terrain.js';
 import { createNormalPuffTexture } from '../entities/sandwyrm.js';
 
 /**
@@ -293,6 +293,7 @@ export function createDesertSandParticles(scene, terrain) {
   const diveAcc = new Float32Array(16);
   const wakeAcc = new Float32Array(16);
   const roosterAcc = new Float32Array(16);
+  let shedAcc = 0;
   const tmpPt = new THREE.Vector3();
 
   /**
@@ -777,9 +778,59 @@ export function createDesertSandParticles(scene, terrain) {
     }
   }
 
+  /**
+   * Streams shimmering wind-blown sand grains & fine golden dust off the player's dorsal plates
+   * for 2-3 seconds after breaching out of an underground Dive!
+   */
+  function emitSandShedding(dt, worm) {
+    const { heading, speed, radius, sandCling = 0, sampleTrail, activeBodyLen = 100 } = worm;
+    if (sandCling <= 0.04 || !sampleTrail) return;
+    const fx = Math.sin(heading);
+    const fz = -Math.cos(heading);
+    const rx = -fz;
+    const rz = fx;
+    shedAcc += (38 * sandCling + 18 * sandCling * (speed / 36)) * dt;
+    while (shedAcc >= 1) {
+      shedAcc -= 1;
+      const sDist = rnd(0, Math.min(activeBodyLen * 0.72, 85));
+      sampleTrail(sDist, tmpPt);
+      const lat = rnd(-radius * 0.58, radius * 0.58);
+      const sx = tmpPt.x + rx * lat;
+      const sz = tmpPt.z + rz * lat;
+      const sy = tmpPt.y + radius * rnd(0.86, 1.15);
+      // Glittering sunlit sand spark blowing off the spine in the wind!
+      spawnGrain(
+        sx, sy, sz,
+        -fx * speed * rnd(0.18, 0.42) + WIND_DIR.x * rnd(4, 11) + rx * lat * 0.9,
+        rnd(1.4, 4.4),
+        -fz * speed * rnd(0.18, 0.42) + WIND_DIR.y * rnd(4, 11) + rz * lat * 0.9,
+        rnd(0.022, 0.048),
+        rnd(0.45, 0.92),
+        Math.random() < 0.55 ? 1 : 0,
+        0.55
+      );
+      if (Math.random() < 0.24 * sandCling) {
+        spawnPuff(
+          sx, sy, sz,
+          -fx * speed * 0.22 + WIND_DIR.x * 7.5 + rnd(-1.5, 1.5),
+          rnd(1.0, 2.6),
+          -fz * speed * 0.22 + WIND_DIR.y * 7.5 + rnd(-1.5, 1.5),
+          rnd(0.55, 1.05),
+          rnd(1.4, 2.4),
+          rnd(0.55, 0.95),
+          rnd(0.14, 0.26) * sandCling,
+          0,
+          3.5,
+          0.55
+        );
+      }
+    }
+  }
+
   return {
     mesh,
     emitWorm,
+    emitSandShedding,
     spawnBurst,
     update,
     clear,

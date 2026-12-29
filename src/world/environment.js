@@ -251,6 +251,17 @@ function createSkyDome(sunDir, rippleTex = null) {
                 vec3 stormAccum = vec3(0.0);
                 float stormTrans = 1.0;
 
+                // Rare muffled dry static lightning deep inside the Haboob storm clouds (~every 5.5s, 2 localized bursts)
+                float boltCycle = floor(uTime * 0.18);
+                float boltPhase = fract(uTime * 0.18);
+                float boltHash = skyHash(vec2(boltCycle, 19.37));
+                float boltAng = boltHash * 6.2831853;
+                // Double-pulse organic flicker lasting ~0.24s inside the cycle
+                float pulse1 = exp(-pow((boltPhase - 0.12) * 34.0, 2.0));
+                float pulse2 = exp(-pow((boltPhase - 0.155) * 46.0, 2.0)) * 0.72;
+                float boltFlash = (pulse1 + pulse2) * smoothstep(0.28, 0.65, skyHash(vec2(boltCycle, 7.11)));
+                vec2 boltDir = vec2(cos(boltAng), sin(boltAng));
+
                 for (int si = 0; si < 10; si++) {
                   float t = tStart + (float(si) + 0.5) * stepLen;
                   vec3 p = uCamPos + v * t;
@@ -292,6 +303,14 @@ function createSkyDome(sunDir, rippleTex = null) {
                       stepCol = mix(stepCol, litCrest, smoothstep(0.28, 0.88, sunTrans * (0.40 + 0.60 * hFrac)));
                       // Golden-copper backlit silver lining glowing through upper cauliflower cloud crests!
                       stepCol += vec3(1.0, 0.68, 0.34) * (0.20 + 0.80 * pow(s, 2.5)) * sunTrans * smoothstep(0.45, 0.98, hFrac) * 0.55;
+
+                      // Muffled warm amber-gold internal static lightning glow deep within the billowing dust cell!
+                      if (boltFlash > 0.01) {
+                        vec2 pDir = p.xz / max(rXZ, 1.0);
+                        float angProx = pow(max(0.0, dot(pDir, boltDir)), 28.0);
+                        float altMask = smoothstep(0.12, 0.55, hFrac) * (1.0 - smoothstep(0.75, 1.0, hFrac));
+                        stepCol += vec3(2.9, 1.45, 0.42) * boltFlash * angProx * altMask * (0.35 + 0.65 * n2);
+                      }
 
                       float stepAlpha = 1.0 - exp(-dens * stepLen * 0.030);
                       stormAccum += stormTrans * stepAlpha * stepCol;
