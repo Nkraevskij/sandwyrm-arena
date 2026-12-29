@@ -219,15 +219,18 @@ const TY = {
   elbow2: [0.55, -0.6, -0.6],
 };
 
+// Deep aerodynamic sand-plunge crouch (rider presses chest low against armor & braces cables as worm dives!)
 const eX = {
   ...BASE_POSE,
-  hip: [0, -0.36, -0.1],
-  turn: [0.1, 0.5, 0],
-  bend: 0.3,
+  hip: [0, -0.48, -0.16],
+  turn: [0.06, 0.72, 0],
+  bend: 0.46,
   arch: 0,
-  nod: -0.65,
-  hand: [-0.27, 0.66, 0.5],
-  other: [0.27, 0.68, 0.54],
+  nod: -0.58,
+  hand: [-0.30, 0.48, 0.56],
+  other: [0.30, 0.48, 0.58],
+  elbow: [-0.46, -0.68, -0.24],
+  elbow2: [0.46, -0.68, -0.24],
 };
 
 const tX = {
@@ -559,7 +562,8 @@ export function computeRiderPose(
     S.right[1] += 0.05 * Math.sin(Math.PI * sstep(0.4, 1, e));
   }
 
-  const C = sstep(0, 1, tuck) * notDrift;
+  // Dive/Air tuck ALWAYS overrides idle & residual drift so pressing Dive (S) immediately crouches the rider cleanly!
+  const C = sstep(0, 1, tuck);
   if (tuck > 0) blendPose(S, eX, C, S);
 
   const w = tug * notDrift * (1 - 0.5 * surge) * (1 - 0.6 * C);
@@ -623,7 +627,7 @@ export function computeRiderPose(
 
   let re = 0;
   let ie = null;
-  if (g > 0) {
+  if (g > 0 && C < 0.85) {
     if (m < 0) S = mirrorPose(out, _mirrorScratch);
     const activeLine = m > 0 ? tmpV().copy(lineL) : tmpV().set(-lineR.x, lineR.y, lineR.z);
     const r = sstep(0.03, 0.26, g);

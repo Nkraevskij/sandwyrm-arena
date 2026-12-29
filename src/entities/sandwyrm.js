@@ -2173,13 +2173,15 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     if (!state.riderWorldPos) state.riderWorldPos = new THREE.Vector3();
     state.riderWorldPos.copy(riderRoot.position);
 
-    // Hide rider, hooks & ropes cleanly whenever the worm is buried underground so nothing pokes through the sand!
-    const riderVisible = state.diveDepth < 2.8;
+    // Keep rider & ropes physically visible until the saddle ACTUALLY submerges below the desert dune surface!
+    const riderGroundY = getTerrainHeight(riderRoot.position.x, riderRoot.position.z);
+    const riderSubmerge = riderGroundY - riderRoot.position.y;
+    const riderVisible = riderSubmerge < 1.85;
     riderRoot.visible = riderVisible;
     leftRope.mesh.visible = riderVisible;
     rightRope.mesh.visible = riderVisible;
-    leftHook.visible = riderVisible;
-    rightHook.visible = riderVisible;
+    leftHook.visible = false;
+    rightHook.visible = false;
     leftHandHook.visible = false;
     rightHandHook.visible = false;
 
@@ -2254,6 +2256,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       let activeWound = null;
       if (riderPuppet) {
         const slopeSurf = (wormSurfaceR(baseRadius, sRide - 0.3) - wormSurfaceR(baseRadius, sRide + 0.3)) / 0.6;
+        const diveTuck = Math.min(1, state.sink / 0.28);
+        const smoothDiveTuck = diveTuck * diveTuck * (3 - 2 * diveTuck);
         activeWound = riderPuppet.applyInputs({
           at: riderSpring.at,
           dir: riderSpring.dir,
@@ -2261,7 +2265,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           tug: riderSpring.tug,
           tugSpeed: riderSpring.tugSpeed,
           surge: state.surgeFactor,
-          tuck: Math.max(Math.min(1, state.sink / 0.6), riderSpring.tuck),
+          tuck: Math.max(smoothDiveTuck, riderSpring.tuck),
           give: riderSpring.give,
           rush: Math.min(1, state.speed / 47.0),
           t: time,
@@ -2604,7 +2608,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
     // Exact 1-to-1 Ep movement flow:
     // Drift (Shift): lasts 5.0s at full charge, recharges in 5.0s (locks out on empty until 20% recharged!)
-    const wantDrift = Boolean(options.drifting);
+    // Pressing Dive immediately cancels active Drift so the rider crouches cleanly into the sand plunge!
+    const wantDrift = Boolean(options.drifting) && !state.diveActive;
     if (wantDrift && !state.driftLocked && state.driftEnergy > 0.02) {
       state.driftActive = true;
       state.driftEnergy = Math.max(0, state.driftEnergy - dt / 5.0);
@@ -2760,11 +2765,28 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     const fwdX = Math.sin(state.heading);
     const fwdZ = -Math.cos(state.heading);
 
-    // Exact 1-to-1 Ep.stepDive() sink depth: smoothstep(0,1,sink) * (R + 6.5) -> graceful dive & breach arc!
-    state.sink = Math.max(0, Math.min(1, state.sink + (state.diveActive ? dt / 0.45 : -dt / 0.50)));
-    const smoothSink = state.sink * state.sink * (3 - 2 * state.sink);
-    const sinkTargetDepth = smoothSink * (baseRadius + 6.5);
-    state.diveDepth = sinkTargetDepth;
+    // Cinematic whale-like dive plunge arc:
+    // 1) Initial 0.22s crest-up & rider aerodynamic tuck against the plates
+    // 2) Steep dramatic nose-down plunge into the desert sand with erupting plunge geyser
+    // 3) Crisp powerful breach arc back out through the dune (-dt / 0.42)!
+    const prevSink = state.sink;
+    state.sink = Math.max(0, Math.min(1, state.sink + (state.diveActive ? dt / 0.72 : -dt / 0.42)));
+    const plungePhase = state.diveActive ? Math.max(0, (state.sink - 0.14) / 0.86) : state.sink;
+    const smoothSink = plungePhase * plungePhase * (3 - 2 * plungePhase);
+    // Subtle organic crest-up arch right before diving nose-first into the dune!
+    const diveCrestLift = (state.diveActive && state.sink < 0.34)
+      ? Math.sin((state.sink / 0.34) * Math.PI) * (baseRadius * 0.44)
+      : 0;
+    const sinkTargetDepth = smoothSink * (baseRadius + 7.2) - diveCrestLift;
+    state.diveDepth = Math.max(0, sinkTargetDepth);
+
+    // Trigger the dramatic sand-entry geyser right as the snout actually pierces the sand surface (sink crosses 0.28)!
+    if (state.diveActive && prevSink < 0.28 && state.sink >= 0.28) {
+      if (sandParticles && sandParticles.spawnEventBurst) {
+        sandParticles.spawnEventBurst('dive', state.x, state.z, state.heading, state.speed, baseRadius, 1.15);
+      }
+      if (options.onImpact) options.onImpact(0.55);
+    }
 
     // Exact Arrakeen Ep.climb() + solid lateral self-push when circling parallel alongside own flank:
     // - Crossing at an angle -> smoothly arches UP 1.75*R and climbs right OVER own back

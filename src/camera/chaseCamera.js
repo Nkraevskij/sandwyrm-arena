@@ -181,18 +181,19 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     initialized = true;
   }
 
-  function computeWormClearance(pos, sampleTrail, radius) {
+  function computeWormClearance(pos, sampleTrail, radius, includeNearSpine = false) {
     if (!sampleTrail) return 0;
-    // Reference cI: keep camera strictly outside the worm's body behind the rider (s >= 2.31*R + 18)
-    // WITHOUT pushing Close View upward off the rider's shoulder!
-    const avoidStart = 2.31 * radius + 12.0;
+    // During Dive / high-lift crane transitions, check immediately behind the saddle so the camera NEVER clips
+    // into the worm's arched back as it plunges into the sand!
+    const avoidStart = includeNearSpine ? (2.31 * radius + 3.0) : (2.31 * radius + 12.0);
+    const pad = includeNearSpine ? 1.65 : 0.65;
     let maxNeed = 0;
-    for (let s = avoidStart; s <= 120; s += 2.5) {
+    for (let s = avoidStart; s <= 120; s += 2.2) {
       sampleTrail(s, spinePt);
       const dx = pos.x - spinePt.x;
       const dz = pos.z - spinePt.z;
       const dist2D = Math.hypot(dx, dz);
-      const u = radius * 1.32 + 0.65;
+      const u = radius * 1.38 + pad;
       if (dist2D < u && pos.y > spinePt.y - u) {
         const capY = spinePt.y + Math.sqrt(Math.max(0, u * u - dist2D * dist2D));
         if (capY > pos.y) {
@@ -368,8 +369,8 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     currentLookAt.z += (desiredLookAt.z - currentLookAt.z) * xzAlpha;
     currentLookAt.y += (desiredLookAt.y - currentLookAt.y) * yAlpha;
 
-    // Keep camera strictly outside worm body & terrain
-    const wormNeed = computeWormClearance(currentPos, sampleTrail, radius);
+    // Keep camera strictly outside worm body & terrain (tight near-spine clearance during Dive plunge!)
+    const wormNeed = computeWormClearance(currentPos, sampleTrail, radius, diveActive || divePull > 0.04);
     wormClearLift = Math.max(wormNeed, damp(wormClearLift, wormNeed, 5, dt));
 
     // Step 120 Hz event spring punches (Jump, Breach, Land!) & multi-harmonic cinema shake
