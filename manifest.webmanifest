@@ -1,6 +1,6 @@
 {
-  "name": "Sandworm.io",
-  "short_name": "Sandworm.io",
+  "name": "Sandwyrm.io",
+  "short_name": "Sandwyrm.io",
   "start_url": "./index.html",
   "display": "fullscreen",
   "orientation": "landscape",
