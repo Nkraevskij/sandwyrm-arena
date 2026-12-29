@@ -745,15 +745,17 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     const playerPos = playerWorm.state.position;
     const playerBody = playerWorm.getBodySamples();
 
-    // Update bot body collision samples first so ray-fan avoidance & collisions ONLY see above-ground segments!
+    // Update bot body collision samples across the FULL visual body length (matching wormRenderer.js 1-to-1!)
     for (const bot of bots) {
       bot.bodySamples.length = 0;
       if (!bot.alive) continue;
-      const stride = bot.segmentCount > 45 ? 2 : 1;
-      for (let i = 1; i < bot.segmentCount - 1; i += stride) {
-        const t = i / Math.max(1, bot.segmentCount - 1);
-        const tailScale = t > 0.56 ? 1 - ((t - 0.56) / 0.44) ** 2 * 0.82 : 1;
-        sampleTrail(bot.trail, (i + 0.45) * bot.segSpacing + bot.wormScale * 0.06, tmpPos);
+      const fullBotLen = Math.max(44, (bot.displayLength || bot.length) * 0.78);
+      const tailHalf = Math.min(fullBotLen, 560.0) * 0.5;
+      const stepS = Math.max(4.4, bot.radius * 1.15);
+      for (let s = bot.radius * 1.9; s < fullBotLen - bot.radius * 1.2; s += stepS) {
+        const tailScale = Math.pow(Math.max(0, Math.min(1, (fullBotLen - s) / Math.max(1, tailHalf))), 0.55);
+        if (tailScale < 0.18) continue;
+        sampleTrail(bot.trail, s, tmpPos);
         // Physically buried underground segments NEVER collide with surface worms!
         if (tmpPos.y < getTerrainHeight(tmpPos.x, tmpPos.z) - 1.6) continue;
         bot.bodySamples.push({ x: tmpPos.x, z: tmpPos.z, radius: bot.radius * tailScale * 0.90 });

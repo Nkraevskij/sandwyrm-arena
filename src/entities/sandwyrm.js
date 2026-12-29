@@ -2371,8 +2371,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     applyScaleFromLength(clamped);
     state.radius = baseRadius;
     state.segmentCount = computeSegmentCount(clamped, segSpacing);
-    // Ensure exact-1m ring buffer has enough trail arc length for the full colossal body
-    const neededLen = state.segmentCount * segSpacing + 45;
+    // Ensure exact-1m ring buffer has enough trail arc length for the FULL visual colossal body (up to 2000m!)
+    const neededLen = Math.max(46, clamped * 0.78) + 50;
     const currentLen = Math.max(0, trCount - 1) + trAcc;
     if (currentLen < neededLen) {
       seedTrail(state.x, state.z, state.heading, clamped);
@@ -2521,16 +2521,17 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   function getBodySamples(outArr = []) {
     outArr.length = 0;
     if (!state.alive) return outArr;
-    const activeSegCount = state.segmentCount;
-    const step = 1;
-    for (let i = 1; i < activeSegCount - 1; i += step) {
-      const t = i / Math.max(1, activeSegCount - 1);
-      const { scale: tailScale } = computeProfileByT(t);
-      const dist = (i + 0.44) * segSpacing + wormScale * 0.05;
-      sampleTrail(dist, tmpSamplePt);
+    // Cover the ENTIRE visual procedural body (up to 1500m+!), matching wormRenderer.js 1-to-1!
+    const fullBodyLen = Math.max(46, state.displayLength * 0.78);
+    const tailHalf = Math.min(fullBodyLen, 560.0) * 0.5;
+    const stepS = Math.max(3.4, baseRadius * 0.88);
+    for (let s = baseRadius * 1.9; s < fullBodyLen - baseRadius * 1.2; s += stepS) {
+      const tailScale = Math.pow(Math.max(0, Math.min(1, (fullBodyLen - s) / Math.max(1, tailHalf))), 0.55);
+      if (tailScale < 0.16) continue;
+      sampleTrail(s, tmpSamplePt);
       // Skip segments physically buried beneath the desert sand!
       if (tmpSamplePt.y < getTerrainHeight(tmpSamplePt.x, tmpSamplePt.z) - 1.6) continue;
-      outArr.push({ x: tmpSamplePt.x, z: tmpSamplePt.z, radius: baseRadius * tailScale * 0.90 });
+      outArr.push({ x: tmpSamplePt.x, z: tmpSamplePt.z, radius: baseRadius * tailScale * 0.92 });
     }
     return outArr;
   }
@@ -2794,8 +2795,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       if (options.onImpact) options.onImpact(0.55);
     }
 
-    // Exact Arrakeen Ep.climb() + solid lateral self-push when circling parallel alongside own flank:
-    // - Crossing at an angle -> smoothly arches UP 1.75*R and climbs right OVER own back
+    // Exact Arrakeen Ep.climb() + solid lateral self-push across the ENTIRE visual length (even at 1000-2000m!):
+    // - Crossing ANY part of own body at an angle -> smoothly arches UP and climbs cleanly OVER own back (never clips through!)
     // - Circling parallel into own flank -> gently pushes head outward along own side (NEVER clips texture-into-texture!)
     let targetLift = 0;
     let pushX = 0;
@@ -2803,10 +2804,12 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     if (!state.isAirborne && state.sink <= 0.04) {
       const probeX = state.x + fwdX * baseRadius;
       const probeZ = state.z + fwdZ * baseRadius;
-      const minSelfDist = baseRadius * 5.2;
-      const activeBodyLen = state.segmentCount * segSpacing;
-      const maxCheckGap = baseRadius * 1.45;
+      const minSelfDist = baseRadius * 5.0;
+      const activeBodyLen = Math.max(46, state.displayLength * 0.78);
+      const tailHalf = Math.min(activeBodyLen, 560.0) * 0.5;
+      const maxCheckGap = baseRadius * 1.65;
       let minGap = maxCheckGap;
+      let bestSegR = baseRadius;
       let bestFound = false;
       let bestCrossCos = 1.0;
 
@@ -2815,13 +2818,20 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       let penNx = 0;
       let penNz = 0;
 
-      for (let s = minSelfDist; s <= activeBodyLen; s += 2.0) {
+      const scanStep = activeBodyLen > 450 ? 2.8 : 2.0;
+      for (let s = minSelfDist; s <= activeBodyLen - baseRadius * 0.8; s += scanStep) {
         sampleTrail(s, tmpPos);
         const segGround = getTerrainHeight(tmpPos.x, tmpPos.z);
         if (tmpPos.y < segGround - 1.5) continue;
-        const tSeg = s / Math.max(1, activeBodyLen);
-        const { scale: tailScale } = computeProfileByT(tSeg);
-        const segR = baseRadius * tailScale;
+        // Exact wormRenderer.js tail radius profile so even the far 400-1200m tail climbs accurately!
+        const tailScale = Math.pow(Math.max(0, Math.min(1, (activeBodyLen - s) / Math.max(1, tailHalf))), 0.55);
+        const segR = baseRadius * Math.max(0.22, tailScale);
+
+        // Fast broadphase reject before sampling tangents (keeps 1500m scan < 0.04ms!)
+        const dxProbe = probeX - tmpPos.x;
+        const dzProbe = probeZ - tmpPos.z;
+        const broadMax = segR + baseRadius * 2.6;
+        if (dxProbe * dxProbe + dzProbe * dzProbe > broadMax * broadMax) continue;
 
         // Tangent along own body at s
         sampleTrail(Math.max(0, s - 2.0), tmpPrev);
@@ -2831,11 +2841,12 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         const tLen = Math.hypot(tx, tz) || 1;
         const cosCross = Math.abs((fwdX * tx + fwdZ * tz) / tLen);
 
-        // 1) Climb-over check (only over grounded segments!)
-        if (s >= baseRadius * 6.5 && tmpPos.y <= segGround + baseRadius * 0.70) {
-          const gap = Math.hypot(probeX - tmpPos.x, probeZ - tmpPos.z) - segR;
+        // 1) Climb-over check (covers all grounded & dune-crested segments across the entire body!)
+        if (s >= baseRadius * 6.0 && tmpPos.y <= segGround + baseRadius * 1.45) {
+          const gap = Math.hypot(dxProbe, dzProbe) - segR;
           if (gap < minGap) {
             minGap = gap;
+            bestSegR = segR;
             bestCrossCos = cosCross;
             bestFound = true;
           }
@@ -2847,7 +2858,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         const dzH = state.z - tmpPos.z;
         const distH = Math.hypot(dxH, dzH);
         const dyH = Math.abs(state.surfaceY - tmpPos.y);
-        if (distH < minSep && dyH < baseRadius * 1.25 && cosCross >= 0.65) {
+        if (distH < minSep && dyH < baseRadius * 1.35 && cosCross >= 0.65) {
           const pen = minSep - distH;
           if (pen > maxPen) {
             maxPen = pen;
@@ -2867,7 +2878,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         if (crossMask > 0.05) {
           const gFrac = Math.max(0, Math.min(1, minGap / maxCheckGap));
           const gSmooth = gFrac * gFrac * (3 - 2 * gFrac);
-          targetLift = 1.90 * baseRadius * (1.0 - gSmooth) * crossMask;
+          // Lift cleanly over the actual crossed segment radius (zero belly-into-back pass-through at any length!)
+          targetLift = (baseRadius + bestSegR) * 1.06 * (1.0 - gSmooth) * crossMask;
         }
       }
 

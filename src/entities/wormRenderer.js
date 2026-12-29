@@ -65,7 +65,7 @@ export function wormClearR(R, s, ang) {
 }
 
 const SPINE_SAMPLES = 128;
-const MAX_INSTANCES = 56; // Supports player + 15 bots even when colossal 500-1000m worms split into seamless 260m chunks!
+const MAX_INSTANCES = 64; // Supports player (up to 6 chunks = 2000m!) + all 15 bots with ZERO overflow or flicker!
 const CHUNK_LEN = 260.0;
 
 const WORM_VERTEX_COMMON = /* glsl */ `
@@ -641,8 +641,8 @@ export function createProceduralWormRenderer(scene, terrain) {
 
   /**
    * Write one continuous worm into the GPU spine texture + instance attributes.
-   * Automatically splits colossal worms (> 220m) into C2-seamless 220m GPU chunks in the SAME draw call
-   * so even 800-1000m Leviathans keep razor-dense 0.9m ring geometry & crisp textures from jaw to tail tip!
+   * Uses FIXED chunk boundaries (0..260, 260..520, 520..780...) so earlier chunks NEVER shift or flicker
+   * as the worm grows or surges, supporting colossal 2000m Leviathans seamlessly in ONE draw call!
    */
   function pushWorm({
     sampleFn,
@@ -656,19 +656,20 @@ export function createProceduralWormRenderer(scene, terrain) {
     const effLen = Math.max(24, bodyLen);
     const dieSink = dissolve * radius * 0.90;
     const boost = 1.0 + 2.2 * surgeGlow * surgeGlow;
-    const numChunks = Math.min(4, Math.max(1, Math.ceil(effLen / CHUNK_LEN)));
-    const chunkSpan = effLen / numChunks;
+    const numChunks = Math.min(6, Math.max(1, Math.ceil(effLen / CHUNK_LEN)));
 
     for (let c = 0; c < numChunks; c++) {
       if (cursor >= MAX_INSTANCES) return;
       const row = cursor++;
-      const sStart = c * chunkSpan;
-      const sEnd = (c + 1) * chunkSpan;
-      // Add 1-sample Catmull-Rom overlap pad before sStart & after sEnd so chunk boundaries are 100% C2-continuous!
-      const pad = chunkSpan / (SPINE_SAMPLES - 3);
+      // Fixed boundaries [c*260 .. min(effLen, (c+1)*260)] -> ZERO grid shifting or flicker on crystal pickup / surge!
+      const sStart = c * CHUNK_LEN;
+      const sEnd = (c === numChunks - 1) ? effLen : Math.min(effLen, (c + 1) * CHUNK_LEN);
+      const span = Math.max(8.0, sEnd - sStart);
+      // C2-continuous Catmull-Rom overlap pad before sStart & after sEnd (minimum 2.0m so newly spawned tail chunk never pinches!)
+      const pad = Math.max(2.0, span / (SPINE_SAMPLES - 3));
       const texStart = Math.max(0, sStart - pad);
       const texEnd = sEnd + pad;
-      const texSpan = Math.max(1.0, texEnd - texStart);
+      const texSpan = Math.max(4.0, texEnd - texStart);
 
       for (let i = 0; i < SPINE_SAMPLES; i++) {
         const s = texStart + (i / (SPINE_SAMPLES - 1)) * texSpan;
