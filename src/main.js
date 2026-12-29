@@ -250,33 +250,50 @@ async function init() {
   const sandwyrm = createSandwyrm(scene, environment.dustTexture, assets, sandParticles);
   const botsSystem = createBotsSystem(scene, assets, environment.rockObstacles, arena, crystals, environment.dustTexture, sandParticles);
   const wormRenderer = createProceduralWormRenderer(scene, terrain);
-  // Track up to 4 live 3D sunken funnel craters (with smooth fade-out after the tail passes!)
+  // Track up to 12 live sunken funnel craters (locked in world XZ with silky ease-in/out -> ZERO popping or sliding in Overhead!)
   const activePierceHoles = [];
+  const MAX_PIERCE_HOLES = 12;
   const stampPierceCrater = (hx, hz, r, isExit) => {
-    terrain.stampCarve(hx, hz, r * (isExit ? 2.45 : 2.15), isExit ? 1.15 : 1.0, 0.0, 0, 0, r * 0.85);
-    // Update existing nearby hole or add a new 3D funnel crater
+    // Ignore far off-screen bots so they never steal visible crater slots
+    if (Math.hypot(hx - camera.position.x, hz - camera.position.z) > 430) return;
+    // Soft organic rim imprint into uCarveMap (never stamps a detached glowing white donut onto the sand!)
+    terrain.stampCarve(hx, hz, r * (isExit ? 1.65 : 1.48), isExit ? 0.45 : 0.38, 0.0, 0, 0, 0);
+    // Keep existing burrow strictly locked at its opening world XZ (only refresh life/radius while worm slides through!)
     for (let i = 0; i < activePierceHoles.length; i++) {
       const h = activePierceHoles[i];
-      if (Math.hypot(h.x - hx, h.z - hz) < r * 2.2) {
-        h.x = h.x * 0.6 + hx * 0.4;
-        h.z = h.z * 0.6 + hz * 0.4;
-        h.r = Math.max(h.r, r * (isExit ? 1.12 : 1.02));
-        h.s = Math.min(1.0, h.s + 0.35);
+      if (Math.hypot(h.x - hx, h.z - hz) < r * 2.8) {
+        h.r = Math.max(h.r, r * (isExit ? 1.08 : 1.0));
+        h.targetS = Math.min(1.0, Math.max(h.targetS, isExit ? 0.96 : 0.88));
         h.life = 1.35;
         return;
       }
     }
-    if (activePierceHoles.length >= 4) activePierceHoles.shift();
-    activePierceHoles.push({ x: hx, z: hz, r: r * (isExit ? 1.12 : 1.02), s: 0.85, life: 1.35 });
+    if (activePierceHoles.length >= MAX_PIERCE_HOLES) {
+      // Evict the oldest/fading hole farthest from camera rather than an active burrow on screen
+      let evictIdx = 0;
+      let evictScore = Infinity;
+      for (let i = 0; i < activePierceHoles.length; i++) {
+        const h = activePierceHoles[i];
+        const dist = Math.hypot(h.x - camera.position.x, h.z - camera.position.z);
+        const score = h.life - dist * 0.002;
+        if (score < evictScore) { evictScore = score; evictIdx = i; }
+      }
+      activePierceHoles.splice(evictIdx, 1);
+    }
+    activePierceHoles.push({ x: hx, z: hz, r: r * (isExit ? 1.08 : 1.0), s: 0.08, targetS: isExit ? 0.96 : 0.88, life: 1.35 });
   };
   function stepPierceHoles(dt) {
+    const easeIn = 1 - Math.exp(-dt * 10.5);
     for (let i = activePierceHoles.length - 1; i >= 0; i--) {
       const h = activePierceHoles[i];
       h.life -= dt;
       if (h.life <= 0) {
         activePierceHoles.splice(i, 1);
-      } else if (h.life < 0.75) {
-        h.s = Math.max(0, h.life / 0.75);
+      } else if (h.life < 0.90) {
+        const fade = Math.max(0, h.life / 0.90);
+        h.s = Math.min(h.s, h.targetS * fade * fade * (3 - 2 * fade));
+      } else {
+        h.s += (h.targetS - h.s) * easeIn;
       }
     }
     terrain.setPierceHoles(activePierceHoles);

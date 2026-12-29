@@ -602,9 +602,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     uDiveNodes: {
       value: Array.from({ length: 12 }, () => new THREE.Vector4(0, -1e5, 6, 0)),
     },
-    // Live 3D sunken funnel craters & raised sand rims right where worms pierce into/out of the dune!
+    // Live 3D sunken funnel craters & raised sand rims right where worms pierce into/out of the dune (12 slots for Overhead)!
     uPierceHoles: {
-      value: Array.from({ length: 4 }, () => new THREE.Vector4(0, -1e5, 6, 0)),
+      value: Array.from({ length: 12 }, () => new THREE.Vector4(0, -1e5, 6, 0)),
     },
   };
 
@@ -624,7 +624,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
   uniform float uHasDiveWave;
   uniform float uHasPierce;
   uniform vec4 uDiveNodes[12];
-  uniform vec4 uPierceHoles[4];
+  uniform vec4 uPierceHoles[12];
   const float DESERT_L = ${DESERT_TILE.toFixed(1)};
   const float STORM_WALL = 540.0;
 
@@ -683,7 +683,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     float hOut = 0.0;
     vec2 gOut = vec2(0.0);
     float darkOut = 0.0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 12; i++) {
       vec4 h = uPierceHoles[i];
       if (h.w <= 0.01) continue;
       vec2 d = p - h.xy;
@@ -807,9 +807,12 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         float sandH = HData.r;
         vec3 objectNormal = normalize(vec3(-HData.g, 1.0, -HData.b));
 
-        // Real 3D sculpted sand banks (+2.4m), canyons (-1.9m), and LIVE traveling 3D underground Dive sand waves (player + bots!)
-        float camDist = distance(clipAt, uCameraPos.xz);
-        float deepCarve = 1.0 - smoothstep(95.0, 195.0, camDist);
+        // Real 3D sculpted sand banks (+2.4m), canyons (-1.9m), and LIVE traveling 3D underground Dive waves/craters!
+        // Attenuate 3D VERTEX displacement by both GeoClipmap cell size (clipC <= 2m) AND 3D camera distance so coarse
+        // Overhead rings NEVER boil or crawl across sharp craters, while per-pixel fragment shading stays razor-sharp!
+        float camDist3D = length(vec3(clipAt.x, sandH, clipAt.y) - uCameraPos);
+        float fineCell = 1.0 - smoothstep(1.6, 3.4, clipC);
+        float deepCarve = (1.0 - smoothstep(95.0, 185.0, camDist3D)) * fineCell;
         if (deepCarve > 0.0) {
           vec2 cUV = worldToCarveUV(clipAt);
           if (cUV.x > 0.006 && cUV.x < 0.994 && cUV.y > 0.006 && cUV.y < 0.994) {
@@ -824,7 +827,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
             sandH += carveH(tAvg) * deepCarve;
           }
         }
-        float diveWaveFade = 1.0 - smoothstep(240.0, 420.0, camDist);
+        float diveWaveFade = (1.0 - smoothstep(115.0, 210.0, camDist3D)) * fineCell;
         if (diveWaveFade > 0.0) {
           if (uHasDiveWave > 0.5) {
             vec4 dwV = evalDiveWave(clipAt, uTime);
@@ -1084,7 +1087,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
   function setPierceHoles(holes = null) {
     const arr = uniforms.uPierceHoles.value;
     let any = 0.0;
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 12; i++) {
       if (holes && i < holes.length && holes[i]) {
         arr[i].set(holes[i].x, holes[i].z, holes[i].r, holes[i].s);
         if (holes[i].s > 0.01) any = 1.0;

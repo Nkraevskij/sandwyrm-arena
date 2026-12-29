@@ -338,7 +338,8 @@ export function createDesertSandParticles(scene, terrain) {
         const thresh = -0.85;
         if ((prevRel >= thresh && curRel < thresh) || (prevRel < thresh && curRel >= thresh)) {
           const isExitHole = prevRel >= thresh;
-          const frac = Math.max(0, Math.min(1, (prevRel - thresh) / Math.max(0.001, prevRel - curRel)));
+          const denom = curRel - prevRel;
+          const frac = Math.abs(denom) > 1e-4 ? Math.max(0, Math.min(1, (thresh - prevRel) / denom)) : 0.5;
           const hx = tmpPtPrev.x + (tmpPt.x - tmpPtPrev.x) * frac;
           const hz = tmpPtPrev.z + (tmpPt.z - tmpPtPrev.z) * frac;
           const hy = getTerrainHeight(hx, hz);

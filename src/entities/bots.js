@@ -1322,8 +1322,9 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       }
 
       // Advance progressive death crystal burst wave for dying bots!
-      // Emit live desert sand spray for nearby bots (< 260m) + advance death crystal wave cleanly!
-      if (bot.alive && sandParticles && camera && camDist < 260) {
+      // Emit live desert sand spray & pierce burrows for all visible bots (use horizontal XZ distance so Overhead works cleanly!)
+      const botHorizDist = camera ? Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) : camDist;
+      if (bot.alive && sandParticles && camera && botHorizDist < 330) {
         sandParticles.emitWorm(1 + bi, dt, time, camera.position, {
           x: bot.x,
           z: bot.z,
