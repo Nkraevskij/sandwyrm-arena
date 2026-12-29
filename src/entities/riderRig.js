@@ -521,6 +521,7 @@ export function computeRiderPose(
     dir = 1,
     held = 0,
     tug = 0,
+    tugSpeed = 0,
     surge = 0,
     tuck = 0,
     give = 0,
@@ -576,17 +577,36 @@ export function computeRiderPose(
     lineL.toArray(S.haul2.to);
   }
 
-  // Full-body physical cable haul on normal turns: deep knee brace, weight thrown back-and-sideways,
-  // pulling fist yanked hard to the hip while outer arm extends forward along the slack cable!
-  S.hip[0] -= 0.34 * w;
-  S.hip[1] -= 0.145 * D;
-  S.hip[2] -= 0.13 * D;
-  S.turn[0] -= 0.36 * w;
-  S.turn[1] -= 0.16 * D;
-  S.bank += 0.34 * w;
-  S.bend -= 0.12 * D;
-  S.arch += 0.26 * w + SY * ee;
-  S.twist += xY * ee - 0.62 * w;
+  // Full-body living physical cable haul on normal turns:
+  // - Entry yank impulse (tugSpeed) + surfer edge-carve weight-shift knee bounce
+  // - Living rhythmic counter-resistance pull while holding a turn (zero frozen mannequin!)
+  // - Dynamic boot edge-bracing (outer foot widens & lifts heel; inner boot pivots into the turn!)
+  // - Intentional head/neck lead-look into the turn direction!
+  const turnVel = clamp(tugSpeed * 0.14, -0.45, 0.45) * notDrift * O;
+  const shiftBounce = Math.min(0.08, Math.abs(turnVel) * 0.18);
+  const struggleWave = (Math.sin(t * 2.85) * 0.68 + Math.sin(t * 5.1 + 0.9) * 0.32) * Math.min(1, D) * O;
+  const liveHaul = 1.0 + struggleWave * 0.16 + Math.abs(turnVel) * 0.25;
+
+  S.hip[0] -= 0.34 * w + turnVel * 0.12;
+  S.hip[1] -= 0.145 * D + shiftBounce + struggleWave * 0.022;
+  S.hip[2] -= 0.13 * D + struggleWave * 0.025;
+  S.turn[0] -= 0.36 * w + turnVel * 0.16;
+  S.turn[1] -= 0.16 * D + struggleWave * 0.045;
+  S.bank += 0.34 * w + turnVel * 0.14;
+  S.bend -= 0.12 * D - struggleWave * 0.04;
+  S.arch += 0.26 * w + SY * ee + struggleWave * 0.03 * Math.sign(w || 1);
+  S.twist += xY * ee - 0.62 * w - turnVel * 0.22;
+  S.lookYaw = -0.34 * w * O;
+
+  // Dynamic boot edge-brace & weight transfer during normal steering turns
+  if (D > 0.01 && O > 0.05) {
+    S.left[0] += (0.065 * T - 0.035 * E) * O;
+    S.left[3] += (0.16 * E - 0.12 * T) * O;
+    S.left[4] += 0.15 * T * O; // outer boot presses toe / lifts heel into carve
+    S.right[0] -= (0.065 * E - 0.035 * T) * O;
+    S.right[3] += (-0.16 * T + 0.12 * E) * O;
+    S.right[4] += 0.15 * E * O;
+  }
 
   for (let i = 0; i < 3; i++) {
     const sgn = i ? 1 : -1;
@@ -596,8 +616,8 @@ export function computeRiderPose(
     S.elbow2[i] = lerp(S.elbow2[i], sgn * bY[i], Math.min(1, E) * O);
   }
 
-  const backAmt = lerp(yY.back, vY.back, O);
-  const downAmt = lerp(yY.down, vY.down, O);
+  const backAmt = lerp(yY.back, vY.back, O) * liveHaul;
+  const downAmt = lerp(yY.down, vY.down, O) * liveHaul;
   SX(S.hand, lineR, E, T, w, backAmt, downAmt);
   SX(S.other, lineL, T, E, w, backAmt, downAmt);
 
@@ -1015,7 +1035,7 @@ export class ReferenceRiderPuppet {
       this.turn(
         this.neck,
         tmpQ()
-          .setFromAxisAngle(axisUp, -(S.twist + S.turn[0]) * 0.8)
+          .setFromAxisAngle(axisUp, -(S.twist + S.turn[0]) * 0.8 + (S.lookYaw ?? 0))
           .multiply(tmpQ().setFromAxisAngle(axisRight, S.nod - S.bend * 0.6))
       );
     }

@@ -311,8 +311,12 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
 
     let back = lerp(6.2, 7.2, portrait) + gScale * 1.05 - absFlank * 0.65 + xSurge * 1.35;
     let up = 3.05 + gScale * 0.48 - camSink * 1.15;
-    let sideOff = flankNorm * (lerp(2.15, 1.35, portrait) + 1.1 * Math.max(0, camSink - 1));
-    let lookSide = flankNorm * lerp(1.85, 0.95, portrait);
+    // Gentle 3/4 camera slide on normal turns too so the rider's hauling silhouette, knees & taut cable shine!
+    const normalTurnSlide = clamp(reinVal * 2.8, -1.0, 1.0);
+    let sideOff = flankNorm * (lerp(2.15, 1.35, portrait) + 1.1 * Math.max(0, camSink - 1))
+                + normalTurnSlide * lerp(0.95, 0.55, portrait);
+    let lookSide = flankNorm * lerp(1.85, 0.95, portrait)
+                 + normalTurnSlide * lerp(1.35, 0.70, portrait);
     let high = lerp(2.15, 1.75, portrait) - absFlank * 1.05 - 0.16 * xSurge;
     let ahead = 9.0 - 2.6 * xSurge * (1 - driftFactor);
     let baseFov = lerp(58, 74, portrait);

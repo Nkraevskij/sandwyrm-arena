@@ -2259,6 +2259,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           dir: riderSpring.dir,
           held: riderSpring.held,
           tug: riderSpring.tug,
+          tugSpeed: riderSpring.tugSpeed,
           surge: state.surgeFactor,
           tuck: Math.max(Math.min(1, state.sink / 0.6), riderSpring.tuck),
           give: riderSpring.give,
