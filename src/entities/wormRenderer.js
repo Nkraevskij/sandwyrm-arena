@@ -237,51 +237,49 @@ const WORM_FRAG = /* glsl */ `
   const vec3 SUN_COL = vec3(1.0, 0.69, 0.46) * 4.55;
   const float STORM_WALL = 615.0;
 
-  // Organic ancient desert leviathan hide & stone carapace relief (ZERO 2x2 pixel blocks & ZERO brick-wall grid!):
-  // Uses domain-warped multi-octave FBM, natural longitudinal hide folds, weathered fissures & fine dermal grain
-  // across BOTH the sculpted front brow plates AND the colossal body rings!
-  float evalCarapaceRelief(float s, float a, float R, float nearf, float fine, out float outGroove, out float outCrack, out float outFold, out float outN1, out float outN2) {
+  // True AAA 4-channel organic leviathan hide & stone carapace relief (ZERO 2x2 pixel blocks & ZERO brick grid!):
+  // Channels of uN: R = coarse warped Voronoi reptilian/elephant armor plates, G = medium Voronoi dermal scales,
+  // B = fine abrasive stone/chitin micro-grain, A = smooth C2 macro FBM!
+  float evalCarapaceRelief(float s, float a, float R, float nearf, float fine, out float outGroove, out float outPlateCell, out float outSubCell, out float outN1, out float outN2) {
     float seg = s / (R * 0.66);
     float f = fract(seg);
     float id = floor(seg);
 
-    // Subtle organic domain warp so NO straight grid lines ever appear!
-    vec2 uvBase = vec2(a * 4.0, s * 0.068);
-    float w1 = texture2D(uN, uvBase + vec2(0.17, 0.43)).a - 0.5;
-    float w2 = texture2D(uN, uvBase * 2.1 + vec2(0.61, 0.19)).a - 0.5;
-    vec2 warp = vec2(w1 * 0.14 + w2 * 0.06, w2 * 0.10 - w1 * 0.05);
+    // Subtle organic domain warp so cells flow naturally with the creature's musculature
+    vec2 uvMacro = vec2(a * 4.0, s * 0.068);
+    float w1 = texture2D(uN, uvMacro + vec2(0.17, 0.43)).a - 0.5;
+    float w2 = texture2D(uN, uvMacro * 2.2 + vec2(0.61, 0.19)).a - 0.5;
+    vec2 warp = vec2(w1 * 0.09 + w2 * 0.04, w2 * 0.07 - w1 * 0.04);
 
-    float n1 = texture2D(uN, uvBase + warp + id * 0.137).a;
-    float n2 = texture2D(uN, vec2(a * 11.5, s * 0.22) + warp * 1.6).a;
-    float n3 = texture2D(uN, vec2(a * 29.0, s * 0.58) + warp * 0.8).a;
-    float micro = texture2D(uN, vec2(a * 64.0, s * 1.35)).a;
-    outN1 = n1;
-    outN2 = n2;
+    vec4 tCoarse = texture2D(uN, vec2(a * 5.0, s * 0.095) + warp + id * 0.137);
+    vec4 tMed    = texture2D(uN, vec2(a * 12.5, s * 0.24) + warp * 1.4 + vec2(id * 0.071, 0.0));
+    vec4 tFine   = texture2D(uN, vec2(a * 32.0, s * 0.65) + warp * 0.6);
+    outN1 = tCoarse.a;
+    outN2 = tMed.a;
 
-    // 1) Deep organic overlapping ring groove + gently beveled leading armor lip (slightly wavy edge via n1/n2!)
-    float fWavy = clamp(f + (n2 - 0.5) * 0.045, 0.0, 1.0);
-    float groove = smoothstep(0.0, 0.095, fWavy) * smoothstep(1.0, 0.915, fWavy);
-    float lip = smoothstep(0.05, 0.22, fWavy) * (1.0 - smoothstep(0.28, 0.68, fWavy));
+    // 1) Deep organic overlapping ring overlap groove + sun-worn beveled leading edge
+    float fWavy = clamp(f + (tMed.a - 0.5) * 0.045, 0.0, 1.0);
+    float groove = smoothstep(0.0, 0.092, fWavy) * smoothstep(1.0, 0.915, fWavy);
+    float lip = smoothstep(0.05, 0.22, fWavy) * (1.0 - smoothstep(0.28, 0.65, fWavy));
     outGroove = groove;
 
-    // 2) Natural longitudinal hide-grain ridges & organic muscular folds (flows along spine like elephant/whale armor!)
-    float fold1 = texture2D(uN, vec2(a * 18.0 + w1 * 0.45, s * 0.045 + id * 0.08)).a;
-    float fold2 = texture2D(uN, vec2(a * 9.0 - w2 * 0.35, s * 0.12 + id * 0.19)).a;
-    float fold = fold1 * 0.55 + fold2 * 0.45;
-    outFold = fold;
+    // 2) Organic polygonal keratin/elephant hide plates (softly beveled natural reptile/elephant scales!)
+    float plateCell = smoothstep(0.02, 0.44, tCoarse.r);
+    float subCell   = smoothstep(0.04, 0.48, tMed.g);
+    outPlateCell = plateCell;
+    outSubCell   = subCell;
 
-    // 3) Rare, organic deep weathered rock-hide fissures (NOT harsh white cracks!)
-    float ridgeN = abs(n1 - 0.5) * 2.0 + abs(n2 - 0.5) * 0.45;
-    float crack = smoothstep(0.08, 0.32, ridgeN);
-    outCrack = crack;
+    // 3) Longitudinal weathered chitin striations & abrasive stone micro-grain
+    float stria = texture2D(uN, vec2(a * 20.0 + w1 * 0.35, s * 0.045 + id * 0.09)).b;
+    float micro = tFine.b;
 
-    // Extra sculpted ruggedness on the front brow rings (s < 2.4*R) so the head ahead of the rider has rich depth!
-    float browBoost = 1.0 + 0.30 * (1.0 - smoothstep(0.0, R * 2.5, s));
+    // Rich extra sculptural definition on the front brow rings (s < 2.5*R) right in front of the rider!
+    float browBoost = 1.0 + 0.28 * (1.0 - smoothstep(0.0, R * 2.5, s));
 
-    float h = groove * 0.18 * R * 0.26
-            + lip * 0.065 * browBoost
-            + (n1 * 0.30 + fold * 0.26 + n2 * 0.18 + n3 * 0.085 * nearf + micro * 0.032 * fine) * 0.36 * browBoost
-            - (1.0 - crack) * 0.075;
+    float h = groove * 0.19 * R * 0.26
+            + lip * 0.068 * browBoost
+            + (plateCell * 0.155 + subCell * 0.090 * nearf) * 0.46 * browBoost
+            + (tCoarse.a * 0.24 + tMed.a * 0.14 + stria * 0.10 + micro * 0.055 * fine) * 0.34 * browBoost;
     return h;
   }
 
@@ -321,52 +319,53 @@ const WORM_FRAG = /* glsl */ `
     vec3 q3 = vW - uCam;
     float d = length(q3);
     vec3 v = q3 / max(0.001, d);
-    float nearf = exp(-d * 0.022);
-    float fine = exp(-d * 0.045);
+    float nearf = exp(-d * 0.020);
+    float fine = exp(-d * 0.042);
 
-    float groove, crack, fold, n1a, n2a;
-    float h0 = evalCarapaceRelief(s, a, R, nearf, fine, groove, crack, fold, n1a, n2a);
+    float groove, plateCell, subCell, n1a, n2a;
+    float h0 = evalCarapaceRelief(s, a, R, nearf, fine, groove, plateCell, subCell, n1a, n2a);
 
-    // True per-pixel finite-difference tangent-space normal (silky organic relief, ZERO 2x2 pixel stair-stepping!)
-    float g0, c0, f0, x0, y0;
-    float ds = mix(0.028, 0.11, clamp(d / 75.0, 0.0, 1.0));
+    // True per-pixel finite-difference tangent-space normal (razor-sharp organic hide scales, ZERO 2x2 pixel blocks!)
+    float g0, p0, s0, x0, y0;
+    float ds = mix(0.024, 0.10, clamp(d / 75.0, 0.0, 1.0));
     float da = ds / max(1.0, 6.2831853 * R);
-    float hs = evalCarapaceRelief(s + ds, a, R, nearf, fine, g0, c0, f0, x0, y0);
-    float ha = evalCarapaceRelief(s, a + da, R, nearf, fine, g0, c0, f0, x0, y0);
+    float hs = evalCarapaceRelief(s + ds, a, R, nearf, fine, g0, p0, s0, x0, y0);
+    float ha = evalCarapaceRelief(s, a + da, R, nearf, fine, g0, p0, s0, x0, y0);
 
-    float dhds = clamp((hs - h0) / ds, -1.35, 1.35);
-    float dhda = clamp((ha - h0) / (da * 6.2831853 * R), -1.35, 1.35);
+    float dhds = clamp((hs - h0) / ds, -1.65, 1.65);
+    float dhda = clamp((ha - h0) / (da * 6.2831853 * R), -1.65, 1.65);
 
     vec3 baseN = normalize(vNn);
     vec3 T = normalize(vTan);
     vec3 B = normalize(vBitan);
-    float reliefStrength = mix(0.92, 0.58, clamp(d / 110.0, 0.0, 1.0));
+    float reliefStrength = mix(0.78, 0.50, clamp(d / 110.0, 0.0, 1.0));
     vec3 n = normalize(baseN - (T * dhds + B * dhda) * reliefStrength);
 
-    // Rich, cohesive weathered desert hide & stone carapace (smooth organic shading, ZERO busy camo or brick seams!)
+    // Rich ancient leviathan hide: dark volcanic crevices, weathered mineral-bronzed scale domes & dust settled in creases!
     vec4 hSample = texture2D(uH, vW.xz / uTileSize);
     float terrainY = hSample.r;
     float horizonSh = mix(0.38, 1.0, hSample.a);
 
-    float dust = smoothstep(0.42, 1.02, n.y * 0.80 + n1a * 0.45 - 0.28) * (0.35 + 0.65 * n2a);
+    float crease = clamp((1.0 - plateCell) * 0.72 + (1.0 - subCell) * 0.38 * nearf, 0.0, 1.0);
+    float dust = smoothstep(0.38, 0.98, n.y * 0.76 + crease * 0.42 + n1a * 0.34 - 0.28) * (0.35 + 0.65 * n2a);
 
-    vec3 darkHide = vec3(0.052, 0.030, 0.021) * mix(vec3(1.0), vSkin, 0.65);
-    vec3 midHide  = vec3(0.158, 0.090, 0.054) * vSkin;
-    vec3 wornLip  = vec3(0.240, 0.142, 0.088) * vSkin;
-    vec3 alb = mix(darkHide, midHide, clamp(n1a * 0.45 + fold * 0.35 + n2a * 0.20, 0.0, 1.0));
-    // Subtle sun-abraded mineral wear along raised plate edges & natural hide folds
-    float wornEdge = smoothstep(0.08, 0.22, f) * (1.0 - smoothstep(0.26, 0.60, f)) * (0.4 + 0.6 * fold);
-    alb = mix(alb, wornLip, wornEdge * 0.34);
-    // Warm desert dust settles naturally across upward hide pockets & shallow folds
-    alb = mix(alb, vec3(0.415, 0.212, 0.100), dust * 0.28);
+    vec3 darkHide = vec3(0.045, 0.026, 0.019) * mix(vec3(1.0), vSkin, 0.65);
+    vec3 midHide  = vec3(0.155, 0.088, 0.052) * vSkin;
+    vec3 wornDome = vec3(0.255, 0.152, 0.092) * vSkin;
+    vec3 alb = mix(darkHide, midHide, clamp(n1a * 0.45 + plateCell * 0.35 + n2a * 0.20, 0.0, 1.0));
+    // Sun-abraded mineral patina on convex Voronoi scale crowns & raised ring lips!
+    float wornEdge = smoothstep(0.08, 0.22, f) * (1.0 - smoothstep(0.26, 0.58, f)) * (0.4 + 0.6 * plateCell);
+    alb = mix(alb, wornDome, wornEdge * 0.36 + plateCell * subCell * 0.14 * nearf);
+    // Warm Saharan sand dust settles softly in creases & upward pockets
+    alb = mix(alb, vec3(0.415, 0.212, 0.100), dust * (0.20 + 0.18 * crease));
 
     // Sand clings where the leviathan plows through dunes!
     float low = smoothstep(3.2, 0.2, vW.y - terrainY);
     alb = mix(alb, vec3(0.40, 0.185, 0.082), low * (0.24 + 0.48 * n2a));
-    // Subtle organic ambient occlusion inside plate seams & weathered hide fissures!
-    alb *= mix(0.14, 1.0, groove)
-         * mix(0.62, 1.0, crack)
-         * mix(0.84, 1.06, fold);
+    // Deep ambient occlusion inside overlapping ring seams & natural soft shadows inside organic hide creases!
+    alb *= mix(0.13, 1.0, groove)
+         * mix(0.66, 1.03, plateCell)
+         * mix(1.0, mix(0.84, 1.03, subCell), nearf * 0.68);
 
     // Ground-contact shadow darkening + real rider boot/hook contact AO!
     float rest = smoothstep(1.5, 0.0, vW.y - terrainY);
@@ -374,7 +373,8 @@ const WORM_FRAG = /* glsl */ `
     float sh = horizonSh;
     float ndl = max(dot(n, uSun), 0.0);
     vec3 halfVec = normalize(uSun - v);
-    float sp = pow(max(dot(n, halfVec), 0.0), 30.0) * 0.095 * (1.0 - dust * 0.65) * crack;
+    // Dry waxy-chitin / weathered stone micro-specular catching beveled organic scale rims!
+    float sp = pow(max(dot(n, halfVec), 0.0), 36.0) * 0.13 * (1.0 - dust * 0.65) * plateCell;
 
     if (d < 45.0) {
       float tAO = mix(1.0, touchedAO(vW), smoothstep(45.0, 30.0, d));
@@ -465,6 +465,49 @@ function createSmoothWormNoiseTexture() {
   const n16 = makeGradNoise(16);
   const n32 = makeGradNoise(32);
   const n64 = makeGradNoise(64);
+
+  // Seamless periodic organic Voronoi cellular hide generator (returns smooth beveled f2 - f1 dome distance!)
+  const makePeriodicVoronoi = (cells) => {
+    const px = new Float32Array(cells * cells);
+    const py = new Float32Array(cells * cells);
+    for (let i = 0; i < px.length; i++) {
+      px[i] = 0.14 + rand() * 0.72;
+      py[i] = 0.14 + rand() * 0.72;
+    }
+    return (u, v) => {
+      const gx = u * cells;
+      const gy = v * cells;
+      const ix = Math.floor(gx);
+      const iy = Math.floor(gy);
+      const fx = gx - ix;
+      const fy = gy - iy;
+      let d1 = 99;
+      let d2 = 99;
+      for (let oy = -1; oy <= 1; oy++) {
+        const cy = ((iy + oy) % cells + cells) % cells;
+        const row = cy * cells;
+        for (let ox = -1; ox <= 1; ox++) {
+          const cx = ((ix + ox) % cells + cells) % cells;
+          const idx = row + cx;
+          const dx = ox + px[idx] - fx;
+          const dy = oy + py[idx] - fy;
+          const dist = Math.hypot(dx, dy);
+          if (dist < d1) {
+            d2 = d1;
+            d1 = dist;
+          } else if (dist < d2) {
+            d2 = dist;
+          }
+        }
+      }
+      // Smooth beveled organic cell edge (0 inside deep hide crease, ~1 across convex keratin dome!)
+      return clamp01((d2 - d1) * 1.65);
+    };
+  };
+
+  const vorCoarse = makePeriodicVoronoi(10); // Irregular coarse elephant/reptilian armor plates
+  const vorMed = makePeriodicVoronoi(20);    // Irregular medium dermal scales
+
   const toHalf = THREE.DataUtils.toHalfFloat;
   const data = new Uint16Array(N * N * 4);
   for (let iy = 0; iy < N; iy++) {
@@ -472,12 +515,17 @@ function createSmoothWormNoiseTexture() {
     for (let ix = 0; ix < N; ix++) {
       const u = ix / N;
       const fbm = clamp01(0.5 + 0.36 * (n4(u, v) * 0.48 + n8(u, v) * 0.27 + n16(u, v) * 0.14 + n32(u, v) * 0.07 + n64(u, v) * 0.04));
-      const hVal = toHalf(fbm);
+      const grain = clamp01(0.5 + 0.42 * (n16(u, v) * 0.35 + n32(u, v) * 0.40 + n64(u, v) * 0.25));
+      // Organic domain-warped UV for natural irregular reptile/elephant hide scales (zero geometric grid!)
+      const wu = (u + n8(u, v) * 0.024 + 1.0) % 1.0;
+      const wv = (v + n8(v, u) * 0.024 + 1.0) % 1.0;
+      const vR = vorCoarse(wu, wv);
+      const vG = vorMed(wu, wv);
       const o = (iy * N + ix) * 4;
-      data[o] = hVal;
-      data[o + 1] = hVal;
-      data[o + 2] = hVal;
-      data[o + 3] = hVal;
+      data[o]     = toHalf(vR);
+      data[o + 1] = toHalf(vG);
+      data[o + 2] = toHalf(grain);
+      data[o + 3] = toHalf(fbm);
     }
   }
   const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat, THREE.HalfFloatType);

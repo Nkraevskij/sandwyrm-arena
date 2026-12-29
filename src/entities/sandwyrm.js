@@ -2283,14 +2283,15 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       touchPts[2].x = tmpPinLeftW.x; touchPts[2].y = tmpPinLeftW.y; touchPts[2].z = tmpPinLeftW.z; touchPts[2].r = 0.72;
       touchPts[3].x = tmpPinRightW.x; touchPts[3].y = tmpPinRightW.y; touchPts[3].z = tmpPinRightW.z; touchPts[3].r = 0.72;
 
-      // Real taut braided cable physics: subtle natural drape at cruise, snapping razor-taut under Surge/Drift/Turn!
+      // Real taut braided cable physics: unmistakable asymmetric tension when hauling a turn
+      // (pulling cable snaps razor-taut, slack side drapes visibly in the desert wind!)
       const speedNorm = Math.min(1.4, state.speed / 38.0);
-      const pullDir = flankAmt * 0.95 + riderSpring.tug * 0.60;
-      const baseSag = Math.max(0.018, 0.085 - state.surgeFactor * 0.060 - Math.abs(flankAmt) * 0.055 - (state.isAirborne ? 0.03 : 0));
-      const leftSag = Math.max(0.012, baseSag - Math.max(0, pullDir) * 0.050 + Math.max(0, -pullDir) * 0.040);
-      const rightSag = Math.max(0.012, baseSag - Math.max(0, -pullDir) * 0.050 + Math.max(0, pullDir) * 0.040);
-      const leftTension = Math.max(0.55, Math.min(1.0, 0.72 + state.surgeFactor * 0.25 + Math.max(0, pullDir) * 0.26));
-      const rightTension = Math.max(0.55, Math.min(1.0, 0.72 + state.surgeFactor * 0.25 + Math.max(0, -pullDir) * 0.26));
+      const pullDir = flankAmt * 0.95 + riderSpring.tug * 0.85;
+      const baseSag = Math.max(0.016, 0.090 - state.surgeFactor * 0.065 - Math.abs(flankAmt) * 0.055 - (state.isAirborne ? 0.03 : 0));
+      const leftSag = Math.max(0.010, baseSag - Math.max(0, pullDir) * 0.075 + Math.max(0, -pullDir) * 0.095);
+      const rightSag = Math.max(0.010, baseSag - Math.max(0, -pullDir) * 0.075 + Math.max(0, pullDir) * 0.095);
+      const leftTension = Math.max(0.35, Math.min(1.0, 0.68 + state.surgeFactor * 0.28 + Math.max(0, pullDir) * 0.34 - Math.max(0, -pullDir) * 0.28));
+      const rightTension = Math.max(0.35, Math.min(1.0, 0.68 + state.surgeFactor * 0.28 + Math.max(0, -pullDir) * 0.34 - Math.max(0, pullDir) * 0.28));
 
       // Weld each rope directly into the exact center of each curled closed fist (palm midpoint -> ZERO gap!)
       if (riderBones.LeftHandMiddle1) {

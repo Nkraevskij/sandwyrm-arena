@@ -59,8 +59,8 @@ function dF(e, { late = RIDER_CFG.late } = RIDER_CFG) {
 
 const pF = 9.2;
 const mF = 0.82;
-const hF = 6.8;
-const gF = 0.78;
+const hF = 8.2;
+const gF = 0.76;
 const SUB_DT = 1 / 120;
 
 export function createRiderSpringState() {
@@ -179,16 +179,16 @@ const BASE_POSE = {
   right: [-0.43, 0, -0.23, -0.6, 0, 0],
 };
 
-const vY = { back: 0.19, down: 0.12 };
-const yY = { back: 0.38, down: 0.2 };
-const bY = [-0.12, -0.95, -0.3];
-const xY = 0.26;
-const SY = 0.12;
+const vY = { back: 0.42, down: 0.22 };
+const yY = { back: 0.48, down: 0.24 };
+const bY = [-0.62, -0.78, -0.68];
+const xY = 0.28;
+const SY = 0.16;
 const CY = [0, 1, 2].map((i) => ((i ? 1 : -1) * BASE_POSE.hand[i] + BASE_POSE.other[i]) * 0.5);
 const lY = 0.53;
 const uY = 0.09;
 const dY = 0.985;
-const fY = 0.07;
+const fY = 0.34;
 
 const wY = {
   ...BASE_POSE,
@@ -576,12 +576,17 @@ export function computeRiderPose(
     lineL.toArray(S.haul2.to);
   }
 
-  S.hip[0] -= 0.22 * w;
-  S.hip[1] -= 0.065 * D;
-  S.turn[0] -= 0.20 * w;
-  S.bank += 0.20 * w;
-  S.arch += 0.16 * w + SY * ee;
-  S.twist += xY * ee - 0.45 * w;
+  // Full-body physical cable haul on normal turns: deep knee brace, weight thrown back-and-sideways,
+  // pulling fist yanked hard to the hip while outer arm extends forward along the slack cable!
+  S.hip[0] -= 0.34 * w;
+  S.hip[1] -= 0.145 * D;
+  S.hip[2] -= 0.13 * D;
+  S.turn[0] -= 0.36 * w;
+  S.turn[1] -= 0.16 * D;
+  S.bank += 0.34 * w;
+  S.bend -= 0.12 * D;
+  S.arch += 0.26 * w + SY * ee;
+  S.twist += xY * ee - 0.62 * w;
 
   for (let i = 0; i < 3; i++) {
     const sgn = i ? 1 : -1;
