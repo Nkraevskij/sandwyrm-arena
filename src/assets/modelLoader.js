@@ -281,11 +281,11 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
           playerSeamGlint = deepJoint * upperArc;
         }
 
-        // Warm dusty-rose fleshy inner maw rim, pale bone teeth & deep dark throat on worm head!
+        // Warm dusty-rose fleshy inner maw rim, pale bone teeth & deep dark throat at the very front tip of worm head!
         if (uIsHead > 0.5) {
-          float radial = length(vWormLocalPos.xy);
-          float frontFace = smoothstep(-0.18, -0.36, vWormLocalPos.z);
-          float innerMouth = frontFace * (1.0 - smoothstep(0.20, 0.38, radial));
+          float radial = length(vec2(vWormLocalPos.x, vWormLocalPos.y - 0.36));
+          float frontFace = smoothstep(-0.62, -0.82, vWormLocalPos.z);
+          float innerMouth = frontFace * (1.0 - smoothstep(0.18, 0.34, radial));
           if (innerMouth > 0.01) {
             float toothMask = smoothstep(0.05, 0.16, origLum) * smoothstep(0.07, 0.24, radial);
             float deepThroat = (1.0 - smoothstep(0.05, 0.18, radial));
@@ -320,6 +320,21 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         `
       )
       .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `
+        #include <roughnessmap_fragment>
+        // Dry weathered desert stone/chitin roughness range (prevents wet/plastic specular glare from source ORM map!)
+        roughnessFactor = clamp(mix(0.76, 0.96, roughnessFactor), 0.74, 0.97);
+        `
+      )
+      .replace(
+        '#include <metalnessmap_fragment>',
+        /* glsl */ `
+        #include <metalnessmap_fragment>
+        metalnessFactor = clamp(metalnessFactor * 0.12, 0.0, 0.08);
+        `
+      )
+      .replace(
         '#include <emissivemap_fragment>',
         /* glsl */ `
         #include <emissivemap_fragment>
@@ -332,7 +347,7 @@ function applySandstoneWormMaterial(mat, sandstoneTex, isHead = false, isPlayer 
         `
       );
   };
-  mat.customProgramCacheKey = () => `worm-sandstone-${isPlayer ? 'player' : 'bot'}-${isHead ? 'head' : 'body'}-v9`;
+  mat.customProgramCacheKey = () => `worm-sandstone-${isPlayer ? 'player' : 'bot'}-${isHead ? 'head' : 'body'}-v10`;
   mat.needsUpdate = true;
   return mat;
 }
