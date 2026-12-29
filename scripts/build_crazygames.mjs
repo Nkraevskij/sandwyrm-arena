@@ -11,7 +11,7 @@ import { fileURLToPath } from 'url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
-const ZIP_OUT = path.join(ROOT, 'sandwyrm-arena-crazygames.zip');
+const ZIP_OUT = path.join(ROOT, 'sandworm-io-crazygames.zip');
 
 // Exact runtime manifest (zero dead assets, zero raw source models/textures!)
 const RUNTIME_FILES = [
