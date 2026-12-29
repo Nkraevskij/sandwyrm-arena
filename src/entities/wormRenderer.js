@@ -314,10 +314,10 @@ const WORM_FRAG = /* glsl */ `
     vec3 baseN = normalize(vNn);
     vec3 T = normalize(vTan);
     vec3 B = normalize(vBitan);
-    float reliefStrength = mix(0.95, 0.66, clamp(d / 180.0, 0.0, 1.0));
+    float reliefStrength = mix(0.88, 0.62, clamp(d / 180.0, 0.0, 1.0));
     vec3 n = normalize(baseN - (T * dhds + B * dhda) * reliefStrength);
 
-    // Rich ancient leviathan hide: dark volcanic crevices, weathered mineral-bronzed scale domes & dust settled in creases!
+    // Rich ancient leviathan hide: dark volcanic crevices, weathered matte mineral-stone scales & dust settled in creases!
     vec4 hSample = texture2D(uH, vW.xz / uTileSize);
     float terrainY = hSample.r;
     float horizonSh = mix(0.38, 1.0, hSample.a);
@@ -327,11 +327,11 @@ const WORM_FRAG = /* glsl */ `
 
     vec3 darkHide = vec3(0.045, 0.026, 0.019) * mix(vec3(1.0), vSkin, 0.65);
     vec3 midHide  = vec3(0.155, 0.088, 0.052) * vSkin;
-    vec3 wornDome = vec3(0.255, 0.152, 0.092) * vSkin;
+    vec3 wornDome = vec3(0.245, 0.146, 0.088) * vSkin;
     vec3 alb = mix(darkHide, midHide, clamp(n1a * 0.45 + plateCell * 0.35 + n2a * 0.20, 0.0, 1.0));
     float wornEdge = smoothstep(0.08, 0.22, f) * (1.0 - smoothstep(0.26, 0.58, f)) * (0.4 + 0.6 * plateCell);
-    alb = mix(alb, wornDome, wornEdge * 0.36 + plateCell * subCell * 0.14 * nearf);
-    alb = mix(alb, vec3(0.415, 0.212, 0.100), dust * (0.20 + 0.18 * crease));
+    alb = mix(alb, wornDome, wornEdge * 0.24 + plateCell * subCell * 0.10 * nearf);
+    alb = mix(alb, vec3(0.415, 0.212, 0.100), dust * (0.22 + 0.20 * crease));
 
     // Sand clings where the leviathan plows through dunes!
     float low = smoothstep(3.2, 0.2, vW.y - terrainY);
@@ -346,7 +346,8 @@ const WORM_FRAG = /* glsl */ `
     float sh = horizonSh;
     float ndl = max(dot(n, uSun), 0.0);
     vec3 halfVec = normalize(uSun - v);
-    float sp = pow(max(dot(n, halfVec), 0.0), 36.0) * 0.13 * (1.0 - dust * 0.65) * plateCell;
+    // Dry matte desert stone/chitin micro-sheen (broad & restrained -> ZERO wet/plastic gloss!)
+    float sp = pow(max(dot(n, halfVec), 0.0), 12.0) * 0.022 * (1.0 - dust * 0.85) * plateCell;
 
     if (d < 45.0) {
       float tAO = mix(1.0, touchedAO(vW), smoothstep(45.0, 30.0, d));
@@ -356,9 +357,9 @@ const WORM_FRAG = /* glsl */ `
 
     vec3 c = alb * (SUN_COL * ndl * sh * (1.0 - 0.25 * rest) + ambientLight(n) * under) + SUN_COL * sp * sh * groove;
 
-    // Warm desert golden atmospheric rim light!
-    float rim = pow(clamp(1.0 - dot(n, -v), 0.0, 1.0), 3.6);
-    c += vec3(1.0, 0.60, 0.32) * rim * (0.10 + 0.85 * pow(max(dot(v, uSun), 0.0), 3.0)) * mix(0.28, 1.0, sh);
+    // Restrained dusty desert silhouette rim (keeps dry matte finish instead of glossy varnish!)
+    float rim = pow(clamp(1.0 - dot(n, -v), 0.0, 1.0), 4.8);
+    c += vec3(0.95, 0.58, 0.30) * rim * (0.04 + 0.24 * pow(max(dot(v, uSun), 0.0), 3.0)) * mix(0.25, 1.0, sh);
 
     // Deep dark crevices with subtle restrained ember glint (never harsh bright white stripes!)
     float seam = (1.0 - smoothstep(0.0, 0.08, f)) * smoothstep(0.50, 0.80, n1a + 0.18 * sin(uT * 1.6 - seg * 0.6));
