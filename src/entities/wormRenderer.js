@@ -80,6 +80,8 @@ const WORM_VERTEX_COMMON = /* glsl */ `
 
   varying vec3 vW;
   varying vec3 vNn;
+  varying vec3 vTan;
+  varying vec3 vBitan;
   varying vec3 vTint;
   varying vec3 vSkin;
   varying vec4 vS;
@@ -141,8 +143,8 @@ const WORM_VERTEX_COMMON = /* glsl */ `
     float r = R * rr;
 
     if (!maw) {
-      float amp = mix(0.5, 1.0, smoothstep(0.0, R * 2.0, s));
-      r += R * 0.11 * amp * (1.0 - f) * smoothstep(0.0, 0.14, f);
+      float amp = mix(0.82, 1.0, smoothstep(0.0, R * 1.8, s));
+      r += R * 0.115 * amp * (1.0 - f) * smoothstep(0.0, 0.14, f);
       float ride = 2.31 * R;
       float crest = pow(max(cos(ang), 0.0), 26.0) * smoothstep(4.0, 8.0, abs(s - ride)) * smoothstep(R, R * 3.0, s);
       r += R * 0.30 * crest * (1.0 - f) * smoothstep(0.0, 0.2, f) * smoothstep(0.0, 0.5, rr);
@@ -157,8 +159,14 @@ const WORM_VERTEX_COMMON = /* glsl */ `
       p += t * R * 0.42 * pow(abs(cos(ang * 2.5)), 0.7) * (maw ? aG.w : 1.0 - s / (R * 0.6));
     }
 
-    n = normalize(dir + t * 0.22 * (1.0 - f) + t * 0.8 * (1.0 - smoothstep(0.0, R * 1.5, s)));
+    // Balanced forward brow normal (prevents sun-bleaching the front head plates while keeping deep sculpted shading!)
+    n = normalize(dir + t * 0.24 * (1.0 - f) + t * 0.28 * (1.0 - smoothstep(0.0, R * 1.3, s)));
     if (maw) n = -dir;
+
+    // Smooth analytic tangent basis (vTan along spine +s, vBitan along circumference +ang) for razor-sharp per-pixel normals!
+    vec3 circDir = -up * sin(ang) + rt * cos(ang);
+    vTan = normalize(-t - n * dot(-t, n));
+    vBitan = normalize(circDir - n * dot(circDir, n));
 
     vS = vec4(s, ang, seg, R);
     vTint = aTint;
@@ -218,6 +226,8 @@ const WORM_FRAG = /* glsl */ `
 
   varying vec3 vW;
   varying vec3 vNn;
+  varying vec3 vTan;
+  varying vec3 vBitan;
   varying vec3 vTint;
   varying vec3 vSkin;
   varying vec4 vS;
@@ -227,16 +237,52 @@ const WORM_FRAG = /* glsl */ `
   const vec3 SUN_COL = vec3(1.0, 0.69, 0.46) * 4.55;
   const float STORM_WALL = 615.0;
 
-  vec3 bumpNormal(vec3 p, vec3 n, float h) {
-    vec3 dx = dFdx(p);
-    vec3 dy = dFdy(p);
-    float hx = dFdx(h);
-    float hy = dFdy(h);
-    vec3 r1 = cross(dy, n);
-    vec3 r2 = cross(n, dx);
-    float det = dot(dx, r1);
-    vec3 g = sign(det) * (hx * r1 + hy * r2);
-    return normalize(abs(det) * n - g + 1e-9 * n);
+  // Organic ancient desert leviathan hide & stone carapace relief (ZERO 2x2 pixel blocks & ZERO brick-wall grid!):
+  // Uses domain-warped multi-octave FBM, natural longitudinal hide folds, weathered fissures & fine dermal grain
+  // across BOTH the sculpted front brow plates AND the colossal body rings!
+  float evalCarapaceRelief(float s, float a, float R, float nearf, float fine, out float outGroove, out float outCrack, out float outFold, out float outN1, out float outN2) {
+    float seg = s / (R * 0.66);
+    float f = fract(seg);
+    float id = floor(seg);
+
+    // Subtle organic domain warp so NO straight grid lines ever appear!
+    vec2 uvBase = vec2(a * 4.0, s * 0.068);
+    float w1 = texture2D(uN, uvBase + vec2(0.17, 0.43)).a - 0.5;
+    float w2 = texture2D(uN, uvBase * 2.1 + vec2(0.61, 0.19)).a - 0.5;
+    vec2 warp = vec2(w1 * 0.14 + w2 * 0.06, w2 * 0.10 - w1 * 0.05);
+
+    float n1 = texture2D(uN, uvBase + warp + id * 0.137).a;
+    float n2 = texture2D(uN, vec2(a * 11.5, s * 0.22) + warp * 1.6).a;
+    float n3 = texture2D(uN, vec2(a * 29.0, s * 0.58) + warp * 0.8).a;
+    float micro = texture2D(uN, vec2(a * 64.0, s * 1.35)).a;
+    outN1 = n1;
+    outN2 = n2;
+
+    // 1) Deep organic overlapping ring groove + gently beveled leading armor lip (slightly wavy edge via n1/n2!)
+    float fWavy = clamp(f + (n2 - 0.5) * 0.045, 0.0, 1.0);
+    float groove = smoothstep(0.0, 0.095, fWavy) * smoothstep(1.0, 0.915, fWavy);
+    float lip = smoothstep(0.05, 0.22, fWavy) * (1.0 - smoothstep(0.28, 0.68, fWavy));
+    outGroove = groove;
+
+    // 2) Natural longitudinal hide-grain ridges & organic muscular folds (flows along spine like elephant/whale armor!)
+    float fold1 = texture2D(uN, vec2(a * 18.0 + w1 * 0.45, s * 0.045 + id * 0.08)).a;
+    float fold2 = texture2D(uN, vec2(a * 9.0 - w2 * 0.35, s * 0.12 + id * 0.19)).a;
+    float fold = fold1 * 0.55 + fold2 * 0.45;
+    outFold = fold;
+
+    // 3) Rare, organic deep weathered rock-hide fissures (NOT harsh white cracks!)
+    float ridgeN = abs(n1 - 0.5) * 2.0 + abs(n2 - 0.5) * 0.45;
+    float crack = smoothstep(0.08, 0.32, ridgeN);
+    outCrack = crack;
+
+    // Extra sculpted ruggedness on the front brow rings (s < 2.4*R) so the head ahead of the rider has rich depth!
+    float browBoost = 1.0 + 0.30 * (1.0 - smoothstep(0.0, R * 2.5, s));
+
+    float h = groove * 0.18 * R * 0.26
+            + lip * 0.065 * browBoost
+            + (n1 * 0.30 + fold * 0.26 + n2 * 0.18 + n3 * 0.085 * nearf + micro * 0.032 * fine) * 0.36 * browBoost
+            - (1.0 - crack) * 0.075;
+    return h;
   }
 
   vec3 ambientLight(vec3 n) {
@@ -267,58 +313,68 @@ const WORM_FRAG = /* glsl */ `
     float R = vS.w;
     float seg = vS.z;
     float f = fract(seg);
-    float id = floor(seg);
     float a = vS.y / 6.2831853;
 
-    vec2 q = vec2(a * 4.0, s * 0.07);
-    vec4 n1 = texture2D(uN, q + id * 0.137);
-    vec4 n2 = texture2D(uN, vec2(a * 11.0, s * 0.21));
-    vec4 n3 = texture2D(uN, vec2(a * 30.0, s * 0.62));
     float dn = texture2D(uN, vec2(a * 7.0, s * 0.11)).a;
     if (vDie > 0.0 && dn < vDie * 1.25) discard;
 
     vec3 q3 = vW - uCam;
     float d = length(q3);
     vec3 v = q3 / max(0.001, d);
-    float nearf = exp(-d * 0.025);
+    float nearf = exp(-d * 0.022);
+    float fine = exp(-d * 0.045);
 
-    // Crisp overlapping plate grooves, weathered stone cracks & smooth close-up micro-scales (ZERO 8-bit blockiness!)
-    float groove = smoothstep(0.0, 0.09, f) * smoothstep(1.0, 0.93, f);
-    float crack = smoothstep(0.38, 0.52, abs(n1.a - 0.5) * 2.0 + 0.36 + n2.a * 0.1);
-    float hgt = (n1.a * 0.28 + n2.a * 0.14 + n3.a * 0.030 * nearf) * R * 0.14 + groove * 0.085 * R * 0.35 - (1.0 - crack) * 0.04;
+    float groove, crack, fold, n1a, n2a;
+    float h0 = evalCarapaceRelief(s, a, R, nearf, fine, groove, crack, fold, n1a, n2a);
 
-    float rg = fract(seg * 5.0);
-    float rb = smoothstep(0.0, 0.32, rg) * smoothstep(1.0, 0.68, rg);
-    float lg = abs(fract(a * 26.0 + 0.5 * mod(floor(seg * 5.0), 2.0)) - 0.5) * 2.0;
-    float sc = rb * smoothstep(0.0, 0.28, 1.0 - lg);
-    float fine = exp(-d * 0.055);
-    hgt += sc * 0.038 * fine * (0.45 + 0.55 * n2.a);
+    // True per-pixel finite-difference tangent-space normal (silky organic relief, ZERO 2x2 pixel stair-stepping!)
+    float g0, c0, f0, x0, y0;
+    float ds = mix(0.028, 0.11, clamp(d / 75.0, 0.0, 1.0));
+    float da = ds / max(1.0, 6.2831853 * R);
+    float hs = evalCarapaceRelief(s + ds, a, R, nearf, fine, g0, c0, f0, x0, y0);
+    float ha = evalCarapaceRelief(s, a + da, R, nearf, fine, g0, c0, f0, x0, y0);
 
-    vec3 n = bumpNormal(vW, normalize(vNn), hgt * 0.58);
+    float dhds = clamp((hs - h0) / ds, -1.35, 1.35);
+    float dhda = clamp((ha - h0) / (da * 6.2831853 * R), -1.35, 1.35);
 
-    // Rich weathered desert carapace modulated cleanly by skin/bot tone + clinging sunlit desert sand!
+    vec3 baseN = normalize(vNn);
+    vec3 T = normalize(vTan);
+    vec3 B = normalize(vBitan);
+    float reliefStrength = mix(0.92, 0.58, clamp(d / 110.0, 0.0, 1.0));
+    vec3 n = normalize(baseN - (T * dhds + B * dhda) * reliefStrength);
+
+    // Rich, cohesive weathered desert hide & stone carapace (smooth organic shading, ZERO busy camo or brick seams!)
     vec4 hSample = texture2D(uH, vW.xz / uTileSize);
     float terrainY = hSample.r;
     float horizonSh = mix(0.38, 1.0, hSample.a);
 
-    float dust = smoothstep(0.45, 1.05, n.y * 0.9 + n1.a * 0.75 - 0.32) * (0.35 + 0.65 * n2.a);
-    vec3 darkStone = vec3(0.058, 0.032, 0.022) * mix(vec3(1.0), vSkin, 0.65);
-    vec3 warmStone = vec3(0.205, 0.114, 0.066) * vSkin;
-    vec3 alb = mix(darkStone, warmStone, n1.a * 0.55 + n2.a * 0.45);
-    alb = mix(alb, vec3(0.460, 0.235, 0.108), dust * 0.38);
+    float dust = smoothstep(0.42, 1.02, n.y * 0.80 + n1a * 0.45 - 0.28) * (0.35 + 0.65 * n2a);
+
+    vec3 darkHide = vec3(0.052, 0.030, 0.021) * mix(vec3(1.0), vSkin, 0.65);
+    vec3 midHide  = vec3(0.158, 0.090, 0.054) * vSkin;
+    vec3 wornLip  = vec3(0.240, 0.142, 0.088) * vSkin;
+    vec3 alb = mix(darkHide, midHide, clamp(n1a * 0.45 + fold * 0.35 + n2a * 0.20, 0.0, 1.0));
+    // Subtle sun-abraded mineral wear along raised plate edges & natural hide folds
+    float wornEdge = smoothstep(0.08, 0.22, f) * (1.0 - smoothstep(0.26, 0.60, f)) * (0.4 + 0.6 * fold);
+    alb = mix(alb, wornLip, wornEdge * 0.34);
+    // Warm desert dust settles naturally across upward hide pockets & shallow folds
+    alb = mix(alb, vec3(0.415, 0.212, 0.100), dust * 0.28);
 
     // Sand clings where the leviathan plows through dunes!
     float low = smoothstep(3.2, 0.2, vW.y - terrainY);
-    alb = mix(alb, vec3(0.42, 0.195, 0.086), low * (0.25 + 0.5 * n2.a));
-    alb *= mix(0.14, 1.0, groove) * mix(0.48, 1.0, crack) * mix(1.0, mix(0.68, 1.04, sc), fine * 0.72);
+    alb = mix(alb, vec3(0.40, 0.185, 0.082), low * (0.24 + 0.48 * n2a));
+    // Subtle organic ambient occlusion inside plate seams & weathered hide fissures!
+    alb *= mix(0.14, 1.0, groove)
+         * mix(0.62, 1.0, crack)
+         * mix(0.84, 1.06, fold);
 
-    // Ground-contact shadow darkening + subtle dune-cloud veil + real rider boot/hook contact AO!
+    // Ground-contact shadow darkening + real rider boot/hook contact AO!
     float rest = smoothstep(1.5, 0.0, vW.y - terrainY);
-    float under = (1.0 - 0.45 * rest) * clamp((dot(normalize(vNn), vec3(0.0, 1.0, 0.0)) + 0.75) * 0.9, 0.15, 1.0);
+    float under = (1.0 - 0.45 * rest) * clamp((dot(baseN, vec3(0.0, 1.0, 0.0)) + 0.75) * 0.9, 0.15, 1.0);
     float sh = horizonSh;
     float ndl = max(dot(n, uSun), 0.0);
     vec3 halfVec = normalize(uSun - v);
-    float sp = pow(max(dot(n, halfVec), 0.0), 26.0) * 0.085 * (1.0 - dust * 0.6);
+    float sp = pow(max(dot(n, halfVec), 0.0), 30.0) * 0.095 * (1.0 - dust * 0.65) * crack;
 
     if (d < 45.0) {
       float tAO = mix(1.0, touchedAO(vW), smoothstep(45.0, 30.0, d));
@@ -329,12 +385,12 @@ const WORM_FRAG = /* glsl */ `
     vec3 c = alb * (SUN_COL * ndl * sh * (1.0 - 0.25 * rest) + ambientLight(n) * under) + SUN_COL * sp * sh * groove;
 
     // Warm desert golden atmospheric rim light!
-    float rim = pow(clamp(1.0 - dot(n, -v), 0.0, 1.0), 3.5);
-    c += vec3(1.0, 0.62, 0.34) * rim * (0.12 + 0.95 * pow(max(dot(v, uSun), 0.0), 3.0)) * mix(0.3, 1.0, sh);
+    float rim = pow(clamp(1.0 - dot(n, -v), 0.0, 1.0), 3.6);
+    c += vec3(1.0, 0.60, 0.32) * rim * (0.10 + 0.85 * pow(max(dot(v, uSun), 0.0), 3.0)) * mix(0.28, 1.0, sh);
 
     // Deep dark crevices with subtle restrained ember glint (never harsh bright white stripes!)
-    float seam = (1.0 - smoothstep(0.0, 0.08, f)) * smoothstep(0.50, 0.80, n1.a + 0.18 * sin(uT * 1.6 - seg * 0.6));
-    c += vTint * seam * 0.26;
+    float seam = (1.0 - smoothstep(0.0, 0.08, f)) * smoothstep(0.50, 0.80, n1a + 0.18 * sin(uT * 1.6 - seg * 0.6));
+    c += vTint * seam * 0.24;
 
     // Deep striated glowing baleen-toothed inner maw!
     if (vMaw > 0.0) {

@@ -653,12 +653,12 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
       if (u2 < 1.0) {
         float w = 1.0 - u2;
         float bump = w * w * (3.0 - 2.0 * w);
-        // Subtle living sand tremor pulsing along the rolling ridge
-        float tremor = 1.0 + 0.055 * sin(tSec * 12.0 - (float(i) + t) * 2.4 + (d.x - d.y) * 0.35);
-        float h = bump * s * 5.0 * tremor;
+        // Subtle living sand tremor pulsing along the rolling ridge (graceful 2.1m wave, never blocks view!)
+        float tremor = 1.0 + 0.04 * sin(tSec * 10.0 - (float(i) + t) * 2.2 + (d.x - d.y) * 0.30);
+        float h = bump * s * 2.1 * tremor;
         if (h > maxH) {
           maxH = h;
-          float dhdu = -6.0 * w * (1.0 - w) * (s * 5.0) / max(r * r, 9.0);
+          float dhdu = -6.0 * w * (1.0 - w) * (s * 2.1) / max(r * r, 9.0);
           maxGrad = d * dhdu;
         }
         mask = max(mask, bump * s);
@@ -900,8 +900,10 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         // Live analytical 3D traveling sand bulge + sunken 3D entry/exit funnel craters!
         vec4 diveW = evalDiveWave(sandXZ, uTime);
         if (diveW.w > 0.005) {
-          g += diveW.yz * 1.60;
+          g += diveW.yz * 1.15;
         }
+        // Soften rigid wind-ripples across freshly churned underground sand wave (silky sliding sand, NO black tiger stripes!)
+        ripSuppress = clamp(max(ripSuppress, diveW.w * 0.72), 0.0, 1.0);
         vec4 pierceCr = evalPierceCraters(sandXZ);
         if (pierceCr.w > 0.002 || abs(pierceCr.x) > 0.02) {
           g += pierceCr.yz * 1.45;
@@ -958,11 +960,11 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         if (cut > 0.02) {
           rip += ((r3.xy - 0.5) * 1.45 * nearF + (texture2D(uRippleTex, sandXZ.yx * 0.20).xy - 0.5) * 0.85 * midF) * cut * (1.0 - T.b * 0.65);
         }
-        // Living cascading churned sand clods sliding over the moving underground Dive mound
+        // Gentle silky cascading sand texture sliding over the moving underground Dive wave (no harsh black stripes!)
         if (diveW.w > 0.02) {
-          vec4 rSlide1 = texture2D(uRippleTex, sandXZ * 0.26 + vec2(uTime * 0.32, -uTime * 0.28));
-          vec4 rSlide2 = texture2D(uRippleTex, sandXZ.yx * 0.52 + vec2(-uTime * 0.48, uTime * 0.35));
-          rip += ((rSlide1.xy - 0.5) * 1.95 + (rSlide2.xy - 0.5) * 1.15) * diveW.w * nearF;
+          vec4 rSlide1 = texture2D(uRippleTex, sandXZ * 0.16 + vec2(uTime * 0.24, -uTime * 0.20));
+          vec4 rSlide2 = texture2D(uRippleTex, sandXZ.yx * 0.34 + vec2(-uTime * 0.32, uTime * 0.26));
+          rip += ((rSlide1.xy - 0.5) * 0.38 + (rSlide2.xy - 0.5) * 0.22) * diveW.w * nearF * sunRippleVis;
         }
         lee *= nearF * min(hold, 1.0) * sunRippleVis * (1.0 - ripSuppress);
 

@@ -320,10 +320,12 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     // Subtle heroic 3/4 Surge angle swing (exact reference re = -0.5 * x * (1-drift) * (1-lift))
     const surgeOrbit = -0.32 * xSurge * (1 - driftFactor) * (1 - liftBlend) * lerp(1, 0.6, portrait);
 
-    // Dive & Airborne framing boost
-    back += divePull * 5.0 + airPull * 1.8;
-    up += divePull * 2.8 + airPull * 0.5;
-    high -= airPull * 0.8;
+    // Dive & Airborne framing boost: smoothly cranes UP & BACK during underground Dive so the player
+    // has a wide, crystal-clear tactical view over the rolling sand wave (never blocked by the mound!)
+    back += divePull * 12.5 + airPull * 1.8;
+    up += divePull * 10.5 + airPull * 0.5;
+    ahead += divePull * 10.0;
+    high -= divePull * 1.5 + airPull * 0.8;
 
     // Smoothly crane-blend to High Tactical Overview when C is toggled!
     back = lerp(back, 40 + gScale * 3.0, liftBlend);
