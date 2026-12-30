@@ -17,19 +17,19 @@ import {
 } from './wormRenderer.js';
 
 /**
- * Noticeable, logical sandwyrm girth progression:
- * - Starts at the exact base spawn size (100m -> R=3.59m, 1.00x)
- * - Clearly thickens as you eat crystals & grow:
- *     200m -> R=4.02m (+12%)
- *     300m -> R=4.36m (+21%)
- *     400m -> R=4.65m (+30%)
- *     600m -> R=5.14m (+43%)
- * - Smoothly caps around R=5.65m (+57%) at extreme Leviathan length
+ * Monumental, unmistakable sandwyrm girth progression (shared by Player AND all 15 bots!):
+ * - Starts at the crisp hero spawn size (100m -> R=3.60m, 1.00x)
+ * - Grows dramatically thicker as you feast & reach giant length:
+ *     200m -> R=4.56m (+27%)
+ *     300m -> R=5.23m (+45%)
+ *     400m -> R=5.79m (+61%)
+ *     600m -> R=6.63m (+84%)
+ *     1000m+ -> smoothly caps around R=7.35m (>2.0x start girth!)
  */
 export function computeWormRadius(len) {
-  const base = 4.05 + (Math.sqrt(Math.max(0, len - 40)) - Math.sqrt(60)) * 0.122;
+  const base = 3.60 + (Math.sqrt(Math.max(0, len - 40)) - Math.sqrt(60)) * 0.195;
   if (base < 3.55) return 3.55;
-  return base > 5.65 ? 5.65 + Math.tanh((base - 5.65) / 1.05) * 0.65 : base;
+  return base > 6.45 ? 6.45 + Math.tanh((base - 6.45) / 1.25) * 0.90 : base;
 }
 
 /**
