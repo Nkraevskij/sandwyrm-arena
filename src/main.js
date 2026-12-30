@@ -629,8 +629,10 @@ async function init() {
     onToggleSfxMute: () => sound.toggleSfxMute(),
     onMobileSurge: (held) => input.setMobileSurge(held),
     onMobileDive: (held) => input.setMobileDive(held),
-    onMobileDrift: (dir) => input.setMobileDrift(dir),
+    onMobileDrift: (held) => input.setMobileDrift(held),
     onMobileSteer: (val, active) => input.setMobileSteer(val, active),
+    onMobileSteerVec: (x, y, active) => input.setMobileSteerVec(x, y, active),
+    onHaptic: (ms) => input.haptic(ms),
   });
   hud.setMode('start');
 
@@ -871,7 +873,28 @@ async function init() {
         steer = steerOverride;
       } else {
         const cmd = input.getSteerCommand();
-        if (cmd.mode === 'targetOffset') {
+        if (cmd.mode === 'touchVec') {
+          if (chaseCamera.getMode() === 'top') {
+            // Overhead ('top') 360-deg floating joystick: steer toward finger vector relative to fixed camHeading!
+            const mag = Math.hypot(cmd.x, cmd.y);
+            if (mag > 0.06) {
+              targetHeadingOpt = chaseCamera.getCamHeading() + Math.atan2(cmd.x, -cmd.y);
+              steer = 0;
+            } else {
+              steer = 0;
+            }
+          } else {
+            // Close / Chase: smooth horizontal steering curve with 0.06 deadzone (sharper when drifting!)
+            const absX = Math.abs(cmd.x);
+            if (absX < 0.06) {
+              steer = 0;
+            } else {
+              const norm = (absX - 0.06) / 0.94;
+              const curved = Math.sign(cmd.x) * norm * (0.62 + 0.38 * norm);
+              steer = cmd.drifting ? Math.sign(cmd.x) * Math.min(1, Math.abs(curved) * 1.35 + 0.25) : curved;
+            }
+          }
+        } else if (cmd.mode === 'targetOffset') {
           if (chaseCamera.getMode() === 'top') {
             // Fixed-compass Overhead ('top') 360-deg mouse steering: steer smoothly directly toward cursor on screen!
             const ptr = input.getPointer();
@@ -915,9 +938,15 @@ async function init() {
         stormLevel,
         onEvent: (type, strength) => {
           chaseCamera.onEvent(type, strength);
-          if (type === 'dive') sound.playDive();
-          else if (type === 'surface') sound.playBreach();
-          else if (type === 'land') sound.playLand(strength);
+          if (type === 'dive') {
+            sound.playDive();
+            input.haptic(10);
+          } else if (type === 'surface') {
+            sound.playBreach();
+            input.haptic(20);
+          } else if (type === 'land') {
+            sound.playLand(strength);
+          }
         },
         onImpact: (power) => chaseCamera.addShake(power),
         onSurgeDrop: (dx, dz, val) => crystals.spawnDropped(dx, dz, val),
@@ -964,6 +993,7 @@ async function init() {
             if (killedByPlayer) {
               hud.showKillBanner(botName, botLen);
               sound.playKill();
+              input.haptic(20);
               chaseCamera.addShake(0.95);
               if (botLen >= 180) onHappytime();
             }

@@ -32,6 +32,8 @@ export function createHud({
   onMobileDive,
   onMobileDrift,
   onMobileSteer,
+  onMobileSteerVec,
+  onHaptic,
   arenaRadius,
 }) {
   const startScreen = document.getElementById('start-screen');
@@ -72,9 +74,10 @@ export function createHud({
   const killBanner = document.getElementById('kill-banner');
   const mobileSurgeBtn = document.getElementById('mobile-surge-btn');
   const mobileDiveBtn = document.getElementById('mobile-dive-btn');
-  const mobileDriftPill = document.getElementById('mobile-drift-pill');
-  const touchSteerPill = document.getElementById('touch-steer-pill');
-  const touchSteerKnob = document.getElementById('touch-steer-knob');
+  const mobileDriftBtn = document.getElementById('mobile-drift-btn');
+  const touchSteerZone = document.getElementById('touch-steer-zone');
+  const touchJoystick = document.getElementById('touch-joystick');
+  const touchJoystickKnob = document.getElementById('touch-joystick-knob');
   const quickAudioBtn = document.getElementById('quick-audio-btn');
   const quickCamBtn = document.getElementById('quick-cam-btn');
   const quickFsBtn = document.getElementById('quick-fs-btn');
@@ -452,19 +455,22 @@ export function createHud({
   }
   preventTouchCallout(mobileSurgeBtn);
   preventTouchCallout(mobileDiveBtn);
-  preventTouchCallout(mobileDriftPill);
-  preventTouchCallout(touchSteerPill);
+  preventTouchCallout(mobileDriftBtn);
+  preventTouchCallout(touchSteerZone);
 
   // Multi-touch ergonomic mobile controls (independent pointerId per control so Steer + Surge/Dive/Drift work simultaneously!)
-  function bindHoldButton(btn, onHold) {
+  function bindHoldButton(btn, onHold, hapticMs = 0) {
     if (!btn) return;
     let activePtr = null;
     btn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       e.stopPropagation();
       activePtr = e.pointerId;
-      btn.setPointerCapture?.(e.pointerId);
+      try { btn.setPointerCapture?.(e.pointerId); } catch {}
       btn.classList.add('active');
+      if (hapticMs > 0 && !btn.classList.contains('locked')) {
+        onHaptic?.(hapticMs);
+      }
       onHold?.(true);
     });
     const end = (e) => {
@@ -478,82 +484,72 @@ export function createHud({
     btn.addEventListener('lostpointercapture', end);
   }
 
-  bindHoldButton(mobileSurgeBtn, onMobileSurge);
-  bindHoldButton(mobileDiveBtn, onMobileDive);
+  bindHoldButton(mobileSurgeBtn, onMobileSurge, 0);
+  bindHoldButton(mobileDiveBtn, onMobileDive, 0); // Dive haptic fires on actual Dive entry in main.js
+  bindHoldButton(mobileDriftBtn, onMobileDrift, 10);
 
-  // Split [↶ Drift | ↷ Drift] pill: tap OR slide thumb smoothly between left & right carve!
-  if (mobileDriftPill) {
-    let driftPtr = null;
-    const applyDriftAt = (clientX) => {
-      const rect = mobileDriftPill.getBoundingClientRect();
-      const dir = clientX < rect.left + rect.width * 0.5 ? -1 : 1;
-      mobileDriftPill.classList.toggle('drift-left', dir < 0);
-      mobileDriftPill.classList.toggle('drift-right', dir > 0);
-      onMobileDrift?.(dir);
-    };
-    mobileDriftPill.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      driftPtr = e.pointerId;
-      mobileDriftPill.setPointerCapture?.(e.pointerId);
-      applyDriftAt(e.clientX);
-    });
-    mobileDriftPill.addEventListener('pointermove', (e) => {
-      if (driftPtr === null || e.pointerId !== driftPtr) return;
-      e.preventDefault();
-      applyDriftAt(e.clientX);
-    });
-    const endDrift = (e) => {
-      if (driftPtr !== null && e.pointerId !== driftPtr) return;
-      driftPtr = null;
-      mobileDriftPill.classList.remove('drift-left', 'drift-right');
-      onMobileDrift?.(0);
-    };
-    mobileDriftPill.addEventListener('pointerup', endDrift);
-    mobileDriftPill.addEventListener('pointercancel', endDrift);
-    mobileDriftPill.addEventListener('lostpointercapture', endDrift);
-  }
-
-  // Left Horizontal Steering Slider Pill (< O >) with proportional precision curve
-  if (touchSteerPill && touchSteerKnob) {
+  // Floating invisible joystick across the entire left half of the screen (dynamic follow-limiter)
+  if (touchSteerZone && touchJoystick && touchJoystickKnob) {
     let steerPtr = null;
-    const setKnob = (norm) => {
-      const maxPx = Math.max(36, touchSteerPill.clientWidth * 0.5 - 32);
-      touchSteerKnob.style.transform = `translate(calc(-50% + ${(norm * maxPx).toFixed(1)}px), -50%)`;
-      touchSteerPill.classList.toggle('steer-left', norm < -0.14);
-      touchSteerPill.classList.toggle('steer-right', norm > 0.14);
+    let originX = 0;
+    let originY = 0;
+    const JOY_RADIUS = 50;
+
+    const placeJoystick = (ox, oy, dx, dy) => {
+      touchJoystick.style.transform = `translate3d(${ox.toFixed(1)}px, ${oy.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      touchJoystickKnob.style.transform = `translate3d(calc(-50% + ${dx.toFixed(1)}px), calc(-50% + ${dy.toFixed(1)}px), 0)`;
     };
-    const updateSteerAt = (clientX) => {
-      const rect = touchSteerPill.getBoundingClientRect();
-      const half = Math.max(36, rect.width * 0.5 - 26);
-      const raw = Math.max(-1, Math.min(1, (clientX - (rect.left + rect.width * 0.5)) / half));
-      const curved = Math.sign(raw) * Math.pow(Math.abs(raw), 1.15);
-      setKnob(raw);
-      onMobileSteer?.(curved, true);
+
+    const updateJoy = (clientX, clientY) => {
+      let dx = clientX - originX;
+      let dy = clientY - originY;
+      const dist = Math.hypot(dx, dy);
+      if (dist > JOY_RADIUS) {
+        // Softly pull joystick origin along with the finger for zero reversal lag!
+        const pull = dist - JOY_RADIUS;
+        originX += (dx / dist) * pull;
+        originY += (dy / dist) * pull;
+        dx = clientX - originX;
+        dy = clientY - originY;
+      }
+      placeJoystick(originX, originY, dx, dy);
+      const nx = Math.max(-1, Math.min(1, dx / JOY_RADIUS));
+      const ny = Math.max(-1, Math.min(1, dy / JOY_RADIUS));
+      if (onMobileSteerVec) onMobileSteerVec(nx, ny, true);
+      else onMobileSteer?.(nx, true);
     };
-    touchSteerPill.addEventListener('pointerdown', (e) => {
+
+    touchSteerZone.addEventListener('pointerdown', (e) => {
       e.preventDefault();
-      e.stopPropagation();
+      if (steerPtr !== null) return;
       steerPtr = e.pointerId;
-      touchSteerPill.setPointerCapture?.(e.pointerId);
-      touchSteerPill.classList.add('active');
-      updateSteerAt(e.clientX);
+      originX = e.clientX;
+      originY = e.clientY;
+      try { touchSteerZone.setPointerCapture?.(e.pointerId); } catch {}
+      touchJoystick.classList.add('visible');
+      placeJoystick(originX, originY, 0, 0);
+      if (onMobileSteerVec) onMobileSteerVec(0, 0, true);
+      else onMobileSteer?.(0, true);
     });
-    touchSteerPill.addEventListener('pointermove', (e) => {
+
+    touchSteerZone.addEventListener('pointermove', (e) => {
       if (steerPtr === null || e.pointerId !== steerPtr) return;
       e.preventDefault();
-      updateSteerAt(e.clientX);
+      updateJoy(e.clientX, e.clientY);
     });
+
     const endSteer = (e) => {
       if (steerPtr !== null && e.pointerId !== steerPtr) return;
       steerPtr = null;
-      touchSteerPill.classList.remove('active', 'steer-left', 'steer-right');
-      setKnob(0);
-      onMobileSteer?.(0, false);
+      touchJoystick.classList.remove('visible');
+      touchJoystickKnob.style.transform = 'translate3d(-50%, -50%, 0)';
+      if (onMobileSteerVec) onMobileSteerVec(0, 0, false);
+      else onMobileSteer?.(0, false);
     };
-    touchSteerPill.addEventListener('pointerup', endSteer);
-    touchSteerPill.addEventListener('pointercancel', endSteer);
-    touchSteerPill.addEventListener('lostpointercapture', endSteer);
+
+    touchSteerZone.addEventListener('pointerup', endSteer);
+    touchSteerZone.addEventListener('pointercancel', endSteer);
+    touchSteerZone.addEventListener('lostpointercapture', endSteer);
   }
 
   // Reusable floating nameplate pool + floating +1 crystal pickup popups & kill banner
@@ -769,8 +765,10 @@ export function createHud({
         abSurge.classList.toggle('locked', Boolean(playerState.surgeLocked) || playerState.length <= 54);
       }
       if (mobileSurgeBtn) {
+        const sLocked = Boolean(playerState.surgeLocked) || playerState.length <= 54 || surgePct <= 0.50;
         mobileSurgeBtn.style.setProperty('--charge', `${Math.round(surgePct * 100)}%`);
-        mobileSurgeBtn.classList.toggle('locked', Boolean(playerState.surgeLocked) || playerState.length <= 54);
+        mobileSurgeBtn.classList.toggle('locked', sLocked && !playerState.isSurgingActive);
+        mobileSurgeBtn.classList.toggle('ready', !sLocked || Boolean(playerState.isSurgingActive));
       }
     }
     if (abDive && abDiveFill) {
@@ -790,8 +788,11 @@ export function createHud({
       }
     }
     if (mobileDiveBtn) {
-      mobileDiveBtn.style.setProperty('--charge', `${Math.round((playerState.diveEnergy ?? 1) * 100)}%`);
-      mobileDiveBtn.classList.toggle('locked', Boolean(playerState.diveLocked));
+      const dE = Math.max(0, Math.min(1, playerState.diveEnergy ?? 1));
+      const dLocked = Boolean(playerState.diveLocked) || dE <= 0.50;
+      mobileDiveBtn.style.setProperty('--charge', `${Math.round(dE * 100)}%`);
+      mobileDiveBtn.classList.toggle('locked', dLocked && !playerState.diveActive);
+      mobileDiveBtn.classList.toggle('ready', !dLocked || Boolean(playerState.diveActive));
     }
     if (abDrift && abDriftFill) {
       abDriftFill.style.height = `${Math.round((playerState.driftEnergy ?? 1) * 100)}%`;
@@ -813,9 +814,12 @@ export function createHud({
         if (hudShieldSec) hudShieldSec.textContent = `${shRem.toFixed(1)}s`;
       }
     }
-    if (mobileDriftPill) {
-      mobileDriftPill.style.setProperty('--charge', `${Math.round((playerState.driftEnergy ?? 1) * 100)}%`);
-      mobileDriftPill.classList.toggle('locked', Boolean(playerState.driftLocked));
+    if (mobileDriftBtn) {
+      const drE = Math.max(0, Math.min(1, playerState.driftEnergy ?? 1));
+      const drLocked = Boolean(playerState.driftLocked) || drE <= 0.50;
+      mobileDriftBtn.style.setProperty('--charge', `${Math.round(drE * 100)}%`);
+      mobileDriftBtn.classList.toggle('locked', drLocked && !playerState.driftActive);
+      mobileDriftBtn.classList.toggle('ready', !drLocked || Boolean(playerState.driftActive));
     }
 
     if (stormWarning) {

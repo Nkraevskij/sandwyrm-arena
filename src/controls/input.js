@@ -21,14 +21,25 @@ export function createInputController(canvas, onToggleCamera) {
   let rightMouseDrift = false;
   let controlMode = 'keyboard'; // 'mouse' | 'keyboard' | 'touch'
 
-  let mobileSliderSteer = 0;
-  let mobileSliderActive = false;
+  let mobileSteerX = 0;
+  let mobileSteerY = 0;
+  let mobileSteerActive = false;
+  let lastMobileTurnDir = 1; // remembers last steer side for solo DRIFT tap (+1 default right)
   let mobileSurgeHeld = false;
   let mobileDiveHeld = false;
-  let mobileDriftDir = 0; // -1 = left drift, 0 = off, +1 = right drift
+  let mobileDriftHeld = false;
   let enabled = false;
 
   const DEADZONE = 0.06;
+
+  function triggerHaptic(ms) {
+    try {
+      if (controlMode !== 'touch') return;
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate(ms);
+      }
+    } catch {}
+  }
 
   function onMouseMove(e) {
     const w = window.innerWidth || 1;
@@ -69,11 +80,14 @@ export function createInputController(canvas, onToggleCamera) {
       controlMode = 'keyboard';
     } else if (code === 'Space') {
       keys.surge = true;
+      controlMode = 'keyboard';
       e.preventDefault();
     } else if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyQ') {
       keys.drift = true;
+      controlMode = 'keyboard';
     } else if (code === 'KeyS' || code === 'ArrowDown' || code === 'KeyE') {
       keys.dive = true;
+      controlMode = 'keyboard';
     } else if (code === 'KeyC' && !e.repeat) {
       if (onToggleCamera) onToggleCamera();
     }
@@ -109,11 +123,12 @@ export function createInputController(canvas, onToggleCamera) {
     screenOffsetY = 0;
     leftMouseSurge = false;
     rightMouseDrift = false;
-    mobileSliderSteer = 0;
-    mobileSliderActive = false;
+    mobileSteerX = 0;
+    mobileSteerY = 0;
+    mobileSteerActive = false;
     mobileSurgeHeld = false;
     mobileDiveHeld = false;
-    mobileDriftDir = 0;
+    mobileDriftHeld = false;
   }
 
   window.addEventListener('mousemove', onMouseMove, { passive: true });
@@ -138,17 +153,16 @@ export function createInputController(canvas, onToggleCamera) {
         return { mode: 'rate', value: kb };
       }
 
-      // Split mobile Drift pill [↶ Drift | ↷ Drift] steers strongly in the chosen carve direction!
-      if (mobileDriftDir !== 0) {
+      // Floating mobile joystick (supports horizontal steering in close/chase & 360-deg vector in Overhead)
+      if (mobileSteerActive) {
         controlMode = 'touch';
-        return { mode: 'rate', value: mobileDriftDir };
+        return { mode: 'touchVec', x: mobileSteerX, y: mobileSteerY, drifting: mobileDriftHeld };
       }
 
-      // Dedicated mobile horizontal steering slider pill
-      if (mobileSliderActive) {
+      // Solo mobile DRIFT button (no joystick held): carve smoothly along last steering direction (or right)
+      if (mobileDriftHeld) {
         controlMode = 'touch';
-        const v = Math.abs(mobileSliderSteer) < DEADZONE ? 0 : mobileSliderSteer;
-        return { mode: 'rate', value: v };
+        return { mode: 'rate', value: lastMobileTurnDir };
       }
 
       // Smooth slither.io screen-center mouse steering on desktop
@@ -185,28 +199,67 @@ export function createInputController(canvas, onToggleCamera) {
     },
 
     isDrifting() {
-      return keys.drift || rightMouseDrift || mobileDriftDir !== 0;
+      return keys.drift || rightMouseDrift || mobileDriftHeld;
     },
 
     setMobileSurge(held) {
       mobileSurgeHeld = Boolean(held);
+      if (mobileSurgeHeld) controlMode = 'touch';
     },
 
     setMobileDive(held) {
       mobileDiveHeld = Boolean(held);
+      if (mobileDiveHeld) controlMode = 'touch';
     },
 
-    setMobileDrift(dir) {
-      mobileDriftDir = dir > 0 ? 1 : dir < 0 ? -1 : 0;
+    setMobileDrift(held) {
+      if (typeof held === 'number') {
+        if (held !== 0) {
+          lastMobileTurnDir = held > 0 ? 1 : -1;
+          mobileDriftHeld = true;
+          controlMode = 'touch';
+        } else {
+          mobileDriftHeld = false;
+        }
+        return;
+      }
+      mobileDriftHeld = Boolean(held);
+      if (mobileDriftHeld) controlMode = 'touch';
     },
 
     setMobileSteer(val, active) {
-      mobileSliderActive = Boolean(active);
-      mobileSliderSteer = active ? Math.max(-1, Math.min(1, val)) : 0;
+      mobileSteerActive = Boolean(active);
+      mobileSteerX = active ? Math.max(-1, Math.min(1, val)) : 0;
+      mobileSteerY = 0;
+      if (active) {
+        controlMode = 'touch';
+        if (Math.abs(mobileSteerX) > 0.14) lastMobileTurnDir = mobileSteerX > 0 ? 1 : -1;
+      }
+    },
+
+    setMobileSteerVec(x, y, active) {
+      mobileSteerActive = Boolean(active);
+      if (active) {
+        controlMode = 'touch';
+        mobileSteerX = Math.max(-1, Math.min(1, x));
+        mobileSteerY = Math.max(-1, Math.min(1, y));
+        if (Math.abs(mobileSteerX) > 0.14) lastMobileTurnDir = mobileSteerX > 0 ? 1 : -1;
+      } else {
+        mobileSteerX = 0;
+        mobileSteerY = 0;
+      }
     },
 
     getTouchSteer() {
-      return mobileSliderActive ? mobileSliderSteer : 0;
+      return mobileSteerActive ? mobileSteerX : 0;
+    },
+
+    haptic(ms = 10) {
+      triggerHaptic(ms);
+    },
+
+    isTouchMode() {
+      return controlMode === 'touch';
     },
 
     setEnabled(val) {
@@ -221,9 +274,10 @@ export function createInputController(canvas, onToggleCamera) {
         rightMouseDrift = false;
         mobileSurgeHeld = false;
         mobileDiveHeld = false;
-        mobileDriftDir = 0;
-        mobileSliderSteer = 0;
-        mobileSliderActive = false;
+        mobileDriftHeld = false;
+        mobileSteerX = 0;
+        mobileSteerY = 0;
+        mobileSteerActive = false;
       }
     },
 

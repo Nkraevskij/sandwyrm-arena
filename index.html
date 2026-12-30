@@ -983,195 +983,194 @@
       opacity: 1;
     }
 
-    /* Mobile Left Horizontal Steer Slider Pill */
-    #touch-steer-pill {
+    /* Mobile Floating Invisible Joystick Zone (entire left half below top HUD) */
+    #touch-steer-zone {
       display: none;
       position: fixed;
-      left: calc(20px + env(safe-area-inset-left, 0px));
-      bottom: calc(22px + env(safe-area-inset-bottom, 0px));
-      width: 184px;
-      height: 66px;
-      border-radius: 999px;
-      background: rgba(28, 20, 14, 0.46);
-      border: 1.5px solid rgba(255, 224, 178, 0.34);
-      backdrop-filter: blur(6px);
-      pointer-events: auto;
+      left: 0;
+      top: calc(118px + env(safe-area-inset-top, 0px));
+      bottom: 0;
+      width: 52%;
       touch-action: none;
-      align-items: center;
-      justify-content: space-between;
-      padding: 0 22px;
-      z-index: 20;
+      pointer-events: auto;
+      z-index: 18;
     }
 
-    .steer-arrow {
-      font-size: 20px;
-      font-weight: 700;
-      color: rgba(255, 232, 194, 0.48);
-      transition: color 0.1s ease, transform 0.1s ease;
+    #touch-joystick {
+      position: fixed;
+      left: 0;
+      top: 0;
+      width: 108px;
+      height: 108px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(240, 224, 196, 0.34);
+      background: radial-gradient(circle, rgba(22, 16, 11, 0.22) 0%, rgba(22, 16, 11, 0.06) 68%, transparent 100%);
       pointer-events: none;
+      opacity: 0;
+      transform: translate3d(-999px, -999px, 0) translate(-50%, -50%);
+      transition: opacity 0.14s ease;
+      z-index: 19;
+      will-change: transform, opacity;
     }
 
-    #touch-steer-pill.steer-left .steer-arrow.left,
-    #touch-steer-pill.steer-right .steer-arrow.right {
-      color: #ffcf72;
-      transform: scale(1.18);
+    #touch-joystick.visible {
+      opacity: 1;
     }
 
-    #touch-steer-knob {
+    #touch-joystick-knob {
       position: absolute;
       left: 50%;
       top: 50%;
-      width: 52px;
-      height: 52px;
+      width: 40px;
+      height: 40px;
       border-radius: 50%;
-      transform: translate(-50%, -50%);
-      border: 2px solid rgba(255, 230, 186, 0.85);
-      background: radial-gradient(circle at 35% 30%, rgba(255, 228, 178, 0.28), rgba(34, 22, 12, 0.42));
-      box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      border: 1.5px solid rgba(245, 232, 206, 0.72);
+      background: rgba(232, 214, 180, 0.22);
+      backdrop-filter: blur(2px);
+      transform: translate3d(-50%, -50%, 0);
       pointer-events: none;
       will-change: transform;
     }
 
-    #touch-steer-pill.active #touch-steer-knob {
-      border-color: #ffbe52;
-      box-shadow: 0 0 18px rgba(255, 178, 56, 0.45);
-    }
-
-    /* Mobile Right Action Cluster: Dive + Surge Circles & Split [↶ Drift | ↷ Drift] Pill */
+    /* Mobile Right Thumb-Arc Combat Cluster: SURGE (80x80) + DIVE (68x68) + single DRIFT (68x68) */
     #mobile-actions {
       display: none;
       position: fixed;
       right: calc(18px + env(safe-area-inset-right, 0px));
-      bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 11px;
+      bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+      width: 176px;
+      height: 174px;
       pointer-events: none;
-      z-index: 20;
-    }
-
-    .mobile-action-row {
-      display: flex;
-      align-items: center;
-      gap: 12px;
-      pointer-events: none;
+      z-index: 22;
     }
 
     .touch-circle-btn {
       --charge: 100%;
-      position: relative;
-      width: 72px;
-      height: 72px;
+      --ring-color: rgba(223, 192, 138, 0.88);
+      position: absolute;
       border-radius: 50%;
       border: none;
-      padding: 3.5px;
-      background: conic-gradient(#f59638 var(--charge), rgba(255, 224, 175, 0.20) 0);
+      padding: 2.5px;
+      background: conic-gradient(var(--ring-color) var(--charge), rgba(232, 216, 188, 0.16) 0);
       pointer-events: auto;
       touch-action: none;
       cursor: pointer;
       display: flex;
       align-items: center;
       justify-content: center;
-      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
-      transition: transform 0.08s ease, opacity 0.15s ease;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+      transition: transform 0.08s ease, opacity 0.18s ease, background 0.18s ease;
+    }
+
+    /* Generous invisible hitbox expansion (+11px around every button) */
+    .touch-circle-btn::before {
+      content: '';
+      position: absolute;
+      inset: -11px;
+      border-radius: 50%;
+    }
+
+    /* Crisp 50% activation-threshold hairline notch at bottom (180 deg) */
+    .touch-circle-btn::after {
+      content: '';
+      position: absolute;
+      bottom: -2px;
+      left: 50%;
+      width: 1.5px;
+      height: 7px;
+      transform: translateX(-50%);
+      background: rgba(244, 232, 208, 0.72);
+      border-radius: 1px;
+      pointer-events: none;
+    }
+
+    #mobile-surge-btn {
+      width: 80px;
+      height: 80px;
+      right: 4px;
+      bottom: 4px;
+    }
+
+    #mobile-dive-btn {
+      width: 68px;
+      height: 68px;
+      right: 94px;
+      bottom: 12px;
+    }
+
+    #mobile-drift-btn {
+      width: 68px;
+      height: 68px;
+      right: 12px;
+      bottom: 96px;
     }
 
     .touch-circle-inner {
       width: 100%;
       height: 100%;
       border-radius: 50%;
-      background: rgba(34, 22, 13, 0.86);
-      color: #fff2d8;
-      font-size: 13px;
-      font-weight: 800;
-      letter-spacing: 0.04em;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      pointer-events: none;
-    }
-
-    .touch-circle-btn.active {
-      transform: scale(0.94);
-    }
-
-    .touch-circle-btn.active .touch-circle-inner {
-      background: rgba(226, 132, 32, 0.92);
-      color: #211205;
-    }
-
-    .touch-circle-btn.locked {
-      opacity: 0.52;
-    }
-
-    #mobile-drift-pill {
-      --charge: 100%;
-      position: relative;
-      width: 158px;
-      height: 58px;
-      border-radius: 999px;
-      padding: 3.5px;
-      background: linear-gradient(90deg, #f59638 var(--charge), rgba(255, 224, 175, 0.22) var(--charge));
-      pointer-events: auto;
-      touch-action: none;
-      box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
-      transition: opacity 0.15s ease;
-    }
-
-    #mobile-drift-pill.locked {
-      opacity: 0.52;
-    }
-
-    .drift-split-inner {
-      width: 100%;
-      height: 100%;
-      border-radius: 999px;
-      background: rgba(34, 22, 13, 0.88);
-      display: flex;
-      overflow: hidden;
-    }
-
-    .drift-half {
-      flex: 1;
+      background: rgba(18, 13, 9, 0.76);
+      backdrop-filter: blur(5px);
+      border: 1px solid rgba(232, 216, 188, 0.16);
+      color: #f0e4cc;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.09em;
+      text-transform: uppercase;
       display: flex;
       flex-direction: column;
       align-items: center;
       justify-content: center;
       gap: 2px;
-      color: #fff2d8;
-      font-size: 11px;
-      font-weight: 800;
-      letter-spacing: 0.05em;
       pointer-events: none;
-      transition: background 0.08s ease, color 0.08s ease;
+      transition: background 0.10s ease, color 0.10s ease, border-color 0.14s ease;
     }
 
-    .drift-half:first-child {
-      border-right: 1px solid rgba(255, 214, 146, 0.28);
+    #mobile-surge-btn .touch-circle-inner {
+      font-size: 11px;
     }
 
-    .drift-half svg {
-      width: 17px;
-      height: 17px;
+    .touch-circle-inner svg {
+      width: 16px;
+      height: 16px;
       stroke: currentColor;
       fill: none;
-      stroke-width: 2.2;
+      stroke-width: 1.9;
       stroke-linecap: round;
       stroke-linejoin: round;
+      opacity: 0.92;
     }
 
-    #mobile-drift-pill.drift-left .drift-half.left,
-    #mobile-drift-pill.drift-right .drift-half.right {
-      background: rgba(235, 142, 38, 0.90);
-      color: #211205;
+    #mobile-surge-btn .touch-circle-inner svg {
+      width: 19px;
+      height: 19px;
+    }
+
+    .touch-circle-btn.ready:not(.active) .touch-circle-inner {
+      border-color: rgba(223, 192, 138, 0.34);
+    }
+
+    .touch-circle-btn.active {
+      transform: scale(0.92);
+    }
+
+    .touch-circle-btn.active .touch-circle-inner {
+      background: rgba(223, 192, 138, 0.90);
+      color: #1b1108;
+      border-color: rgba(255, 240, 208, 0.7);
+    }
+
+    .touch-circle-btn.locked {
+      --ring-color: rgba(168, 154, 136, 0.44);
+      opacity: 0.56;
     }
 
     @media (pointer: coarse), (max-width: 820px), (max-height: 500px) {
-      #touch-steer-pill {
-        display: flex;
+      #touch-steer-zone {
+        display: block;
       }
       #mobile-actions {
-        display: flex;
+        display: block;
       }
       #abilities-bar,
       #control-hint,
@@ -1184,19 +1183,22 @@
         left: calc(14px + env(safe-area-inset-left, 0px));
         padding: 0 0 0 9px;
         min-width: 108px;
+        z-index: 25;
       }
       #hud-length-value {
         font-size: 26px;
       }
       #top-quick-bar {
-        top: calc(148px + env(safe-area-inset-top, 0px));
+        top: calc(146px + env(safe-area-inset-top, 0px));
         left: calc(14px + env(safe-area-inset-left, 0px));
+        z-index: 35;
       }
       #leaderboard-panel {
         top: calc(12px + env(safe-area-inset-top, 0px));
         right: calc(14px + env(safe-area-inset-right, 0px));
         width: 136px;
         padding: 0 9px 0 0;
+        z-index: 25;
       }
       #leaderboard-panel .lb-row {
         font-size: 12px;
@@ -1206,8 +1208,9 @@
       }
       #audio-menu-panel {
         left: calc(12px + env(safe-area-inset-left, 0px));
-        top: calc(178px + env(safe-area-inset-top, 0px));
+        top: calc(188px + env(safe-area-inset-top, 0px));
         bottom: auto;
+        z-index: 50;
       }
       #start-screen {
         align-items: center;
@@ -1223,17 +1226,13 @@
     }
 
     @media (max-width: 520px) and (orientation: portrait) {
-      #touch-steer-pill {
-        width: 158px;
-        height: 60px;
+      #touch-steer-zone {
+        width: 50%;
+        top: calc(184px + env(safe-area-inset-top, 0px));
       }
-      .touch-circle-btn {
-        width: 64px;
-        height: 64px;
-      }
-      #mobile-drift-pill {
-        width: 142px;
-        height: 54px;
+      #mobile-actions {
+        right: calc(14px + env(safe-area-inset-right, 0px));
+        bottom: calc(20px + env(safe-area-inset-bottom, 0px));
       }
     }
 
@@ -1545,34 +1544,31 @@
       </div>
     </div>
 
-    <!-- Mobile Touch Controls: Left Steer Slider Pill + Right Dive/Surge/Split-Drift Cluster -->
-    <div id="touch-steer-pill" aria-label="Steer Slider">
-      <span class="steer-arrow left">&lsaquo;</span>
-      <div id="touch-steer-knob"></div>
-      <span class="steer-arrow right">&rsaquo;</span>
+    <!-- Mobile Touch Controls: Left Floating Invisible Joystick + Right Thumb-Arc (SURGE 80x80, DIVE 68x68, DRIFT 68x68) -->
+    <div id="touch-steer-zone" aria-label="Touch Steering Area"></div>
+    <div id="touch-joystick" aria-hidden="true">
+      <div id="touch-joystick-knob"></div>
     </div>
 
     <div id="mobile-actions">
-      <div class="mobile-action-row">
-        <button id="mobile-dive-btn" class="touch-circle-btn" type="button">
-          <span class="touch-circle-inner">Dive</span>
-        </button>
-        <button id="mobile-surge-btn" class="touch-circle-btn" type="button">
-          <span class="touch-circle-inner">Surge</span>
-        </button>
-      </div>
-      <div id="mobile-drift-pill" role="group" aria-label="Drift Left or Right">
-        <div class="drift-split-inner">
-          <div class="drift-half left">
-            <svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
-            <span>Drift</span>
-          </div>
-          <div class="drift-half right">
-            <svg viewBox="0 0 24 24"><path d="M15 14l5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
-            <span>Drift</span>
-          </div>
-        </div>
-      </div>
+      <button id="mobile-drift-btn" class="touch-circle-btn ready" type="button" aria-label="Drift">
+        <span class="touch-circle-inner">
+          <svg viewBox="0 0 24 24"><path d="M4 17c3-5 7-8 14-8"/><polyline points="14 5 18 9 14 13"/></svg>
+          <span>Drift</span>
+        </span>
+      </button>
+      <button id="mobile-dive-btn" class="touch-circle-btn ready" type="button" aria-label="Dive">
+        <span class="touch-circle-inner">
+          <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="17"/><polyline points="7 12 12 17 17 12"/></svg>
+          <span>Dive</span>
+        </span>
+      </button>
+      <button id="mobile-surge-btn" class="touch-circle-btn ready" type="button" aria-label="Surge">
+        <span class="touch-circle-inner">
+          <svg viewBox="0 0 24 24"><polyline points="6 14 12 7 18 14"/><polyline points="7 19 12 13 17 19"/></svg>
+          <span>Surge</span>
+        </span>
+      </button>
     </div>
 
     <div id="fs-toast"></div>
