@@ -217,7 +217,7 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
       const h = 0.16;
       const sx = Math.sin(h) * dist + Math.cos(h) * sway;
       const sz = -Math.cos(h) * dist + Math.sin(h) * sway;
-      writeSlot(k, sx, sz, 11.0, false);
+      writeSlot(k, sx, sz, 3.5, false);
       ambientCount++;
     }
 
@@ -233,10 +233,10 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
         const cx = center.x + Math.cos(seamAng) * along - Math.sin(seamAng) * side;
         const cz = center.z + Math.sin(seamAng) * along + Math.cos(seamAng) * side;
         if (Math.hypot(cx, cz) < SPAWN_RADIUS && isClearOfRocks(cx, cz, 7)) {
-          writeSlot(i, cx, cz, 9.0 + Math.random() * 3.8, false);
+          writeSlot(i, cx, cz, 2.4 + Math.random() * 1.4, false);
         } else {
           const fallback = findSpawnPoint();
-          writeSlot(i, fallback.x, fallback.z, 9.0 + Math.random() * 3.8, false);
+          writeSlot(i, fallback.x, fallback.z, 2.4 + Math.random() * 1.4, false);
         }
         ambientCount++;
         i++;
@@ -245,7 +245,7 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
     mesh.instanceMatrix.needsUpdate = true;
   }
 
-  function spawnDropped(x, z, value = 3.5) {
+  function spawnDropped(x, z, value = 1.8) {
     const dist = Math.hypot(x, z);
     if (dist > ARENA_RADIUS - 8) {
       const scale = (ARENA_RADIUS - 8) / dist;
@@ -413,7 +413,7 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
         const align = (dx * fx + dz * fz) / d;
         dirPenalty = 1.28 - align * 0.42;
       }
-      const valBias = isDropped[i] ? 0.30 : (10.5 / Math.max(6.0, valueArr[i]));
+      const valBias = isDropped[i] ? 0.30 : (3.1 / Math.max(1.8, valueArr[i]));
       const score = d * dirPenalty * valBias;
       if (score < bestScore) {
         bestScore = score;
@@ -439,7 +439,7 @@ export function createCrystalsSystem(scene, rockObstacles = []) {
           const cx = center.x + (Math.random() - 0.5) * 18;
           const cz = center.z + (Math.random() - 0.5) * 18;
           const pt = (Math.hypot(cx, cz) < SPAWN_RADIUS && isClearOfRocks(cx, cz, 7)) ? { x: cx, z: cz } : center;
-          writeSlot(i, pt.x, pt.z, 9.0 + Math.random() * 3.8, false);
+          writeSlot(i, pt.x, pt.z, 2.4 + Math.random() * 1.4, false);
           ambientCount++;
           spawned++;
         }

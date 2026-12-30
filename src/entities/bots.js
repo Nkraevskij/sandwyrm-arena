@@ -1025,7 +1025,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         if (bot.surgeDropAccum >= 0.34) {
           bot.surgeDropAccum = 0;
           sampleTrail(bot.trail, bot.segmentCount * bot.segSpacing + 2.0, tmpPos);
-          crystals.spawnDropped(tmpPos.x, tmpPos.z, 3.8);
+          crystals.spawnDropped(tmpPos.x, tmpPos.z, 1.8);
         }
       } else {
         bot.isSurging = false;

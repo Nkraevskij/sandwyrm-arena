@@ -2665,7 +2665,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           const tailDist = state.segmentCount * segSpacing + 2.5;
           const tailPt = new THREE.Vector3();
           sampleTrail(tailDist, tailPt);
-          options.onSurgeDrop(tailPt.x, tailPt.z, 4.0);
+          options.onSurgeDrop(tailPt.x, tailPt.z, 1.5);
         }
       }
     } else {
