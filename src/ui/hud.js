@@ -74,7 +74,6 @@ export function createHud({
   const killBanner = document.getElementById('kill-banner');
   const mobileSurgeBtn = document.getElementById('mobile-surge-btn');
   const mobileDiveBtn = document.getElementById('mobile-dive-btn');
-  const mobileDriftBtn = document.getElementById('mobile-drift-btn');
   const touchSteerZone = document.getElementById('touch-steer-zone');
   const touchJoystick = document.getElementById('touch-joystick');
   const touchJoystickKnob = document.getElementById('touch-joystick-knob');
@@ -455,7 +454,6 @@ export function createHud({
   }
   preventTouchCallout(mobileSurgeBtn);
   preventTouchCallout(mobileDiveBtn);
-  preventTouchCallout(mobileDriftBtn);
   preventTouchCallout(touchSteerZone);
 
   // Multi-touch ergonomic mobile controls (independent pointerId per control so Steer + Surge/Dive/Drift work simultaneously!)
@@ -486,7 +484,6 @@ export function createHud({
 
   bindHoldButton(mobileSurgeBtn, onMobileSurge, 0);
   bindHoldButton(mobileDiveBtn, onMobileDive, 0); // Dive haptic fires on actual Dive entry in main.js
-  bindHoldButton(mobileDriftBtn, onMobileDrift, 10);
 
   // Floating invisible joystick across the entire left half of the screen (dynamic follow-limiter)
   if (touchSteerZone && touchJoystick && touchJoystickKnob) {
@@ -814,12 +811,11 @@ export function createHud({
         if (hudShieldSec) hudShieldSec.textContent = `${shRem.toFixed(1)}s`;
       }
     }
-    if (mobileDriftBtn) {
+    if (touchJoystick) {
       const drE = Math.max(0, Math.min(1, playerState.driftEnergy ?? 1));
       const drLocked = Boolean(playerState.driftLocked) || drE <= 0.50;
-      mobileDriftBtn.style.setProperty('--charge', `${Math.round(drE * 100)}%`);
-      mobileDriftBtn.classList.toggle('locked', drLocked && !playerState.driftActive);
-      mobileDriftBtn.classList.toggle('ready', !drLocked || Boolean(playerState.driftActive));
+      touchJoystick.style.setProperty('--drift-charge', `${Math.round(drE * 100)}%`);
+      touchJoystick.classList.toggle('drift-locked', drLocked && !playerState.driftActive);
     }
 
     if (stormWarning) {
@@ -869,5 +865,14 @@ export function createHud({
     isAudioMenuOpen: () => Boolean(audioMenuPanel && !audioMenuPanel.classList.contains('hidden')),
     closeAudioMenu: () => setAudioMenuOpen(false),
     syncCameraMode: (camMode) => applyCameraSelection(camMode, false),
+    syncJoystickDrift: (energy, locked, active, dir) => {
+      if (!touchJoystick) return;
+      const drE = Math.max(0, Math.min(1, energy ?? 1));
+      touchJoystick.style.setProperty('--drift-charge', `${Math.round(drE * 100)}%`);
+      touchJoystick.classList.toggle('drift-locked', Boolean(locked) && !active);
+      touchJoystick.classList.toggle('drift-active', Boolean(active));
+      touchJoystick.classList.toggle('drift-left', Boolean(active) && dir < 0);
+      touchJoystick.classList.toggle('drift-right', Boolean(active) && dir > 0);
+    },
   };
 }

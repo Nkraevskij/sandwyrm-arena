@@ -393,6 +393,9 @@ async function init() {
   let diveOverride = null;
   let driftOverride = null;
   let mobileJoyDive = false;
+  let mobileJoyDrift = false;
+  let mobileJoyDriftHold = 0;
+  let mobileJoyDriftDir = 0;
   const popupProjVec = new THREE.Vector3();
 
   function computePlayerRank() {
@@ -873,6 +876,9 @@ async function init() {
       if (steerOverride !== null) {
         steer = steerOverride;
         mobileJoyDive = false;
+        mobileJoyDrift = false;
+        mobileJoyDriftHold = 0;
+        mobileJoyDriftDir = 0;
       } else {
         const cmd = input.getSteerCommand();
         if (cmd.mode === 'touchVec') {
@@ -880,22 +886,40 @@ async function init() {
             // Overhead ('top') 360-deg floating joystick: steer toward finger vector relative to fixed camHeading!
             // Pull-down Dive is strictly disabled here because down = South!
             mobileJoyDive = false;
+            mobileJoyDriftHold = 0;
             const mag = Math.hypot(cmd.x, cmd.y);
             if (mag > 0.06) {
               targetHeadingOpt = chaseCamera.getCamHeading() + Math.atan2(cmd.x, -cmd.y);
               steer = 0;
+              const TWO_PI = Math.PI * 2;
+              const angDiff = ((((targetHeadingOpt - sandwyrm.state.heading) + Math.PI) % TWO_PI) + TWO_PI) % TWO_PI - Math.PI;
+              const absAng = Math.abs(angDiff);
+              if (!mobileJoyDrift) {
+                if (mag > 0.78 && absAng > 1.31 && !sandwyrm.state.diveActive && sandwyrm.state.driftEnergy > 0.50) {
+                  mobileJoyDrift = true;
+                  mobileJoyDriftDir = angDiff >= 0 ? 1 : -1;
+                  input.haptic(10);
+                }
+              } else if (absAng < 0.733 || sandwyrm.state.diveActive || sandwyrm.state.driftEnergy <= 0.005) {
+                mobileJoyDrift = false;
+                mobileJoyDriftDir = 0;
+              } else {
+                mobileJoyDriftDir = angDiff >= 0 ? 1 : -1;
+              }
             } else {
               steer = 0;
+              mobileJoyDrift = false;
+              mobileJoyDriftDir = 0;
             }
           } else {
-            // Close / Chase: smooth horizontal steering curve with 0.06 deadzone (sharper when drifting!)
+            // Close / Chase: smooth horizontal steering curve with 0.06 deadzone
             const absX = Math.abs(cmd.x);
             if (absX < 0.06) {
               steer = 0;
             } else {
               const norm = (absX - 0.06) / 0.94;
               const curved = Math.sign(cmd.x) * norm * (0.62 + 0.38 * norm);
-              steer = cmd.drifting ? Math.sign(cmd.x) * Math.min(1, Math.abs(curved) * 1.35 + 0.25) : curved;
+              steer = (cmd.drifting || mobileJoyDrift) ? Math.sign(cmd.x) * Math.min(1, Math.abs(curved) * 1.35 + 0.25) : curved;
             }
             // Pull straight down beyond threshold (y-up dy < -0.65, |dx| < 0.50) -> Dive with hysteresis!
             const joyUpY = -cmd.y;
@@ -906,9 +930,35 @@ async function init() {
             } else if (joyUpY > -0.45 || absX > 0.68) {
               mobileJoyDive = false;
             }
+            // Auto-drift on sustained full side deflection (|dx| >= 0.88 for >= 0.12s, not diving, >50% charge)
+            if (sandwyrm.state.diveActive || mobileJoyDive || sandwyrm.state.driftEnergy <= 0.005) {
+              mobileJoyDrift = false;
+              mobileJoyDriftHold = 0;
+              mobileJoyDriftDir = 0;
+            } else if (!mobileJoyDrift) {
+              if (absX >= 0.88) {
+                mobileJoyDriftHold += dt;
+                if (mobileJoyDriftHold >= 0.12 && sandwyrm.state.driftEnergy > 0.50) {
+                  mobileJoyDrift = true;
+                  mobileJoyDriftDir = cmd.x >= 0 ? 1 : -1;
+                  input.haptic(10);
+                }
+              } else {
+                mobileJoyDriftHold = 0;
+              }
+            } else if (absX < 0.72) {
+              mobileJoyDrift = false;
+              mobileJoyDriftHold = 0;
+              mobileJoyDriftDir = 0;
+            } else {
+              mobileJoyDriftDir = cmd.x >= 0 ? 1 : -1;
+            }
           }
         } else if (cmd.mode === 'targetOffset') {
           mobileJoyDive = false;
+          mobileJoyDrift = false;
+          mobileJoyDriftHold = 0;
+          mobileJoyDriftDir = 0;
           if (chaseCamera.getMode() === 'top') {
             // Fixed-compass Overhead ('top') 360-deg mouse steering: steer smoothly directly toward cursor on screen!
             const ptr = input.getPointer();
@@ -928,6 +978,9 @@ async function init() {
           }
         } else {
           mobileJoyDive = false;
+          mobileJoyDrift = false;
+          mobileJoyDriftHold = 0;
+          mobileJoyDriftDir = 0;
           steer = cmd.value;
         }
       }
@@ -948,7 +1001,7 @@ async function init() {
         targetHeading: targetHeadingOpt,
         turnBias: boundaryInfo.turnBias,
         diving: diveOverride !== null ? diveOverride : (input.isDiving() || mobileJoyDive),
-        drifting: driftOverride !== null ? driftOverride : input.isDrifting(),
+        drifting: driftOverride !== null ? driftOverride : (input.isDrifting() || mobileJoyDrift),
         cameraPos: camera.position,
         stormLevel,
         onEvent: (type, strength) => {
@@ -1069,6 +1122,14 @@ async function init() {
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
       terrain.setShadowBounds(environment.shadowBounds);
 
+      if (hud.syncJoystickDrift) {
+        hud.syncJoystickDrift(
+          sandwyrm.state.driftEnergy,
+          sandwyrm.state.driftLocked,
+          mobileJoyDrift || Boolean(sandwyrm.state.driftActive),
+          mobileJoyDriftDir || (sandwyrm.state.driftDir || 0)
+        );
+      }
       const speedRatio = Math.min(1, sandwyrm.state.speed / 72);
       const diveDepthNorm = Math.max(0, Math.min(1, (sandwyrm.state.diveDepth || 0) / 8.5));
       const sizeFactor = Math.max(0.85, Math.min(1.65, (sandwyrm.state.radius || 3.6) / 3.6));
@@ -1309,6 +1370,8 @@ async function init() {
       vy: Math.round(sandwyrm.state.vy * 10) / 10,
       heightRel: Math.round((sandwyrm.state.heightRel || 0) * 10) / 10,
       diveDepth: Math.round((sandwyrm.state.diveDepth || 0) * 10) / 10,
+      driftActive: Boolean(sandwyrm.state.driftActive),
+      driftEnergy: Math.round((sandwyrm.state.driftEnergy ?? 1) * 100) / 100,
     }),
     getAudioState: () => sound.getAudioState(),
     getParticleStats: () => (sandParticles.getStats ? sandParticles.getStats() : null),

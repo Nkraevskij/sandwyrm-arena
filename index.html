@@ -997,13 +997,14 @@
     }
 
     #touch-joystick {
+      --drift-charge: 100%;
+      --drift-ring-color: rgba(236, 218, 186, 0.48);
       position: fixed;
       left: 0;
       top: 0;
-      width: 108px;
-      height: 108px;
+      width: 112px;
+      height: 112px;
       border-radius: 50%;
-      border: 1.5px solid rgba(240, 224, 196, 0.34);
       background: radial-gradient(circle, rgba(22, 16, 11, 0.22) 0%, rgba(22, 16, 11, 0.06) 68%, transparent 100%);
       pointer-events: none;
       opacity: 0;
@@ -1011,6 +1012,52 @@
       transition: opacity 0.14s ease;
       z-index: 19;
       will-change: transform, opacity;
+    }
+
+    /* Compact hairline Drift charge ring directly around joystick perimeter */
+    #touch-joystick::before {
+      content: '';
+      position: absolute;
+      inset: 0;
+      border-radius: 50%;
+      padding: 2.5px;
+      background: conic-gradient(var(--drift-ring-color) var(--drift-charge), rgba(240, 224, 196, 0.14) 0);
+      -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      pointer-events: none;
+    }
+
+    /* Soft backlit directional arc highlight when auto-drift triggers */
+    #touch-joystick::after {
+      content: '';
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      border: 2.5px solid transparent;
+      opacity: 0;
+      transition: opacity 0.12s ease;
+      pointer-events: none;
+    }
+
+    #touch-joystick.drift-locked {
+      --drift-ring-color: rgba(168, 154, 136, 0.34);
+    }
+
+    #touch-joystick.drift-active {
+      --drift-ring-color: rgba(242, 206, 138, 0.94);
+    }
+
+    #touch-joystick.drift-active.drift-left::after {
+      border-left-color: rgba(242, 206, 138, 0.92);
+      box-shadow: -6px 0 18px -4px rgba(242, 198, 118, 0.50);
+      opacity: 1;
+    }
+
+    #touch-joystick.drift-active.drift-right::after {
+      border-right-color: rgba(242, 206, 138, 0.92);
+      box-shadow: 6px 0 18px -4px rgba(242, 198, 118, 0.50);
+      opacity: 1;
     }
 
     #touch-joystick.visible {
@@ -1030,16 +1077,22 @@
       transform: translate3d(-50%, -50%, 0);
       pointer-events: none;
       will-change: transform;
+      transition: border-color 0.12s ease, background 0.12s ease;
     }
 
-    /* Mobile Right Thumb-Arc Combat Cluster: SURGE (80x80) + DIVE (68x68) + single DRIFT (68x68) */
+    #touch-joystick.drift-active #touch-joystick-knob {
+      border-color: rgba(255, 232, 178, 0.96);
+      background: rgba(235, 198, 128, 0.34);
+    }
+
+    /* Mobile Right 2-Button Thumb Cluster: SURGE (82x82) + DIVE (70x70) */
     #mobile-actions {
       display: none;
       position: fixed;
       right: calc(18px + env(safe-area-inset-right, 0px));
-      bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-      width: 176px;
-      height: 174px;
+      bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+      width: 178px;
+      height: 112px;
       pointer-events: none;
       z-index: 22;
     }
@@ -1085,24 +1138,17 @@
     }
 
     #mobile-surge-btn {
-      width: 80px;
-      height: 80px;
+      width: 82px;
+      height: 82px;
       right: 4px;
       bottom: 4px;
     }
 
     #mobile-dive-btn {
-      width: 68px;
-      height: 68px;
-      right: 94px;
-      bottom: 12px;
-    }
-
-    #mobile-drift-btn {
-      width: 68px;
-      height: 68px;
-      right: 12px;
-      bottom: 96px;
+      width: 70px;
+      height: 70px;
+      right: 100px;
+      bottom: 18px;
     }
 
     .touch-circle-inner {
@@ -1544,19 +1590,13 @@
       </div>
     </div>
 
-    <!-- Mobile Touch Controls: Left Floating Invisible Joystick + Right Thumb-Arc (SURGE 80x80, DIVE 68x68, DRIFT 68x68) -->
+    <!-- Mobile Touch Controls: Left Floating Joystick (auto-drift + pull-down Dive) + Right 2-Button Cluster (SURGE 82x82, DIVE 70x70) -->
     <div id="touch-steer-zone" aria-label="Touch Steering Area"></div>
     <div id="touch-joystick" aria-hidden="true">
       <div id="touch-joystick-knob"></div>
     </div>
 
     <div id="mobile-actions">
-      <button id="mobile-drift-btn" class="touch-circle-btn ready" type="button" aria-label="Drift">
-        <span class="touch-circle-inner">
-          <svg viewBox="0 0 24 24"><path d="M4 17c3-5 7-8 14-8"/><polyline points="14 5 18 9 14 13"/></svg>
-          <span>Drift</span>
-        </span>
-      </button>
       <button id="mobile-dive-btn" class="touch-circle-btn ready" type="button" aria-label="Dive">
         <span class="touch-circle-inner">
           <svg viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="17"/><polyline points="7 12 12 17 17 12"/></svg>
