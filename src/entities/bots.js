@@ -34,7 +34,7 @@ const BOT_DEFS = [
   { name: 'Cinder', tint: 0xc46948, startLen: 98,  skill: 0.69, diver: false },
   { name: 'Orin',   tint: 0xebe2ce, startLen: 95,  skill: 0.67, diver: false },
 ];
-const MAX_BOT_LENGTH = 460;
+const MAX_BOT_LENGTH = 580;
 
 const RAY_ANGLES = [0, -0.34, 0.34, -0.72, 0.72, -1.15, 1.15, -1.62, 1.62];
 const TWO_PI = Math.PI * 2;
@@ -475,6 +475,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
       feastTimer: 0,
       feastX: 0,
       feastZ: 0,
+      spawnShield: 2.5,
       respawnTimer: 0,
       skill: def.skill,
       diver: def.diver,
@@ -529,6 +530,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     bot.deathTime = 0;
     bot.deathWaveIdx = 0;
     bot.respawnTimer = 0;
+    bot.spawnShield = 2.8;
+    bot.feastTimer = 0;
     bot.isSurging = false;
     bot.surgeEnergy = 1.0;
     bot.surgeDropAccum = 0;
@@ -559,19 +562,24 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     const dropEst = Math.min(34, Math.max(12, Math.floor(bot.segmentCount / 2)));
     bot.deathCrystalVal = Math.max(2.5, (bot.length * 0.6) / dropEst);
 
-    // Alert nearby bots to the fresh kill site so the killer & nearby rivals immediately circle back to feast
-    // on the dissolving golden crystal ribbon as it spawns!
+    // Alert only the 2 closest bots to the fresh kill site (prevents 5-worm dogpile suicides!)
     const midPt = new THREE.Vector3();
     sampleTrail(bot.trail, Math.min(48, bot.segmentCount * bot.segSpacing * 0.35), midPt);
+    const feastCandidates = [];
     for (let oi = 0; oi < BOT_COUNT; oi++) {
       const other = bots[oi];
       if (!other.alive || other.id === bot.id) continue;
       const distToKill = Math.hypot(other.x - midPt.x, other.z - midPt.z);
-      if (distToKill < 200) {
-        other.feastX = midPt.x;
-        other.feastZ = midPt.z;
-        other.feastTimer = 6.2;
+      if (distToKill < 175) {
+        feastCandidates.push({ other, distToKill });
       }
+    }
+    feastCandidates.sort((a, b) => a.distToKill - b.distToKill);
+    for (let k = 0; k < Math.min(2, feastCandidates.length); k++) {
+      const other = feastCandidates[k].other;
+      other.feastX = midPt.x;
+      other.feastZ = midPt.z;
+      other.feastTimer = 4.6;
     }
 
     // Dramatic initial head-impact sand explosion!
@@ -611,17 +619,20 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     const dx = Math.sin(angle);
     const dz = -Math.cos(angle);
     let best = maxDist;
-    const pad = bot.radius + 3.2;
+    const pad = bot.radius + 4.8;
 
-    // 1) Arena circular boundary check
+    // 1) Arena / shrinking Storm Royale circular boundary check
     const bx = bot.x;
     const bz = bot.z;
     const endX = bx + dx * maxDist;
     const endZ = bz + dz * maxDist;
-    const rLimit = ARENA_RADIUS - 28;
-    const endR = Math.hypot(endX, endZ);
+    const st = royaleMode && arena.getStormState ? arena.getStormState() : null;
+    const cX = st ? st.centerX : 0;
+    const cZ = st ? st.centerZ : 0;
+    const rLimit = st ? Math.max(42, st.radius - 32) : (ARENA_RADIUS - 28);
+    const endR = Math.hypot(endX - cX, endZ - cZ);
     if (endR > rLimit) {
-      const curR = Math.hypot(bx, bz);
+      const curR = Math.hypot(bx - cX, bz - cZ);
       const frac = Math.max(0.05, (rLimit - curR) / Math.max(1, endR - curR));
       best = Math.min(best, maxDist * frac);
     }
@@ -810,28 +821,47 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         continue;
       }
 
-      // Decay remembered kill-feast site timer
+      // Decay spawn shield & remembered kill-feast site timer
+      if (bot.spawnShield > 0) {
+        bot.spawnShield = Math.max(0, bot.spawnShield - dt);
+      }
       if (bot.feastTimer > 0) {
         bot.feastTimer = Math.max(0, bot.feastTimer - dt);
       }
 
-      // Switch tactical mode periodically: feed to grow -> hunt rivals -> pace/flank!
+      // Switch tactical mode periodically: prioritize steady growth (300-550m+ in Classic & longer Royale fights!)
+      const stormSt = royaleMode && arena.getStormState ? arena.getStormState() : null;
       bot.modeTimer -= dt;
       if (bot.modeTimer <= 0) {
         const r = Math.random();
-        // Smaller bots prioritize feeding to grow quickly; larger bots actively hunt & cut off rivals!
-        const huntBias = bot.length > 180 ? 0.44 : (bot.length > 130 ? 0.30 : 0.16);
-        const paceBias = 0.16;
+        let huntBias;
+        let paceBias;
+        if (royaleMode && stormSt) {
+          if (stormSt.stage <= 1) {
+            huntBias = 0.06;
+            paceBias = 0.20;
+          } else if (stormSt.stage === 2) {
+            huntBias = 0.14;
+            paceBias = 0.24;
+          } else {
+            huntBias = 0.26;
+            paceBias = 0.24;
+          }
+        } else {
+          // Classic: bots mostly farm & flank so giants genuinely cross 300-550m+ instead of kamikaze-trading!
+          huntBias = bot.length > 260 ? 0.24 : (bot.length > 165 ? 0.16 : 0.08);
+          paceBias = 0.22;
+        }
         bot.mode = r < huntBias ? 'hunt' : (r < huntBias + paceBias ? 'pace' : 'feed');
-        bot.modeTimer = 3.5 + Math.random() * 4.5;
+        bot.modeTimer = 4.0 + Math.random() * 5.0;
         bot.flankSide = Math.random() < 0.5 ? -1 : 1;
-        bot.flankGap = 18 + Math.random() * 14;
+        bot.flankGap = 24 + Math.random() * 18;
       }
 
       // Think at ~12-16 Hz (razor-sharp reflexes for crystal chains, head-on dodges & cut-offs!)
       bot.thinkTimer -= dt;
       if (bot.thinkTimer <= 0) {
-        bot.thinkTimer = 0.06 + Math.random() * 0.03;
+        bot.thinkTimer = 0.055 + Math.random() * 0.025;
 
         let targetX = bot.x + Math.sin(bot.heading + 0.25) * 65;
         let targetZ = bot.z - Math.cos(bot.heading + 0.25) * 65;
@@ -839,67 +869,74 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         let wantCutDrift = false;
         let lockedOnGoal = false;
         let headOnDanger = false;
+        let crowdCount = 0;
 
-        const targetCrystal = crystals.findNearestForBot(bot.x, bot.z, 300, bot.heading);
+        // Count nearby rival heads so bots avoid piling into multi-worm crash clusters
+        for (let oi = 0; oi < BOT_COUNT; oi++) {
+          const other = bots[oi];
+          if (!other.alive || other.id === bot.id) continue;
+          if (Math.hypot(other.x - bot.x, other.z - bot.z) < 88) crowdCount++;
+        }
+
+        const targetCrystal = crystals.findNearestForBot(bot.x, bot.z, 320, bot.heading);
         const allowPlayerHunt = bot.huntingPlayer || activePlayerHunters < 2;
         const rival = findNearestRival(bot, playerWorm, allowPlayerHunt);
 
-        // Head-on chicken detection: if a rival is charging straight toward our nose within 46m, whip aside cleanly!
-        if (rival && rival.d < 46) {
+        // Early head-on chicken detection: dodge cleanly whenever a rival charges toward our nose within 76m!
+        if (rival && rival.d < 76) {
           const toBotX = (bot.x - rival.x) / Math.max(1, rival.d);
           const toBotZ = (bot.z - rival.z) / Math.max(1, rival.d);
           const rivalFacingUs = Math.sin(rival.heading) * toBotX + (-Math.cos(rival.heading)) * toBotZ;
           const weFacingRival = Math.sin(bot.heading) * (-toBotX) + (-Math.cos(bot.heading)) * (-toBotZ);
-          if (rivalFacingUs > 0.72 && weFacingRival > 0.65) {
+          if (rivalFacingUs > 0.52 && weFacingRival > 0.42) {
             headOnDanger = true;
           }
         }
 
-        // 1) ALWAYS prioritize rich dropped death-crystal feasts (OR a remembered fresh kill site while its crystals spawn!)
-        if (targetCrystal && targetCrystal.dropped && targetCrystal.d < 195) {
+        // 1) Prioritize dropped death-crystal feasts safely (no blind Surge into crowded dogpiles!)
+        const isEarlyRoyale = royaleMode && stormSt && stormSt.stage <= 1;
+        if (targetCrystal && targetCrystal.dropped && targetCrystal.d < 185 && crowdCount <= 2) {
           targetX = targetCrystal.x;
           targetZ = targetCrystal.z;
-          wantSurge = targetCrystal.d > 16 && targetCrystal.d < 145 && bot.length > 82;
+          wantSurge = targetCrystal.d > 42 && targetCrystal.d < 125 && crowdCount <= 1 && bot.length > 115 && bot.surgeEnergy > 0.65;
           lockedOnGoal = true;
-          // Refresh feast anchor while actively eating a death ribbon!
           bot.feastX = targetCrystal.x;
           bot.feastZ = targetCrystal.z;
-          if (bot.feastTimer < 1.5) bot.feastTimer = 1.5;
+          if (bot.feastTimer < 1.2) bot.feastTimer = 1.2;
           if (bot.huntingPlayer) { bot.huntingPlayer = false; activePlayerHunters = Math.max(0, activePlayerHunters - 1); }
-        } else if (bot.feastTimer > 0 && Math.hypot(bot.x - bot.feastX, bot.z - bot.feastZ) < 210) {
-          // Circle right back to the freshly killed worm so we vacuum its crystal ribbon as it dissolves!
+        } else if (bot.feastTimer > 0 && crowdCount <= 2 && Math.hypot(bot.x - bot.feastX, bot.z - bot.feastZ) < 175) {
           targetX = bot.feastX;
           targetZ = bot.feastZ;
           const dFeast = Math.hypot(bot.x - bot.feastX, bot.z - bot.feastZ);
-          wantSurge = dFeast > 32 && dFeast < 150 && bot.length > 85;
+          wantSurge = dFeast > 48 && dFeast < 120 && crowdCount === 0 && bot.length > 118 && bot.surgeEnergy > 0.65;
           lockedOnGoal = true;
-          if (dFeast < 18) bot.feastTimer = Math.min(bot.feastTimer, 1.2);
+          if (dFeast < 24) bot.feastTimer = Math.min(bot.feastTimer, 0.8);
           if (bot.huntingPlayer) { bot.huntingPlayer = false; activePlayerHunters = Math.max(0, activePlayerHunters - 1); }
         } else {
-          // Opportunistic predatory snap: if a rival is right beside us and we are already ahead of its nose, cut it off!
+          // Opportunistic predatory snap: only when cleanly ahead, big enough, and not in a crowded brawl
           let opportunisticCut = false;
-          if (rival && rival.d < 92 && bot.length > 105) {
+          if (!isEarlyRoyale && crowdCount <= 1 && rival && rival.d < 78 && bot.length > 140) {
             const orfx = Math.sin(rival.heading);
             const orfz = -Math.cos(rival.heading);
             const ou = (bot.x - rival.x) * orfx + (bot.z - rival.z) * orfz;
-            if (ou > 8 && ou < 46) opportunisticCut = true;
+            if (ou > 14 && ou < 46) opportunisticCut = true;
           }
 
-          if ((!opportunisticCut && bot.mode === 'feed') || !rival || (!opportunisticCut && targetCrystal && targetCrystal.d < 46 && rival.d > 65)) {
-            // 2) Active crystal seam feeding: steer cleanly straight through crystals (zero wobble miss!)
+          if ((!opportunisticCut && bot.mode === 'feed') || !rival || (!opportunisticCut && targetCrystal && targetCrystal.d < 68 && rival.d > 58)) {
+            // 2) Active crystal seam feeding: steer cleanly straight through crystals to grow big!
             if (bot.huntingPlayer) { bot.huntingPlayer = false; activePlayerHunters = Math.max(0, activePlayerHunters - 1); }
             if (targetCrystal) {
               targetX = targetCrystal.x;
               targetZ = targetCrystal.z;
-              lockedOnGoal = targetCrystal.d < 105;
-              wantSurge = targetCrystal.dropped && targetCrystal.d < 120 && bot.length > 85;
+              lockedOnGoal = targetCrystal.d < 115;
+              wantSurge = false;
             } else {
               const wanderAng = bot.heading + Math.sin(time * bot.wanderRate + bot.wanderPhase) * 0.55;
               targetX = bot.x + Math.sin(wanderAng) * 70;
               targetZ = bot.z - Math.cos(wanderAng) * 70;
             }
           } else {
-            // 3) Predictive intercept & deliberate nose cut-off attack (targets player up to max 2 hunters, or other bots!)
+            // 3) Predictive intercept & safer flank/cut-off attack (targets player up to max 2 hunters, or other bots)
             if (rival.isPlayer && !bot.huntingPlayer) {
               bot.huntingPlayer = true;
               activePlayerHunters++;
@@ -912,7 +949,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
             const rfz = -Math.cos(rival.heading);
             const rrx = -rfz;
             const rrz = rfx;
-            const leadT = Math.max(0.35, Math.min(1.15, rival.d / 95));
+            const leadT = Math.max(0.35, Math.min(1.05, rival.d / 95));
             const predX = rival.x + rfx * rival.speed * leadT;
             const predZ = rival.z + rfz * rival.speed * leadT;
 
@@ -925,51 +962,73 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
             if (rival.d > 155) {
               targetX = predX;
               targetZ = predZ;
-              wantSurge = bot.length > 110 && bot.surgeEnergy > 0.45;
+              wantSurge = bot.length > 145 && bot.surgeEnergy > 0.70 && crowdCount === 0;
             } else if (bot.mode === 'pace' && !opportunisticCut) {
               const side = Math.sign(d) || bot.flankSide;
               targetX = predX + rrx * side * bot.flankGap;
               targetZ = predZ + rrz * side * bot.flankGap;
-              wantSurge = u < -4 && bot.length > 100;
+              wantSurge = false;
             } else {
-              // 'hunt': Surge parallel to pull ahead of the rival's nose, then slash sharply across its path with Drift!
-              if (u >= 12 && u < 62 && Math.abs(d) < 55) {
-                const ahead = Math.max(16, Math.min(48, u * 0.85 + 14));
+              // 'hunt': overtake with wider margin before crossing nose so bots don't mutually suicide!
+              if (u >= 20 && u < 68 && Math.abs(d) < 58 && !headOnDanger) {
+                const ahead = Math.max(24, Math.min(54, u * 0.90 + 18));
                 const cutSide = Math.sign(d) || 1;
-                // Aim cleanly across the opposite side of the rival's nose to trap them!
-                targetX = rival.x + rfx * ahead - rrx * cutSide * 22;
-                targetZ = rival.z + rfz * ahead - rrz * cutSide * 22;
-                wantSurge = u < 36 && bot.length > 90;
-                wantCutDrift = Math.abs(d) < 34;
+                targetX = rival.x + rfx * ahead - rrx * cutSide * 30;
+                targetZ = rival.z + rfz * ahead - rrz * cutSide * 30;
+                wantSurge = u < 40 && bot.length > 125 && bot.surgeEnergy > 0.65 && crowdCount <= 1;
+                wantCutDrift = Math.abs(d) < 36;
               } else {
-                // Overtake race: run tight alongside the rival and Surge past their head!
                 const side = Math.sign(d) || bot.flankSide;
-                targetX = predX + rrx * side * 16 + rfx * 28;
-                targetZ = predZ + rrz * side * 16 + rfz * 28;
-                wantSurge = bot.length > 92 && bot.surgeEnergy > 0.28;
+                targetX = predX + rrx * side * 24 + rfx * 34;
+                targetZ = predZ + rrz * side * 24 + rfz * 34;
+                wantSurge = bot.length > 130 && bot.surgeEnergy > 0.65 && crowdCount === 0;
               }
             }
           }
         }
 
-        // Pull back smoothly well before the sandstorm arena edge (in Royale, actively seek next safe circle!)
-        if (royaleMode && arena.getStormState) {
-          const st = arena.getStormState();
-          const dCur = Math.hypot(bot.x - st.centerX, bot.z - st.centerZ);
-          const dNext = Math.hypot(bot.x - st.nextCenterX, bot.z - st.nextCenterZ);
-          if (dCur > st.radius - Math.min(58, st.radius * 0.25)) {
-            targetX = st.nextCenterX + (Math.random() - 0.5) * Math.min(35, st.nextRadius * 0.25);
-            targetZ = st.nextCenterZ + (Math.random() - 0.5) * Math.min(35, st.nextRadius * 0.25);
-            // Urgent Surge if outside the burning storm wall!
-            wantSurge = dCur > st.radius && bot.surgeEnergy > 0.55 && bot.length > 78;
-            lockedOnGoal = true;
-          } else if (st.stage >= 2 && dNext > st.nextRadius - Math.min(28, st.nextRadius * 0.22)) {
-            targetX = st.nextCenterX;
-            targetZ = st.nextCenterZ;
+        // Gentle crowd repulsion when too many bots bunch up (keeps Royale spread organically!)
+        if (crowdCount >= 2 && (!stormSt || Math.hypot(bot.x - stormSt.centerX, bot.z - stormSt.centerZ) < stormSt.radius - 75)) {
+          let repX = 0;
+          let repZ = 0;
+          for (let oi = 0; oi < BOT_COUNT; oi++) {
+            const other = bots[oi];
+            if (!other.alive || other.id === bot.id) continue;
+            const dxR = bot.x - other.x;
+            const dzR = bot.z - other.z;
+            const dR = Math.hypot(dxR, dzR);
+            if (dR > 1 && dR < 95) {
+              const w = (95 - dR) / 95;
+              repX += (dxR / dR) * w;
+              repZ += (dzR / dR) * w;
+            }
+          }
+          if (Math.hypot(repX, repZ) > 0.25) {
+            targetX = bot.x + repX * 85;
+            targetZ = bot.z + repZ * 85;
             wantSurge = false;
             lockedOnGoal = true;
           }
-        } else if (Math.hypot(bot.x, bot.z) > ARENA_RADIUS - 80) {
+        }
+
+        // Pull back smoothly well before the sandstorm arena edge (in Royale, proactively hug next safe circle!)
+        let mustEnterStorm = false;
+        if (stormSt) {
+          const dCur = Math.hypot(bot.x - stormSt.centerX, bot.z - stormSt.centerZ);
+          const dNext = Math.hypot(bot.x - stormSt.nextCenterX, bot.z - stormSt.nextCenterZ);
+          if (dCur > stormSt.radius - Math.min(95, stormSt.radius * 0.30)) {
+            targetX = stormSt.nextCenterX + (Math.random() - 0.5) * Math.min(28, stormSt.nextRadius * 0.20);
+            targetZ = stormSt.nextCenterZ + (Math.random() - 0.5) * Math.min(28, stormSt.nextRadius * 0.20);
+            wantSurge = dCur > stormSt.radius - 10 && bot.surgeEnergy > 0.55 && bot.length > 78;
+            lockedOnGoal = true;
+            mustEnterStorm = true;
+          } else if (dNext > stormSt.nextRadius - Math.min(52, stormSt.nextRadius * 0.28)) {
+            targetX = stormSt.nextCenterX;
+            targetZ = stormSt.nextCenterZ;
+            wantSurge = false;
+            lockedOnGoal = true;
+          }
+        } else if (Math.hypot(bot.x, bot.z) > ARENA_RADIUS - 105) {
           targetX = bot.x * 0.20;
           targetZ = bot.z * 0.20;
           wantSurge = false;
@@ -979,58 +1038,69 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         let boxedIn = false;
         let avoiding = false;
 
-        // 9-ray look-ahead obstacle & rival-body avoidance (smart survival + instant head-on dodge!)
-        const effSkill = Math.min(0.985, bot.skill + 0.09);
-        if (Math.random() < effSkill) {
-          const range = 48 + bot.radius * 4.5;
-          const clampedDesired = Math.max(-0.55, Math.min(0.55, desiredDiff));
-          const cDesired = rayClearance(bot, bot.heading + clampedDesired * 0.65, range, playerWorm, playerBody);
-          const cStraight = rayClearance(bot, bot.heading, range * 0.74, playerWorm, playerBody) + range * 0.26;
+        // 9-ray look-ahead obstacle & rival-body avoidance — NEVER skipped!
+        // Skill smoothly scales reaction distance & precision instead of blinding low-skill bots.
+        const range = (68 + bot.radius * 7.2) * (0.90 + bot.skill * 0.22);
+        const clampedDesired = Math.max(-0.55, Math.min(0.55, desiredDiff));
+        const cDesired = rayClearance(bot, bot.heading + clampedDesired * 0.65, range, playerWorm, playerBody);
+        const cStraight = rayClearance(bot, bot.heading, range * 0.80, playerWorm, playerBody) + range * 0.20;
 
-          if (headOnDanger || Math.min(cDesired, cStraight) < range) {
-            let bestScore = -1e9;
-            let bestAngle = 0;
-            let bestClear = 0;
-            for (let k = 0; k < RAY_ANGLES.length; k++) {
-              const a = RAY_ANGLES[k];
-              if (headOnDanger && Math.abs(a) < 0.30) continue;
-              const clr = rayClearance(bot, bot.heading + a, range, playerWorm, playerBody);
-              const score = clr - Math.abs(a) * 4.2 - Math.abs(normalizeAngle(a - desiredDiff)) * 2.6;
-              if (score > bestScore) {
-                bestScore = score;
-                bestAngle = a;
-                bestClear = clr;
+        if (headOnDanger || Math.min(cDesired, cStraight) < range) {
+          let bestScore = -1e9;
+          let bestAngle = 0;
+          let bestClear = 0;
+          const curStormD = stormSt ? Math.hypot(bot.x - stormSt.centerX, bot.z - stormSt.centerZ) : 0;
+          for (let k = 0; k < RAY_ANGLES.length; k++) {
+            const a = RAY_ANGLES[k];
+            if (headOnDanger && Math.abs(a) < 0.34) continue;
+            const testAng = bot.heading + a;
+            const clr = rayClearance(bot, testAng, range, playerWorm, playerBody);
+            let stormPenalty = 0;
+            if (stormSt && mustEnterStorm) {
+              const pX = bot.x + Math.sin(testAng) * 55;
+              const pZ = bot.z - Math.cos(testAng) * 55;
+              if (Math.hypot(pX - stormSt.centerX, pZ - stormSt.centerZ) > curStormD - 6) {
+                stormPenalty = 48;
               }
             }
-            boxedIn = bestClear < range * 0.44;
-            desiredDiff = bestAngle * 1.75;
-            avoiding = true;
-            wantCutDrift = headOnDanger || bestClear < range * 0.62;
-            wantSurge = false;
+            const score = clr - stormPenalty - Math.abs(a) * 3.8 - Math.abs(normalizeAngle(a - desiredDiff)) * 2.8;
+            if (score > bestScore) {
+              bestScore = score;
+              bestAngle = a;
+              bestClear = clr;
+            }
           }
+          boxedIn = bestClear < range * 0.42;
+          desiredDiff = bestAngle * 1.65;
+          avoiding = true;
+          wantCutDrift = headOnDanger || bestClear < range * 0.62;
+          if (!mustEnterStorm) wantSurge = false;
         }
 
         // Subtle organic S-curve ONLY when casually roaming (ZERO weave when eating crystals or cutting off a rival!)
         if (!avoiding && !lockedOnGoal) {
-          const weave = Math.sin(time * (0.75 + (bi % 4) * 0.12) + bot.wanderPhase) * 0.16;
+          const weave = Math.sin(time * (0.75 + (bi % 4) * 0.12) + bot.wanderPhase) * 0.14;
           desiredDiff = normalizeAngle(desiredDiff + weave);
         }
 
-        const nextSteer = Math.max(-1, Math.min(1, desiredDiff * 2.05));
-        bot.wantSteer += (nextSteer - bot.wantSteer) * (avoiding ? 0.85 : 0.62);
-        bot.wantDrift = wantCutDrift || Math.abs(desiredDiff) > 0.62;
-        bot.wantSurge = wantSurge && (bot.isSurging ? bot.surgeEnergy > 0.005 : bot.surgeEnergy > 0.50) && bot.length > 82;
-        // Bots organically Dive both defensively (boxed in!) AND occasionally for desert ambush maneuvers
-        const ambushDive = !avoiding && rival && rival.d > 48 && rival.d < 130 && Math.random() < 0.032;
-        const roamDive = !avoiding && !lockedOnGoal && !bot.isSurging && Math.random() < 0.008;
-        bot.wantDive = bot.diver && !bot.isAirborne && bot.diveCooldown <= 0 && (boxedIn || ambushDive || roamDive);
+        const nextSteer = Math.max(-1, Math.min(1, desiredDiff * 2.15));
+        bot.wantSteer += (nextSteer - bot.wantSteer) * (avoiding ? 0.92 : 0.66);
+        bot.wantDrift = wantCutDrift || Math.abs(desiredDiff) > 0.58;
+        bot.wantSurge = wantSurge && (bot.isSurging ? bot.surgeEnergy > 0.005 : bot.surgeEnergy > 0.50) && bot.length > (mustEnterStorm ? 78 : 112);
+        // Emergency defensive Dive is available to ALL bots when boxed in (5.0s recharge matching player!),
+        // while casual ambush/roam dives are rare so dive stays saved for real danger.
+        const emergencyDive = boxedIn;
+        const ambushDive = bot.diver && !avoiding && !isEarlyRoyale && rival && rival.d > 58 && rival.d < 125 && Math.random() < 0.010;
+        const roamDive = bot.diver && !avoiding && !lockedOnGoal && !bot.isSurging && Math.random() < 0.004;
+        bot.wantDive = !bot.isAirborne && bot.diveCooldown <= 0 && (emergencyDive || ambushDive || roamDive);
+        bot._wasEmergencyDive = emergencyDive;
       }
 
       // Dive & explosive Breach execution for bots (matches player underground plunge + breach fountain!)
       bot.diveCooldown = Math.max(0, bot.diveCooldown - dt);
       if (bot.wantDive && bot.diveTimer <= 0) {
-        bot.diveTimer = 1.65 + Math.random() * 0.95;
-        bot.diveCooldown = 9.0 + Math.random() * 7.0;
+        bot.diveTimer = 1.60 + Math.random() * 0.70;
+        bot.diveCooldown = bot._wasEmergencyDive ? 5.0 : (8.5 + Math.random() * 5.0);
         bot.wantDive = false;
         if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 280) {
           sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 1.10, Math.max(1.0, bot.radius / 3.8), 20);
@@ -1254,10 +1324,10 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         continue;
       }
 
-      // Collect crystals with balanced growth cap (MAX_BOT_LENGTH = 460m so bots never flood the arena with 750m walls!)
-      const picked = crystals.collectNear(bot.x, bot.z, bot.radius + 8.8);
+      // Collect crystals with balanced growth cap (MAX_BOT_LENGTH = 580m so Classic apex bots grow into 300-550m+ titans!)
+      const picked = crystals.collectNear(bot.x, bot.z, bot.radius + 9.2);
       if (picked.gained > 0) {
-        bot.length = Math.min(MAX_BOT_LENGTH, bot.length + picked.gained * 0.74);
+        bot.length = Math.min(MAX_BOT_LENGTH, bot.length + picked.gained * 0.92);
       }
       // Smoothly interpolate visual displayLength so eating crystals NEVER snaps the tail in 1 frame!
       bot.displayLength += (bot.length - bot.displayLength) * (1 - Math.exp(-5.0 * dt));
@@ -1707,6 +1777,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         bot.deathTime = 0;
         bot.deathWaveIdx = 0;
         bot.respawnTimer = 0;
+        bot.spawnShield = 2.5;
+        bot.feastTimer = 0;
         bot.isSurging = false;
         bot.surgeEnergy = 1.0;
         bot.surgeDropAccum = 0;
@@ -1777,6 +1849,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         bot.deathTime = 0;
         bot.deathWaveIdx = 0;
         bot.respawnTimer = 0;
+        bot.spawnShield = 2.5;
+        bot.feastTimer = 0;
         bot.isSurging = false;
         bot.surgeEnergy = 1.0;
         bot.diveSink = 0;
