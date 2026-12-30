@@ -1290,7 +1290,8 @@ async function init() {
     // Update unified continuous GPU procedural worm renderer with IDENTICAL fog density as terrain & sky!
     const camModeNow = chaseCamera.getMode();
     const activeFog = camModeNow === 'top' ? 0.00068 : (camModeNow === 'close' ? 0.0044 : 0.0033);
-    wormRenderer.beginFrame(elapsed, camera, activeFog, stormLevel);
+    const stFrame = arena.getStormState();
+    wormRenderer.beginFrame(elapsed, camera, activeFog, stormLevel, stFrame.centerX, stFrame.centerZ, stFrame.radius);
     sandwyrm.pushToWormRenderer(wormRenderer);
     botsSystem.pushToWormRenderer(wormRenderer, camera.position);
     wormRenderer.setTouchPoints(sandwyrm.getTouchPoints());

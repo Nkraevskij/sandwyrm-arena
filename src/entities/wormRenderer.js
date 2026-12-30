@@ -229,6 +229,8 @@ const WORM_FRAG = /* glsl */ `
   uniform float uT;
   uniform float uFogDensity;
   uniform float uStorm;
+  uniform vec2 uStormCenter;
+  uniform float uStormRadius;
   uniform vec4 uTouch[8];
 
   varying vec3 vW;
@@ -240,8 +242,6 @@ const WORM_FRAG = /* glsl */ `
   varying float vMaw;
 
   const vec3 SUN_COL = vec3(1.0, 0.69, 0.46) * 4.9;
-  const float STORM_WALL = 540.0;
-
   // Exact 1-to-1 reference screen-space analytic bump mapping (craggy stone fractures + 130 crisp micro-scales per ring!)
   vec3 bumpNormal(vec3 p, vec3 n, float h) {
     vec3 dx = dFdx(p);
@@ -287,9 +287,9 @@ const WORM_FRAG = /* glsl */ `
   }
 
   float evalWallDist(vec2 h) {
-    vec2 o = uCam.xz;
+    vec2 o = uCam.xz - uStormCenter;
     float b = dot(o, h);
-    return max(-b + sqrt(max(b * b - dot(o, o) + STORM_WALL * STORM_WALL, 0.0)), 0.0);
+    return max(-b + sqrt(max(b * b - dot(o, o) + uStormRadius * uStormRadius, 0.0)), 0.0);
   }
 
   void main() {
@@ -391,16 +391,16 @@ const WORM_FRAG = /* glsl */ `
     }
 
     // Exact 1-to-1 reference fogged() atmospheric integration!
-    float ring = length(vW.xz);
+    float ring = length(vW.xz - uStormCenter);
     vec3 storm = vec3(0.0);
-    if (ring > STORM_WALL - 90.0) {
-      storm = evalStormCol(vW);
-      c = mix(c, storm, smoothstep(STORM_WALL - 90.0, STORM_WALL + 40.0, ring) * (1.0 - exp(-d * 0.035)));
+    if (ring > uStormRadius - 90.0) {
+      storm = evalStormCol(vec3(vW.x - uStormCenter.x, vW.y, vW.z - uStormCenter.y));
+      c = mix(c, storm, smoothstep(uStormRadius - 90.0, uStormRadius + 40.0, ring) * (1.0 - exp(-d * 0.035)));
     }
     float lowFog = exp(-max(vW.y - 3.0, 0.0) * 0.055);
     float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.62, 1.22, lowFog) * (1.0 + uStorm * 7.0), 1.35));
     float wSeen = exp(-pow(evalWallDist(normalize(q3.xz + 1e-5)) * 0.0030, 2.4));
-    vec3 farCol = mix(evalHaze(v), storm, smoothstep(STORM_WALL - 65.0, STORM_WALL, ring) * wSeen * (1.0 - uStorm * 0.6));
+    vec3 farCol = mix(evalHaze(v), storm, smoothstep(uStormRadius - 65.0, uStormRadius, ring) * wSeen * (1.0 - uStorm * 0.6));
     c = mix(c, farCol, clamp(fogAmt, 0.0, 0.96));
 
     gl_FragColor = vec4(c, 1.0);
@@ -622,6 +622,8 @@ export function createProceduralWormRenderer(scene, terrain) {
     uT: { value: 0 },
     uFogDensity: { value: 0.0029 },
     uStorm: { value: 0 },
+    uStormCenter: { value: new THREE.Vector2(0, 0) },
+    uStormRadius: { value: 540.0 },
     uTouch: { value: touchPoints },
   };
 
@@ -670,7 +672,7 @@ export function createProceduralWormRenderer(scene, terrain) {
   const tmpMid = new THREE.Vector3();
   const tmpEnd = new THREE.Vector3();
 
-  function beginFrame(time, cameraOrPos, fogDensity = 0.0029, stormLevel = 0.0) {
+  function beginFrame(time, cameraOrPos, fogDensity = 0.0029, stormLevel = 0.0, stormCx = 0, stormCz = 0, stormRadius = 540.0) {
     rowCursor = 0;
     nearCursor = 0;
     farCursor = 0;
@@ -687,6 +689,8 @@ export function createProceduralWormRenderer(scene, terrain) {
     }
     sharedUniforms.uFogDensity.value = fogDensity;
     sharedUniforms.uStorm.value = stormLevel;
+    sharedUniforms.uStormCenter.value.set(stormCx, stormCz);
+    sharedUniforms.uStormRadius.value = stormRadius;
   }
 
   /**
