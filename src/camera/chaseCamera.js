@@ -613,7 +613,7 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     }
 
     // Dynamic cinema FOV (subtle ~+5.5 deg Surge zoom + speed + Drift carve + 120 Hz spring punch!)
-    const speedFov = clamp((speed - 27) / 22, -0.2, 1.0) * 4.2;
+    const speedFov = clamp((speed - 32) / 24, -0.2, 1.0) * 4.2;
     const surgeZoomFov = xSurge * 5.8;
     currentFov = damp(currentFov, baseFov + (surgeZoomFov + speedFov) * (1 - liftBlend * 0.30) * (1 - topBlend * 0.85), 3.8, dt);
     const finalFov = clamp(currentFov + camOpenFov * (1 - liftBlend * 0.45) + fovSpring.at * (1 - liftBlend * 0.7), 44, 88);

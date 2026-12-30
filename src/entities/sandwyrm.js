@@ -2673,8 +2673,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       surgeDropAccum = 0;
     }
 
-    const baseSpeed = 30;
-    const surgeSpeed = 52;
+    const baseSpeed = 36;
+    const surgeSpeed = 62;
 
     // Dive energy: lasts 5.0s underground, recharges in 5.0s (requires >50% charge to re-engage, 0.5s min hold)
     const wasDiving = state.diveActive;
@@ -2759,7 +2759,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     state.heading = wrapA(state.heading + state.turnRate * dt);
 
     // Exact 1-to-1 Ep speed damping (base 30 -> Surge 52, Drift -3.5, damp 2.6)
-    const targetSpeed = baseSpeed + (surgeSpeed - baseSpeed) * surgeT + (state.diveActive ? 6.0 : 0) - 3.5 * smoothDrift;
+    const targetSpeed = baseSpeed + (surgeSpeed - baseSpeed) * surgeT + (state.diveActive ? 7.0 : 0) - 4.0 * smoothDrift;
     state.speed += (targetSpeed - state.speed) * (1 - Math.exp(-2.6 * dt));
 
     // Gentle optional external steering bias (e.g. sandstorm arena turn-back)
