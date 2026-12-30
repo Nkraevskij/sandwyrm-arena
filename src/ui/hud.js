@@ -9,7 +9,9 @@
 const STORAGE_KEY = 'sandwyrm_arena_player_name';
 const SKIN_STORAGE_KEY = 'sandwyrm_arena_skin_id';
 const CAMERA_STORAGE_KEY = 'sandwyrm_arena_camera_mode';
+const MODE_STORAGE_KEY = 'sandwyrm_arena_game_mode';
 const BEST_STORAGE_KEY = 'sandwyrm_arena_best_length';
+const ROYALE_WINS_KEY = 'sandwyrm_arena_royale_wins';
 
 export function createHud({
   onPlay,
@@ -19,6 +21,7 @@ export function createHud({
   onResume,
   onSelectSkin,
   onSelectCamera,
+  onSelectMode,
   skins = [],
   hideFullscreenBtn = false,
   onToggleMute,
@@ -52,6 +55,10 @@ export function createHud({
   const skinActiveNameEl = document.getElementById('skin-active-name');
   const cameraPickerEl = document.getElementById('camera-picker');
   const cameraActiveNameEl = document.getElementById('camera-active-name');
+  const modePickerEl = document.getElementById('mode-picker');
+  const modeActiveNameEl = document.getElementById('mode-active-name');
+  const royaleAliveEl = document.getElementById('royale-alive-text');
+  const royaleStormEl = document.getElementById('royale-storm-text');
   const bestLengthPill = document.getElementById('best-length-pill');
   const startAudioBtn = document.getElementById('start-audio-btn');
 
@@ -100,35 +107,60 @@ export function createHud({
   const abDriftFill = abDrift?.querySelector('.ability-fill');
   const abSurgeFill = abSurge?.querySelector('.ability-fill');
 
+  const deathCardEl = document.getElementById('death-card');
+  const deathTitleEl = document.getElementById('death-title');
+  const deathStatsEl = document.getElementById('death-stats');
   const deathLengthEl = document.getElementById('death-length');
   const deathRankEl = document.getElementById('death-rank');
   const deathCauseEl = document.getElementById('death-cause');
+  const deathKillsWrap = document.getElementById('death-kills-wrap');
+  const deathKillsEl = document.getElementById('death-kills');
+  const deathTimeWrap = document.getElementById('death-time-wrap');
+  const deathTimeEl = document.getElementById('death-time');
 
   const minimapCanvas = document.getElementById('minimap-canvas');
   const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
 
-  // Restore saved name, best length, Wyrm skin & preferred Camera style
+  // Restore saved name, best length, Royale wins, Wyrm skin, preferred Camera style & Game Mode
   let bestLength = 100;
+  let royaleWins = 0;
   let selectedSkinId = skins[0]?.id || 'obsidian';
   let selectedCamMode = 'close';
+  let selectedMode = 'classic';
   const CAM_LABELS = { close: 'CINEMATIC', chase: 'ELEVATED', top: 'OVERHEAD' };
+  const MODE_LABELS = { classic: 'CLASSIC', royale: 'ROYALE' };
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved && nameInput) nameInput.value = saved;
     const savedBest = Number(localStorage.getItem(BEST_STORAGE_KEY));
     if (Number.isFinite(savedBest) && savedBest > bestLength) bestLength = Math.round(savedBest);
+    const savedWins = Number(localStorage.getItem(ROYALE_WINS_KEY));
+    if (Number.isFinite(savedWins) && savedWins > 0) royaleWins = Math.floor(savedWins);
     const savedSkin = localStorage.getItem(SKIN_STORAGE_KEY);
     if (savedSkin && skins.some((s) => s.id === savedSkin)) selectedSkinId = savedSkin;
     const savedCam = localStorage.getItem(CAMERA_STORAGE_KEY);
     if (savedCam && CAM_LABELS[savedCam]) selectedCamMode = savedCam;
+    const savedMode = localStorage.getItem(MODE_STORAGE_KEY);
+    if (savedMode && MODE_LABELS[savedMode]) selectedMode = savedMode;
   } catch {}
+
+  function formatMatchTime(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${m}:${String(rem).padStart(2, '0')}`;
+  }
 
   function syncBestLength(len) {
     if (len > bestLength) {
       bestLength = Math.round(len);
       try { localStorage.setItem(BEST_STORAGE_KEY, String(bestLength)); } catch {}
     }
-    if (bestLengthPill) bestLengthPill.textContent = `BEST  ${bestLength} M`;
+    if (bestLengthPill) {
+      bestLengthPill.textContent = (selectedMode === 'royale' || royaleWins > 0)
+        ? `BEST  ${bestLength} M  ·  ROYALE WINS  ${royaleWins}`
+        : `BEST  ${bestLength} M`;
+    }
   }
   syncBestLength(bestLength);
 
@@ -189,6 +221,30 @@ export function createHud({
     });
   }
   applyCameraSelection(selectedCamMode, true);
+
+  // Interactive 2-mode selector (Classic / Storm Royale) persisted in localStorage
+  const modeButtons = modePickerEl ? Array.from(modePickerEl.querySelectorAll('.cam-opt-btn')) : [];
+  function applyModeSelection(nextMode, notify = true) {
+    if (!MODE_LABELS[nextMode]) return;
+    selectedMode = nextMode;
+    try { localStorage.setItem(MODE_STORAGE_KEY, nextMode); } catch {}
+    if (modeActiveNameEl) modeActiveNameEl.textContent = MODE_LABELS[nextMode];
+    document.body.classList.toggle('mode-royale', nextMode === 'royale');
+    for (const btn of modeButtons) {
+      const isSel = btn.dataset.mode === nextMode;
+      btn.classList.toggle('selected', isSel);
+      btn.setAttribute('aria-checked', isSel ? 'true' : 'false');
+    }
+    syncBestLength(bestLength);
+    if (notify) onSelectMode?.(nextMode);
+  }
+  for (const btn of modeButtons) {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      applyModeSelection(btn.dataset.mode, true);
+    });
+  }
+  applyModeSelection(selectedMode, true);
 
   deathMenuBtn?.addEventListener('click', () => {
     onReturnToMenu?.();
@@ -611,12 +667,31 @@ export function createHud({
     }
   }
 
-  function showDeath({ length, rank, total, cause }) {
+  function showDeath({ length, rank, total, cause, isRoyale = false, isVictory = false, kills = 0, matchTime = 0 }) {
     deathShownAt = performance.now();
+    if (isVictory) {
+      royaleWins++;
+      try { localStorage.setItem(ROYALE_WINS_KEY, String(royaleWins)); } catch {}
+    }
     syncBestLength(length);
+    if (deathCardEl) deathCardEl.classList.toggle('victory', Boolean(isVictory));
+    if (deathTitleEl) deathTitleEl.textContent = isVictory ? 'Victory' : 'Defeated';
+    if (deathStatsEl) deathStatsEl.classList.toggle('royale-grid', Boolean(isRoyale));
     if (deathLengthEl) deathLengthEl.textContent = `${Math.round(length)} m`;
     if (deathRankEl) deathRankEl.textContent = `#${rank} / ${total}`;
-    if (deathCauseEl) deathCauseEl.textContent = cause || 'Eliminated';
+    if (deathCauseEl) {
+      deathCauseEl.textContent = isVictory
+        ? `Last Sandwyrm Standing · Wins: ${royaleWins}`
+        : (cause || 'Eliminated');
+    }
+    if (deathKillsWrap && deathKillsEl) {
+      deathKillsWrap.classList.toggle('hidden', !isRoyale);
+      deathKillsEl.textContent = String(kills);
+    }
+    if (deathTimeWrap && deathTimeEl) {
+      deathTimeWrap.classList.toggle('hidden', !isRoyale);
+      deathTimeEl.textContent = formatMatchTime(matchTime);
+    }
     setMode('dead');
   }
 
@@ -669,7 +744,7 @@ export function createHud({
     }
   }
 
-  function drawMinimap(playerState, bots, rocks) {
+  function drawMinimap(playerState, bots, rocks, stormState = null) {
     if (!minimapCtx || !minimapCanvas) return;
     const w = minimapCanvas.width;
     const h = minimapCanvas.height;
@@ -697,6 +772,44 @@ export function createHud({
     minimapCtx.strokeStyle = 'rgba(255, 224, 175, 0.12)';
     minimapCtx.lineWidth = 1;
     minimapCtx.stroke();
+
+    // Storm Royale shrinking ring + dashed next safe zone
+    if (stormState && stormState.mode === 'royale') {
+      const scx = cx + stormState.centerX * scale;
+      const scz = cy + stormState.centerZ * scale;
+      const sr = Math.max(2, stormState.radius * scale);
+
+      // Tint area outside current safe circle with amber-crimson storm wash
+      minimapCtx.save();
+      minimapCtx.beginPath();
+      minimapCtx.rect(0, 0, w, h);
+      minimapCtx.arc(scx, scz, sr, 0, Math.PI * 2, true);
+      minimapCtx.fillStyle = 'rgba(180, 62, 28, 0.28)';
+      minimapCtx.fill();
+      minimapCtx.restore();
+
+      // Current shrinking storm ring
+      minimapCtx.beginPath();
+      minimapCtx.arc(scx, scz, sr, 0, Math.PI * 2);
+      minimapCtx.strokeStyle = 'rgba(235, 112, 68, 0.92)';
+      minimapCtx.lineWidth = 1.8;
+      minimapCtx.stroke();
+
+      // Next safe circle (dashed cream-gold)
+      if (stormState.nextRadius > 1 && Math.abs(stormState.nextRadius - stormState.radius) > 1.5) {
+        const ncx = cx + stormState.nextCenterX * scale;
+        const ncz = cy + stormState.nextCenterZ * scale;
+        const nr = Math.max(2, stormState.nextRadius * scale);
+        minimapCtx.save();
+        minimapCtx.setLineDash([4, 4]);
+        minimapCtx.beginPath();
+        minimapCtx.arc(ncx, ncz, nr, 0, Math.PI * 2);
+        minimapCtx.strokeStyle = 'rgba(245, 232, 206, 0.78)';
+        minimapCtx.lineWidth = 1.2;
+        minimapCtx.stroke();
+        minimapCtx.restore();
+      }
+    }
 
     // Rocks
     minimapCtx.fillStyle = 'rgba(190, 160, 125, 0.35)';
@@ -747,7 +860,7 @@ export function createHud({
     minimapCtx.restore();
   }
 
-  function updateHud({ playerState, bots, rocks, playerName, boundaryInfo, labels, fps, triangles, calls }) {
+  function updateHud({ playerState, bots, rocks, playerName, boundaryInfo, labels, fps, triangles, calls, stormState = null, aliveCount = null, totalCount = 16 }) {
     if (lengthValEl) lengthValEl.textContent = Math.round(playerState.length);
     if (surgeFillEl) {
       const canRatio = Math.max(0, Math.min(1, (playerState.length - 55) / 45));
@@ -832,13 +945,24 @@ export function createHud({
     }
     if (stormEdge) stormEdge.style.opacity = (boundaryInfo.stormIntensity * 0.88).toFixed(2);
 
+    if (stormState && stormState.mode === 'royale') {
+      if (royaleAliveEl) {
+        const alive = aliveCount !== null ? aliveCount : (bots.filter((b) => b.alive).length + (playerState.alive ? 1 : 0));
+        royaleAliveEl.textContent = `ALIVE ${alive} / ${totalCount}`;
+      }
+      if (royaleStormEl) {
+        royaleStormEl.textContent = stormState.label || 'STORM';
+        royaleStormEl.classList.toggle('closing', Boolean(stormState.closing));
+      }
+    }
+
     const lbEntries = [{ name: playerName, length: playerState.length, isPlayer: true }];
     for (const b of bots) {
       if (b.alive) lbEntries.push({ name: b.name, length: b.length, isPlayer: false });
     }
     updateLeaderboard(lbEntries, playerName);
     if (labels) updateNameplates(labels);
-    drawMinimap(playerState, bots, rocks);
+    drawMinimap(playerState, bots, rocks, stormState);
 
     if (statsBadge) {
       statsBadge.textContent = `${Math.round(fps)} FPS · ${(triangles / 1000).toFixed(0)}k tris · ${calls} calls`;
@@ -862,6 +986,9 @@ export function createHud({
     updateStatsOnly,
     getPlayerName,
     getBestLength: () => bestLength,
+    getRoyaleWins: () => royaleWins,
+    getSelectedMode: () => selectedMode,
+    syncGameMode: (m) => applyModeSelection(m, false),
     isAudioMenuOpen: () => Boolean(audioMenuPanel && !audioMenuPanel.classList.contains('hidden')),
     closeAudioMenu: () => setAudioMenuOpen(false),
     syncCameraMode: (camMode) => applyCameraSelection(camMode, false),

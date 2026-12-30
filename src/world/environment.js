@@ -56,6 +56,8 @@ function createSkyDome(sunDir, rippleTex = null) {
       uTime: { value: 0 },
       uCamPos: { value: new THREE.Vector3() },
       uStorm: { value: 0 },
+      uStormCenter: { value: new THREE.Vector2(0, 0) },
+      uStormRadius: { value: 540.0 },
       uRippleTex: { value: rippleTex },
       uHasRippleTex: { value: rippleTex ? 1.0 : 0.0 },
     },
@@ -73,11 +75,11 @@ function createSkyDome(sunDir, rippleTex = null) {
       uniform float uTime;
       uniform vec3 uCamPos;
       uniform float uStorm;
+      uniform vec2 uStormCenter;
+      uniform float uStormRadius;
       uniform sampler2D uRippleTex;
       uniform float uHasRippleTex;
       varying vec3 vWorldDir;
-
-      const float STORM_WALL = 540.0;
 
       // Exact 1-to-1 reference desert haze (gold toward the sun, rose & umber away, brightest along horizon!)
       vec3 evalHaze(vec3 v) {
@@ -96,9 +98,9 @@ function createSkyDome(sunDir, rippleTex = null) {
       }
 
       float wallDist(vec2 h) {
-        vec2 o = uCamPos.xz;
+        vec2 o = uCamPos.xz - uStormCenter;
         float b = dot(o, h);
-        return max(-b + sqrt(max(b * b - dot(o, o) + STORM_WALL * STORM_WALL, 0.0)), 0.0);
+        return max(-b + sqrt(max(b * b - dot(o, o) + uStormRadius * uStormRadius, 0.0)), 0.0);
       }
 
       float wallSeen(float t) {
@@ -149,7 +151,7 @@ function createSkyDome(sunDir, rippleTex = null) {
 
         // Exact 1-to-1 single-pass analytical Haboob storm wall (ZERO vertical banding, 10x faster than raymarching!)
         if (uHasRippleTex > 0.5) {
-          vec2 o = uCamPos.xz;
+          vec2 o = uCamPos.xz - uStormCenter;
           vec2 h = normalize(v.xz + 1e-5);
           float t = wallDist(h);
           float y = uCamPos.y + t * v.y / max(length(v.xz), 1e-3);
@@ -205,6 +207,8 @@ function createStormWallCylinder(sunDir, rippleTex) {
       uTime: { value: 0 },
       uCamPos: { value: new THREE.Vector3() },
       uStorm: { value: 0 },
+      uStormCenter: { value: new THREE.Vector2(0, 0) },
+      uStormRadius: { value: 540.0 },
       uRippleTex: { value: rippleTex },
     },
     vertexShader: /* glsl */ `
@@ -1927,11 +1931,17 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
     atmosphere.update(dt, time, cameraPos, stormAmt);
   }
 
+  function setStormCircle(cx, cz, radius) {
+    sky.uniforms.uStormCenter.value.set(cx, cz);
+    sky.uniforms.uStormRadius.value = radius;
+  }
+
   return {
     sunLight,
     shadowBounds,
     dustTexture,
     rockObstacles: rockResult.obstacles,
+    setStormCircle,
     update,
   };
 }

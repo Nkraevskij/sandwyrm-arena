@@ -379,6 +379,9 @@ async function init() {
   let adActive = false;
   let runsCompleted = 0;
   let runStartBest = 100;
+  let gameMode = 'classic';
+  let runKills = 0;
+  let matchElapsed = 0;
   let reachedRank1ThisRun = false;
   let beatBestThisRun = false;
   let playerName = 'Rider';
@@ -505,13 +508,22 @@ async function init() {
     stormExposureTime = 0;
     stormLevel = 0;
     lastHudUpdateTime = 0;
+    runKills = 0;
+    matchElapsed = 0;
     runStartBest = Math.max(150, hud.getBestLength());
     reachedRank1ThisRun = false;
     beatBestThisRun = false;
 
+    const isRoyale = gameMode === 'royale';
+    arena.setGameMode(gameMode);
+    arena.resetStorm();
+    botsSystem.setRoyaleMode(isRoyale);
+    environment.setStormCircle(0, 0, arena.ARENA_RADIUS);
+    terrain.setStormCircle(0, 0, arena.ARENA_RADIUS);
+
     // Instant (<2ms) safe spawn far from ALL bot bodies/rocks + fair bot rebalance + 3.0s spawn shield!
     const sp = findSafePlayerSpawn();
-    botsSystem.rebalanceForNewRun(sp.x, sp.z, 145);
+    botsSystem.rebalanceForNewRun(sp.x, sp.z, isRoyale ? 120 : 145, isRoyale);
 
     crystals.cancelAllPulls();
     sandParticles.clear();
@@ -534,8 +546,12 @@ async function init() {
     paused = false;
     hud.setPaused(false);
     runsCompleted++;
+    const isRoyale = gameMode === 'royale';
     const finalLen = sandwyrm.state.length;
-    const { rank, total } = computePlayerRank();
+    const rankInfo = isRoyale
+      ? { rank: botsSystem.getAliveCount() + 1, total: botsSystem.bots.length + 1 }
+      : computePlayerRank();
+    const { rank, total } = rankInfo;
 
     deathFocusPos.copy(sandwyrm.state.position);
     deathOrbitAngle = sandwyrm.state.heading + Math.PI;
@@ -567,8 +583,50 @@ async function init() {
     onGameplayStop();
 
     // 2) Let player watch the slower golden dissolve wave sweep head-to-tail (~1.88s) BEFORE showing DEFEATED card!
-    pendingDeathData = { length: finalLen, rank, total, cause };
+    pendingDeathData = {
+      length: finalLen,
+      rank,
+      total,
+      cause,
+      isRoyale,
+      isVictory: false,
+      kills: runKills,
+      matchTime: matchElapsed,
+    };
     deathRevealTimer = 1.95;
+  }
+
+  function handlePlayerVictory() {
+    if (mode !== 'playing' || gameMode !== 'royale') return;
+    mode = 'dead';
+    paused = false;
+    hud.setPaused(false);
+    runsCompleted++;
+    const finalLen = sandwyrm.state.length;
+    const total = botsSystem.bots.length + 1;
+
+    deathFocusPos.copy(sandwyrm.state.position);
+    deathOrbitAngle = sandwyrm.state.heading + Math.PI;
+    deathOrbitDist = 42;
+    deathOrbitHeight = 24;
+
+    input.setEnabled(false);
+    sound.playKill();
+    onHappytime();
+    onGameplayStop();
+
+    hud.showDeath({
+      length: finalLen,
+      rank: 1,
+      total,
+      cause: 'Last Sandwyrm Standing',
+      isRoyale: true,
+      isVictory: true,
+      kills: runKills,
+      matchTime: matchElapsed,
+    });
+    pendingDeathData = null;
+    deathRevealTimer = 0;
   }
 
   async function handlePlayAgain(name) {
@@ -598,6 +656,9 @@ async function init() {
     onSelectCamera: (camMode) => {
       chaseCamera.setMode(camMode);
     },
+    onSelectMode: (nextMode) => {
+      gameMode = nextMode === 'royale' ? 'royale' : 'classic';
+    },
     onPauseToggle: () => setPaused(!paused),
     onResume: () => setPaused(false),
     onReturnToMenu: () => {
@@ -609,6 +670,11 @@ async function init() {
       pendingDeathData = null;
       stormLevel = 0;
       stormExposureTime = 0;
+      arena.setGameMode('classic');
+      arena.resetStorm();
+      botsSystem.setRoyaleMode(false);
+      environment.setStormCircle(0, 0, arena.ARENA_RADIUS);
+      terrain.setStormCircle(0, 0, arena.ARENA_RADIUS);
       sandwyrm.reset(0, 0, 0.16, 100);
       chaseCamera.reset({
         position: sandwyrm.state.position,
@@ -986,16 +1052,24 @@ async function init() {
       }
       surging = surgeOverride !== null ? surgeOverride : input.isSurging();
 
+      matchElapsed += dt;
+      arena.step(dt);
+      const stormState = arena.getStormState();
+      environment.setStormCircle(stormState.centerX, stormState.centerZ, stormState.radius);
+      terrain.setStormCircle(stormState.centerX, stormState.centerZ, stormState.radius);
+
       boundaryInfo = arena.evaluateBoundary(sandwyrm.state.x, sandwyrm.state.z, sandwyrm.state.heading);
+      const isRoyale = gameMode === 'royale';
+      const stormMaxSec = isRoyale ? 5.0 : STORM_SURVIVAL_SEC;
       if (boundaryInfo.outside) {
         stormExposureTime += dt;
-        // Mild length drain in the raging storm, while the primary lethal danger is the 7.5s exposure timer!
-        sandwyrm.addLength(-4.5 * dt);
+        // Royale storm burns noticeably harder than Classic!
+        sandwyrm.addLength((isRoyale ? -11.0 : -4.5) * dt);
       } else {
         stormExposureTime = Math.max(0, stormExposureTime - dt * 2.5);
       }
-      boundaryInfo.stormRemain = Math.max(0, STORM_SURVIVAL_SEC - stormExposureTime);
-      boundaryInfo.stormExposure = Math.min(1, stormExposureTime / STORM_SURVIVAL_SEC);
+      boundaryInfo.stormRemain = Math.max(0, stormMaxSec - stormExposureTime);
+      boundaryInfo.stormExposure = Math.min(1, stormExposureTime / stormMaxSec);
 
       sandwyrm.update(dt, elapsed, steer, surging, {
         targetHeading: targetHeadingOpt,
@@ -1020,7 +1094,7 @@ async function init() {
         onSurgeDrop: (dx, dz, val) => crystals.spawnDropped(dx, dz, val),
       });
 
-      const stormFatal = boundaryInfo.fatal || stormExposureTime >= STORM_SURVIVAL_SEC;
+      const stormFatal = boundaryInfo.fatal || stormExposureTime >= stormMaxSec;
       if (stormFatal || sandwyrm.state.length <= 40) {
         handlePlayerDeath(stormFatal ? 'Consumed by the Sandstorm' : 'Exhausted outside the arena');
       } else {
@@ -1059,6 +1133,7 @@ async function init() {
             const botLen = bot.length;
             botsSystem.killBot(bot);
             if (killedByPlayer) {
+              runKills++;
               hud.showKillBanner(botName, botLen);
               sound.playKill();
               input.haptic(20);
@@ -1067,6 +1142,9 @@ async function init() {
             }
           },
         });
+        if (gameMode === 'royale' && mode === 'playing' && botsSystem.getAliveCount() === 0) {
+          handlePlayerVictory();
+        }
       }
 
       arena.update(elapsed);
@@ -1249,6 +1327,9 @@ async function init() {
           fps: currentFps,
           triangles: lastTriangles,
           calls: lastCalls,
+          stormState: arena.getStormState(),
+          aliveCount: botsSystem.getAliveCount() + (mode === 'playing' ? 1 : 0),
+          totalCount: botsSystem.bots.length + 1,
         });
       } else {
         hud.updateStatsOnly(currentFps, lastTriangles, lastCalls);
@@ -1375,6 +1456,29 @@ async function init() {
     }),
     getAudioState: () => sound.getAudioState(),
     getParticleStats: () => (sandParticles.getStats ? sandParticles.getStats() : null),
+    setGameMode: (m) => {
+      gameMode = m === 'royale' ? 'royale' : 'classic';
+      hud.syncGameMode(gameMode);
+      arena.setGameMode(gameMode);
+      botsSystem.setRoyaleMode(gameMode === 'royale');
+    },
+    getStormState: () => arena.getStormState(),
+    advanceStorm: (sec) => {
+      arena.advanceTime(sec);
+      const st = arena.getStormState();
+      environment.setStormCircle(st.centerX, st.centerZ, st.radius);
+      terrain.setStormCircle(st.centerX, st.centerZ, st.radius);
+      return st;
+    },
+    getAliveBots: () => botsSystem.getAliveCount(),
+    killBotForTest: (idx = 0) => {
+      const b = botsSystem.bots[idx];
+      if (b && b.alive) {
+        runKills++;
+        botsSystem.killBot(b);
+      }
+      return botsSystem.getAliveCount();
+    },
     getCrazyGamesStatus: () => getCrazyGamesStatus(),
     setPaused: (v) => setPaused(v),
     isPaused: () => paused,

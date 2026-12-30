@@ -58,6 +58,15 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   const segTopLocalY = segmentLodGeometry.boundingBox ? segmentLodGeometry.boundingBox.max.y : 0.47;
 
   const BOT_COUNT = BOT_DEFS.length;
+  let royaleMode = false;
+  function setRoyaleMode(enabled) {
+    royaleMode = Boolean(enabled);
+  }
+  function getAliveCount() {
+    let c = 0;
+    for (let i = 0; i < BOT_COUNT; i++) if (bots[i].alive) c++;
+    return c;
+  }
   const MAX_SEG_PER_BOT = 100;
   // 680-slot instanced LOD pool (1 draw call!) guarantees ALL 15 bots keep a rock-steady segment count
   // with ZERO slot-stealing pop/jitter when bots cross in distance or eat crystals!
@@ -792,9 +801,11 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
           headInstanced.setMatrixAt(bi, ZERO_MAT);
           botHeadDissolveArr[bi] = 0.0;
         }
-        bot.respawnTimer -= dt;
-        if (bot.respawnTimer <= 0) {
-          respawnBot(bot, playerPos);
+        if (!royaleMode) {
+          bot.respawnTimer -= dt;
+          if (bot.respawnTimer <= 0) {
+            respawnBot(bot, playerPos);
+          }
         }
         continue;
       }
@@ -941,8 +952,24 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
           }
         }
 
-        // Pull back smoothly well before the sandstorm arena edge
-        if (Math.hypot(bot.x, bot.z) > ARENA_RADIUS - 80) {
+        // Pull back smoothly well before the sandstorm arena edge (in Royale, actively seek next safe circle!)
+        if (royaleMode && arena.getStormState) {
+          const st = arena.getStormState();
+          const dCur = Math.hypot(bot.x - st.centerX, bot.z - st.centerZ);
+          const dNext = Math.hypot(bot.x - st.nextCenterX, bot.z - st.nextCenterZ);
+          if (dCur > st.radius - Math.min(58, st.radius * 0.25)) {
+            targetX = st.nextCenterX + (Math.random() - 0.5) * Math.min(35, st.nextRadius * 0.25);
+            targetZ = st.nextCenterZ + (Math.random() - 0.5) * Math.min(35, st.nextRadius * 0.25);
+            // Urgent Surge if outside the burning storm wall!
+            wantSurge = dCur > st.radius && bot.surgeEnergy > 0.55 && bot.length > 78;
+            lockedOnGoal = true;
+          } else if (st.stage >= 2 && dNext > st.nextRadius - Math.min(28, st.nextRadius * 0.22)) {
+            targetX = st.nextCenterX;
+            targetZ = st.nextCenterZ;
+            wantSurge = false;
+            lockedOnGoal = true;
+          }
+        } else if (Math.hypot(bot.x, bot.z) > ARENA_RADIUS - 80) {
           targetX = bot.x * 0.20;
           targetZ = bot.z * 0.20;
           wantSurge = false;
@@ -1213,6 +1240,14 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         }
       }
 
+      if (royaleMode && bnd.outside) {
+        bot.length -= 12.0 * dt;
+        if (bot.length <= 42) {
+          killBot(bot);
+          headInstanced.setMatrixAt(bi, ZERO_MAT);
+          continue;
+        }
+      }
       if (bnd.fatal) {
         killBot(bot);
         headInstanced.setMatrixAt(bi, ZERO_MAT);
@@ -1641,11 +1676,48 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
    * - Trims runaway giants from prior runs back to fair starter lengths (<= 270m, never 750m walls at run start!)
    * - Relocates any bot whose head OR body segments sit within 145m of the player's safe spawn point
    */
-  function rebalanceForNewRun(spawnX = 0, spawnZ = 0, safeRadius = 145) {
+  function rebalanceForNewRun(spawnX = 0, spawnZ = 0, safeRadius = 145, isRoyale = false) {
     const safeR2 = safeRadius * safeRadius;
     for (let i = 0; i < bots.length; i++) {
       const bot = bots[i];
       const def = BOT_DEFS[i];
+      if (isRoyale) {
+        // Storm Royale: ALL 15 bots start alive at equal 100m length inside the full safe ring!
+        let sp = findSpawnPos(bot.id, spawnX, spawnZ);
+        for (let attempt = 0; attempt < 24; attempt++) {
+          const ang = (i / bots.length) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+          const dist = 160 + Math.random() * (ARENA_RADIUS * 0.50);
+          const cx = Math.cos(ang) * dist;
+          const cz = Math.sin(ang) * dist;
+          if (Math.hypot(cx - spawnX, cz - spawnZ) < safeRadius + 40) continue;
+          let rockHit = false;
+          for (const r of rockObstacles) {
+            if (Math.hypot(cx - r.x, cz - r.z) < r.radius + 40) { rockHit = true; break; }
+          }
+          if (!rockHit) { sp = { x: cx, z: cz }; break; }
+        }
+        bot.x = sp.x;
+        bot.z = sp.z;
+        bot.heading = Math.atan2(-sp.x, sp.z) + (Math.random() - 0.5) * 1.4;
+        bot.length = 100;
+        bot.displayLength = 100;
+        syncBotScale(bot);
+        bot.alive = true;
+        bot.dying = false;
+        bot.deathTime = 0;
+        bot.deathWaveIdx = 0;
+        bot.respawnTimer = 0;
+        bot.isSurging = false;
+        bot.surgeEnergy = 1.0;
+        bot.surgeDropAccum = 0;
+        bot.diveSink = 0;
+        bot.diveDepth = 0;
+        bot.diveTimer = 0;
+        bot.diveCooldown = 3 + Math.random() * 5;
+        seedBotTrail(bot);
+        bot.bodySamples.length = 0;
+        continue;
+      }
       let needsRelocate = !bot.alive || bot.dying;
 
       if (!needsRelocate) {
@@ -1723,6 +1795,8 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
     killBot,
     resetAll,
     rebalanceForNewRun,
+    setRoyaleMode,
+    getAliveCount,
     getHeadScreenLabels,
     appendCarvePoints,
     getDiveWaveNodes,

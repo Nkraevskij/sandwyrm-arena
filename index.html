@@ -1246,6 +1246,14 @@
         padding: 0 9px 0 0;
         z-index: 25;
       }
+      #royale-status {
+        top: calc(12px + env(safe-area-inset-top, 0px));
+        right: calc(14px + env(safe-area-inset-right, 0px));
+        padding-right: 9px;
+      }
+      #royale-alive-text {
+        font-size: 22px;
+      }
       #leaderboard-panel .lb-row {
         font-size: 12px;
       }
@@ -1332,6 +1340,67 @@
     }
 
     /* Minimalist Matte Audio Settings Panel */
+    /* Storm Royale minimal status block (top-right, replaces Leaderboard in Royale mode) */
+    #royale-status {
+      display: none;
+      position: fixed;
+      top: 22px;
+      right: 28px;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      border-right: 1px solid rgba(232, 216, 188, 0.36);
+      padding-right: 12px;
+      pointer-events: none;
+      z-index: 25;
+      font-variant-numeric: tabular-nums;
+    }
+
+    body.mode-royale #royale-status {
+      display: flex;
+    }
+
+    body.mode-royale #leaderboard-panel {
+      display: none !important;
+    }
+
+    #royale-alive-text {
+      font-family: 'Barlow Condensed', system-ui, sans-serif;
+      font-size: 26px;
+      font-weight: 600;
+      letter-spacing: 0.08em;
+      color: #F4EFE6;
+      line-height: 1;
+      text-shadow: 0 2px 10px rgba(18, 12, 8, 0.55);
+    }
+
+    #royale-storm-text {
+      font-family: 'Barlow Condensed', system-ui, sans-serif;
+      font-size: 14px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: rgba(246, 224, 184, 0.96);
+      line-height: 1.1;
+      text-shadow: 0 1px 8px rgba(18, 10, 4, 0.80);
+    }
+
+    #royale-storm-text.closing {
+      color: #ffab70;
+    }
+
+    .overlay-card.victory .death-title {
+      color: #f4d898;
+      letter-spacing: 0.18em;
+    }
+
+    .death-stats.royale-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(110px, 1fr));
+      gap: 14px 28px;
+      justify-items: center;
+    }
+
     #audio-menu-panel {
       position: fixed;
       left: 22px;
@@ -1511,6 +1580,12 @@
         <button type="button" class="cam-opt-btn" data-cam="top" role="radio" aria-checked="false">Overhead</button>
       </div>
 
+      <div class="skin-header">MODE &mdash; <span id="mode-active-name">CLASSIC</span></div>
+      <div id="mode-picker" role="radiogroup" aria-label="Game Mode">
+        <button type="button" class="cam-opt-btn selected" data-mode="classic" role="radio" aria-checked="true">Classic</button>
+        <button type="button" class="cam-opt-btn" data-mode="royale" role="radio" aria-checked="false">Royale</button>
+      </div>
+
       <button id="play-btn" class="primary-btn" type="button">Play</button>
       <div class="menu-controls-foot">MOUSE / A-D STEER &middot; SPACE SURGE &middot; S DIVE</div>
     </div>
@@ -1567,6 +1642,11 @@
     <div id="leaderboard-panel">
       <div class="lb-header">Leaderboard</div>
       <div id="leaderboard-list"></div>
+    </div>
+
+    <div id="royale-status" aria-label="Storm Royale Status">
+      <div id="royale-alive-text">ALIVE 16 / 16</div>
+      <div id="royale-storm-text">STORM IN 30s</div>
     </div>
 
     <div id="storm-warning" class="hidden">Sandstorm Ahead &mdash; Turn Back</div>
@@ -1629,19 +1709,27 @@
     </div>
   </div>
 
-  <!-- Death Screen -->
+  <!-- Death / Victory Screen -->
   <div id="death-screen" class="overlay-screen hidden">
-    <div class="overlay-card">
-      <div class="death-title">Defeated</div>
+    <div id="death-card" class="overlay-card">
+      <div id="death-title" class="death-title">Defeated</div>
       <div id="death-cause" class="death-cause">Eliminated</div>
-      <div class="death-stats">
+      <div id="death-stats" class="death-stats">
         <div class="death-stat">
           <span class="death-stat-label">Length</span>
           <span id="death-length" class="death-stat-value">0 m</span>
         </div>
         <div class="death-stat">
           <span class="death-stat-label">Rank</span>
-          <span id="death-rank" class="death-stat-value">#1 / 12</span>
+          <span id="death-rank" class="death-stat-value">#1 / 16</span>
+        </div>
+        <div id="death-kills-wrap" class="death-stat hidden">
+          <span class="death-stat-label">Kills</span>
+          <span id="death-kills" class="death-stat-value">0</span>
+        </div>
+        <div id="death-time-wrap" class="death-stat hidden">
+          <span class="death-stat-label">Time</span>
+          <span id="death-time" class="death-stat-value">0:00</span>
         </div>
       </div>
       <button id="play-again-btn" class="primary-btn" type="button">Play Again</button>

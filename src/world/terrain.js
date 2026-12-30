@@ -746,6 +746,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     uCarveMap: { value: trailSys.texture },
     uFogDensity: { value: 0.0029 },
     uStorm: { value: 0.0 },
+    uStormCenter: { value: new THREE.Vector2(0, 0) },
+    uStormWall: { value: 540.0 },
     uShadowBox: { value: new THREE.Vector4(0, 0, 145, 1) },
     uHasDiveWave: { value: 0.0 },
     uHasPierce: { value: 0.0 },
@@ -882,9 +884,10 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     return mix(vec3(0.030, 0.011, 0.004), vec3(0.215, 0.088, 0.032), smoothstep(0.30, 0.74, n));
   }
 
-  float stormWallDist(vec2 camXZ, vec2 h) {
-    float b = dot(camXZ, h);
-    return max(-b + sqrt(max(b * b - dot(camXZ, camXZ) + STORM_WALL * STORM_WALL, 0.0)), 0.0);
+  float stormWallDist(vec2 camXZ, vec2 h, vec2 center, float wallR) {
+    vec2 o = camXZ - center;
+    float b = dot(o, h);
+    return max(-b + sqrt(max(b * b - dot(o, o) + wallR * wallR, 0.0)), 0.0);
   }
 
   float stormWallSeen(float tDist) {
@@ -927,6 +930,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     shader.uniforms.uCarveMap = uniforms.uCarveMap;
     shader.uniforms.uFogDensity = uniforms.uFogDensity;
     shader.uniforms.uStorm = uniforms.uStorm;
+    shader.uniforms.uStormCenter = uniforms.uStormCenter;
+    shader.uniforms.uStormWall = uniforms.uStormWall;
     shader.uniforms.uShadowBox = uniforms.uShadowBox;
     shader.uniforms.uHasDiveWave = uniforms.uHasDiveWave;
     shader.uniforms.uHasPierce = uniforms.uHasPierce;
@@ -1020,6 +1025,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         uniform sampler2D uLayTex;
         uniform float uFogDensity;
         uniform float uStorm;
+        uniform vec2 uStormCenter;
+        uniform float uStormWall;
         uniform vec4 uShadowBox;
         varying vec3 vSandWorldPos;
         ${TERRAIN_COMMON_GLSL}
@@ -1199,16 +1206,16 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         col = mix(col, dirHaze * vec3(1.12, 0.96, 0.82), sal * 0.28 * (0.35 + 0.65 * sh));
 
         // Exact 1-to-1 reference fogged() atmospheric integration + Haboob storm wall merge!
-        float ring = length(vSandWorldPos.xz);
+        float ring = length(vSandWorldPos.xz - uStormCenter);
         vec3 storm = vec3(0.0);
-        if (ring > STORM_WALL - 90.0) {
-          storm = stormWallCol(vSandWorldPos, uRippleTex, uTime);
-          col = mix(col, storm, smoothstep(STORM_WALL - 90.0, STORM_WALL + 40.0, ring) * (1.0 - exp(-d * 0.035)));
+        if (ring > uStormWall - 90.0) {
+          storm = stormWallCol(vec3(vSandWorldPos.x - uStormCenter.x, vSandWorldPos.y, vSandWorldPos.z - uStormCenter.y), uRippleTex, uTime);
+          col = mix(col, storm, smoothstep(uStormWall - 90.0, uStormWall + 40.0, ring) * (1.0 - exp(-d * 0.035)));
         }
         float low = exp(-max(vSandWorldPos.y - 3.0, 0.0) * 0.055);
         float fogAmt = 1.0 - exp(-pow(d * uFogDensity * mix(0.62, 1.22, low) * (1.0 + uStorm * 7.0), 1.35));
-        float wSeen = stormWallSeen(stormWallDist(uCameraPos.xz, normalize(q.xz + 1e-5)));
-        vec3 farCol = mix(dirHaze, storm, smoothstep(STORM_WALL - 65.0, STORM_WALL, ring) * wSeen * (1.0 - uStorm * 0.6));
+        float wSeen = stormWallSeen(stormWallDist(uCameraPos.xz, normalize(q.xz + 1e-5), uStormCenter, uStormWall));
+        vec3 farCol = mix(dirHaze, storm, smoothstep(uStormWall - 65.0, uStormWall, ring) * wSeen * (1.0 - uStorm * 0.6));
         col = mix(col, farCol, clamp(fogAmt, 0.0, 0.96));
 
         gl_FragColor = vec4(col, 1.0);
@@ -1263,12 +1270,18 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     trailSys.step(dt);
   }
 
+  function setStormCircle(cx, cz, radius) {
+    uniforms.uStormCenter.value.set(cx, cz);
+    uniforms.uStormWall.value = radius;
+  }
+
   return {
     mesh,
     update,
     setDiveWave,
     setPierceHoles,
     setShadowBounds,
+    setStormCircle,
     stampCarve: trailSys.stamp,
     clearCarve: trailSys.clear,
     getHeight: getTerrainHeight,
