@@ -750,7 +750,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   const cullSphere = new THREE.Sphere();
   const screenVec = new THREE.Vector3();
 
-  function update(dt, time, playerWorm, camera, cachedPlayerBody = null, onBotBreach = null) {
+  function update(dt, time, playerWorm, camera, cachedPlayerBody = null, onBotBreach = null, onBotLand = null) {
     const playerPos = playerWorm.state.position;
     const playerBody = cachedPlayerBody || playerWorm.getBodySamples();
 
@@ -1269,8 +1269,12 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
             bot.surfaceY = curRide;
             bot.isAirborne = false;
             bot.vy = Math.max(bot.vy, -5.0);
-            if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 280) {
+            const camDistL = camera ? Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) : 9999;
+            if (sandParticles && camDistL < 280) {
               sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 0.90 + impactPow * 0.35, Math.max(1.0, bot.radius / 3.8), 20);
+            }
+            if (onBotLand && camDistL < 155) {
+              onBotLand(bot, impactPow, 1.0 - camDistL / 155);
             }
           }
         } else {
@@ -1310,10 +1314,10 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         if (sandParticles && camDistB < 380) {
           sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 2.15, Math.max(1.15, bot.radius / 4.2), 48);
         }
-        if (onBotBreach && camDistB < 185) {
-          const proximity = 1.0 - camDistB / 185;
+        if (onBotBreach && camDistB < 165) {
+          const proximity = 1.0 - camDistB / 165;
           const massBoost = Math.min(1.5, bot.radius / 5.8);
-          onBotBreach(bot, proximity * massBoost);
+          onBotBreach(bot, proximity * massBoost, proximity);
         }
       }
 

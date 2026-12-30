@@ -14,6 +14,9 @@ const AUDIO_STORAGE_KEY = 'sandwyrm_arena_audio_v1';
 export function createSoundEngine() {
   let ctx = null;
   let sfxMasterGain = null;
+  let sfxBus = null;
+  let sfxCompressor = null;
+  let drumCurve = null;
   let windGain = null;
   let windHighGain = null;
   let windHighFilter = null;
@@ -141,6 +144,18 @@ export function createSoundEngine() {
     }
   }
 
+  // Warm tanh soft-clipper curve for taiko drum weight (mathematically bounded to [-1, +1] -> zero hard clipping)
+  function makeSoftClipCurve(drive = 2.4) {
+    const n = 512;
+    const curve = new Float32Array(n);
+    const norm = Math.tanh(drive);
+    for (let i = 0; i < n; i++) {
+      const x = (i * 2) / (n - 1) - 1;
+      curve[i] = Math.tanh(x * drive) / norm;
+    }
+    return curve;
+  }
+
   function createNoiseBuffer(audioCtx) {
     const len = audioCtx.sampleRate * 2;
     const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
@@ -194,10 +209,21 @@ export function createSoundEngine() {
     try {
       ctx = new AudioCtx();
 
-      // ---- SFX Master Bus ----
+      // ---- SFX Master Bus + Soft Dynamics Limiter (prevents clipping on stacked giant impacts!) ----
       sfxMasterGain = ctx.createGain();
       sfxMasterGain.gain.value = sfxMuted ? 0 : sfxVolume * 0.64;
       sfxMasterGain.connect(ctx.destination);
+
+      sfxCompressor = ctx.createDynamicsCompressor();
+      sfxCompressor.threshold.value = -6;
+      sfxCompressor.knee.value = 12;
+      sfxCompressor.ratio.value = 8;
+      sfxCompressor.attack.value = 0.003;
+      sfxCompressor.release.value = 0.14;
+      sfxCompressor.connect(sfxMasterGain);
+
+      sfxBus = sfxCompressor;
+      drumCurve = makeSoftClipCurve(2.4);
 
       // ---- Adaptive Background Music Bus ----
       musicEl = new Audio('./assets/music.mp3');
@@ -737,105 +763,252 @@ export function createSoundEngine() {
     } catch {}
   }
 
-  function playBreach() {
+  function playBreach(sizeFactor = 1.0, volumeScale = 1.0) {
     if (!unlocked || !ctx || !noiseBuf || isExternallyMuted() || sfxMuted || sfxVolume <= 0.001) return;
+    const vol = Math.max(0.0, Math.min(1.0, Number(volumeScale) || 0));
+    if (vol <= 0.02) return;
     try {
+      const mass = Math.max(0.85, Math.min(1.85, Number(sizeFactor) || 1.0));
+      const pitchScale = Math.pow(mass, -0.26);
       const now = ctx.currentTime;
-      // 1) Deep heavy subterranean eruption thud (pure shaped low noise -> zero synthetic boom)
-      const thud = ctx.createBufferSource();
-      thud.buffer = noiseBuf;
-      const tLp = ctx.createBiquadFilter();
-      tLp.type = 'lowpass';
-      tLp.frequency.setValueAtTime(240, now);
-      tLp.frequency.exponentialRampToValueAtTime(64, now + 0.40);
-      tLp.Q.value = 1.05;
-      const tGain = ctx.createGain();
-      tGain.gain.setValueAtTime(0.001, now);
-      tGain.gain.linearRampToValueAtTime(0.62, now + 0.022);
-      tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-      thud.connect(tLp);
-      tLp.connect(tGain);
-      tGain.connect(sfxMasterGain);
-      thud.start(now, Math.random() * 0.6, 0.52);
+      const out = sfxBus || sfxMasterGain;
 
-      // 2) Wide explosive sand curtain erupting outward
+      // Phase 1 (0 -> 0.14s): rising subterranean pressure / rumble right before breaking the surface
+      const buildSrc = ctx.createBufferSource();
+      buildSrc.buffer = noiseBuf;
+      const buildLp = ctx.createBiquadFilter();
+      buildLp.type = 'lowpass';
+      buildLp.frequency.setValueAtTime(65, now);
+      buildLp.frequency.exponentialRampToValueAtTime(215, now + 0.13);
+      buildLp.Q.value = 0.9;
+      const buildGain = ctx.createGain();
+      buildGain.gain.setValueAtTime(0.001, now);
+      buildGain.gain.linearRampToValueAtTime(0.32 * vol, now + 0.115);
+      buildGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+      buildSrc.connect(buildLp);
+      buildLp.connect(buildGain);
+      buildGain.connect(out);
+      buildSrc.start(now, Math.random() * 0.6, 0.28);
+
+      // Phase 2 (~0.10s): deep cinematic taiko breakthrough thump (120 -> 36 Hz) through soft saturator
+      const hitAt = now + 0.10;
+      const drumOsc = ctx.createOscillator();
+      drumOsc.type = 'triangle';
+      drumOsc.frequency.setValueAtTime(120 * pitchScale, hitAt);
+      drumOsc.frequency.exponentialRampToValueAtTime(36 * pitchScale, hitAt + 0.30);
+
+      const subOsc = ctx.createOscillator();
+      subOsc.type = 'sine';
+      subOsc.frequency.setValueAtTime(98 * pitchScale, hitAt);
+      subOsc.frequency.exponentialRampToValueAtTime(34 * pitchScale, hitAt + 0.32);
+
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = drumCurve;
+      shaper.oversample = '2x';
+
+      const drumLp = ctx.createBiquadFilter();
+      drumLp.type = 'lowpass';
+      drumLp.frequency.setValueAtTime(260, hitAt);
+      drumLp.frequency.exponentialRampToValueAtTime(115, hitAt + 0.34);
+
+      const drumGain = ctx.createGain();
+      drumGain.gain.setValueAtTime(0.001, hitAt);
+      drumGain.gain.linearRampToValueAtTime(0.62 * vol, hitAt + 0.009);
+      drumGain.gain.exponentialRampToValueAtTime(0.001, hitAt + 0.38);
+
+      const subGain = ctx.createGain();
+      subGain.gain.value = 0.55;
+
+      drumOsc.connect(shaper);
+      subOsc.connect(subGain);
+      subGain.connect(shaper);
+      shaper.connect(drumLp);
+      drumLp.connect(drumGain);
+      drumGain.connect(out);
+      drumOsc.start(hitAt);
+      subOsc.start(hitAt);
+      drumOsc.stop(hitAt + 0.42);
+      subOsc.stop(hitAt + 0.42);
+
+      // Wide explosive sand burst with smooth filter opening bloom
       const blast = ctx.createBufferSource();
       blast.buffer = noiseBuf;
       const bBp = ctx.createBiquadFilter();
       bBp.type = 'bandpass';
-      bBp.frequency.setValueAtTime(1020, now);
-      bBp.frequency.exponentialRampToValueAtTime(320, now + 0.65);
-      bBp.Q.value = 0.65;
+      bBp.frequency.setValueAtTime(420, hitAt);
+      bBp.frequency.exponentialRampToValueAtTime(1180, hitAt + 0.09);
+      bBp.frequency.exponentialRampToValueAtTime(340, hitAt + 0.68);
+      bBp.Q.value = 0.62;
       const bGain = ctx.createGain();
-      bGain.gain.setValueAtTime(0.001, now);
-      bGain.gain.linearRampToValueAtTime(0.36, now + 0.032);
-      bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+      bGain.gain.setValueAtTime(0.001, hitAt);
+      bGain.gain.linearRampToValueAtTime(0.42 * vol, hitAt + 0.025);
+      bGain.gain.exponentialRampToValueAtTime(0.001, hitAt + 0.74);
       blast.connect(bBp);
       bBp.connect(bGain);
-      bGain.connect(sfxMasterGain);
-      blast.start(now, Math.random() * 0.6, 0.76);
+      bGain.connect(out);
+      blast.start(hitAt, Math.random() * 0.6, 0.78);
 
-      // 3) Long cascading tail of fine dry sand pouring back off the worm's armor plates
+      // Long shimmering tail of sand cascading off the armor plates (0.85-1.25s)
       if (whiteSandBuf) {
         const cascade = ctx.createBufferSource();
         cascade.buffer = whiteSandBuf;
+        const cHp = ctx.createBiquadFilter();
+        cHp.type = 'highpass';
+        cHp.frequency.value = 720;
         const cBp = ctx.createBiquadFilter();
         cBp.type = 'bandpass';
-        cBp.frequency.setValueAtTime(3100, now + 0.04);
-        cBp.frequency.exponentialRampToValueAtTime(1450, now + 1.45);
-        cBp.Q.value = 0.6;
+        cBp.frequency.setValueAtTime(2800, hitAt + 0.02);
+        cBp.frequency.exponentialRampToValueAtTime(1150, hitAt + 1.15);
+        cBp.Q.value = 0.58;
         const cGain = ctx.createGain();
-        cGain.gain.setValueAtTime(0.001, now);
-        cGain.gain.linearRampToValueAtTime(0.34, now + 0.09);
-        cGain.gain.exponentialRampToValueAtTime(0.001, now + 1.55);
-        cascade.connect(cBp);
+        cGain.gain.setValueAtTime(0.001, hitAt);
+        cGain.gain.linearRampToValueAtTime(0.32 * vol, hitAt + 0.06);
+        cGain.gain.exponentialRampToValueAtTime(0.001, hitAt + 1.18);
+        cascade.connect(cHp);
+        cHp.connect(cBp);
         cBp.connect(cGain);
-        cGain.connect(sfxMasterGain);
-        cascade.start(now, Math.random() * 0.6, 1.6);
+        cGain.connect(out);
+        cascade.start(hitAt, Math.random() * 0.6, 1.24);
       }
     } catch {}
   }
 
-  function playLand(impactPower = 0.8) {
+  function playLand(impactPower = 0.8, sizeFactor = 1.0, volumeScale = 1.0) {
     if (!unlocked || !ctx || !noiseBuf || isExternallyMuted() || sfxMuted || sfxVolume <= 0.001) return;
+    const vol = Math.max(0.0, Math.min(1.0, Number(volumeScale) || 0));
+    if (vol <= 0.02) return;
     try {
-      const p = Math.max(0.25, Math.min(1.5, Number(impactPower) || 0.7));
+      const p = Math.max(0.25, Math.min(1.5, Number(impactPower) || 0.75));
+      const mass = Math.max(0.85, Math.min(1.85, Number(sizeFactor) || 1.0));
+      const pitchScale = Math.pow(mass, -0.30);
+      const dur = 0.18 + 0.07 * p + 0.03 * Math.min(1.0, mass - 0.85);
       const now = ctx.currentTime;
+      const out = sfxBus || sfxMasterGain;
 
-      // 1) Heavy compressed-sand landing thud
+      // 1) Deep taiko / low-end thump (105-130 Hz -> 34-42 Hz) with warm soft saturation
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      const startF = (105 + Math.min(25, p * 18)) * pitchScale;
+      const endF = Math.max(28, (39 - Math.min(5, p * 3)) * pitchScale);
+      osc.frequency.setValueAtTime(startF, now);
+      osc.frequency.exponentialRampToValueAtTime(endF, now + dur);
+
+      const bodyOsc = ctx.createOscillator();
+      bodyOsc.type = 'triangle';
+      bodyOsc.frequency.setValueAtTime(startF * 0.96, now);
+      bodyOsc.frequency.exponentialRampToValueAtTime(endF * 0.98, now + dur);
+      const bodyMix = ctx.createGain();
+      bodyMix.gain.value = 0.35;
+
+      const shaper = ctx.createWaveShaper();
+      shaper.curve = drumCurve;
+      shaper.oversample = '2x';
+
+      const thumpLp = ctx.createBiquadFilter();
+      thumpLp.type = 'lowpass';
+      thumpLp.frequency.setValueAtTime(240 + 40 * p, now);
+      thumpLp.frequency.exponentialRampToValueAtTime(95, now + dur + 0.05);
+
+      const thumpGain = ctx.createGain();
+      thumpGain.gain.setValueAtTime(0.001, now);
+      thumpGain.gain.linearRampToValueAtTime(Math.min(0.68, 0.36 + 0.22 * p) * vol, now + 0.007);
+      thumpGain.gain.exponentialRampToValueAtTime(0.001, now + dur + 0.07);
+
+      osc.connect(shaper);
+      bodyOsc.connect(bodyMix);
+      bodyMix.connect(shaper);
+      shaper.connect(thumpLp);
+      thumpLp.connect(thumpGain);
+      thumpGain.connect(out);
+      osc.start(now);
+      bodyOsc.start(now);
+      osc.stop(now + dur + 0.10);
+      bodyOsc.stop(now + dur + 0.10);
+
+      // 2) Short low-frequency compressed-sand noise impact (LPF 180-260 Hz)
       const boom = ctx.createBufferSource();
       boom.buffer = noiseBuf;
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(160 + 70 * p, now);
-      lp.frequency.exponentialRampToValueAtTime(56, now + 0.30 + 0.08 * p);
-      lp.Q.value = 0.9;
+      lp.frequency.setValueAtTime(185 + 55 * Math.min(1.3, p), now);
+      lp.frequency.exponentialRampToValueAtTime(68, now + 0.24 + 0.06 * p);
+      lp.Q.value = 0.85;
       const g = ctx.createGain();
       g.gain.setValueAtTime(0.001, now);
-      g.gain.linearRampToValueAtTime(0.34 * p, now + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.001, now + 0.36 + 0.09 * p);
+      g.gain.linearRampToValueAtTime(0.32 * p * vol, now + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.28 + 0.08 * p);
       boom.connect(lp);
       lp.connect(g);
-      g.connect(sfxMasterGain);
-      boom.start(now, Math.random() * 0.8, 0.52);
+      g.connect(out);
+      boom.start(now, Math.random() * 0.8, 0.44);
 
-      // 2) Short dry sand splash scatter on impact
+      // 3) Short sand rustle / scatter tail (BPF 700-1600 Hz, decay 0.35-0.65s)
       if (whiteSandBuf) {
+        const rustleDur = Math.min(0.65, 0.35 + 0.22 * p);
         const splash = ctx.createBufferSource();
         splash.buffer = whiteSandBuf;
         const bp = ctx.createBiquadFilter();
         bp.type = 'bandpass';
-        bp.frequency.setValueAtTime(2200 + 600 * p, now);
-        bp.frequency.exponentialRampToValueAtTime(950, now + 0.42);
+        bp.frequency.setValueAtTime(1150 + 380 * Math.min(1.2, p), now + 0.015);
+        bp.frequency.exponentialRampToValueAtTime(720, now + rustleDur);
+        bp.Q.value = 0.72;
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.001, now);
+        sg.gain.linearRampToValueAtTime(0.22 * p * vol, now + 0.028);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + rustleDur);
+        splash.connect(bp);
+        bp.connect(sg);
+        sg.connect(out);
+        splash.start(now, Math.random() * 0.8, rustleDur + 0.04);
+      }
+    } catch {}
+  }
+
+  function playJump(sizeFactor = 1.0, volumeScale = 1.0) {
+    if (!unlocked || !ctx || !noiseBuf || isExternallyMuted() || sfxMuted || sfxVolume <= 0.001) return;
+    const vol = Math.max(0.0, Math.min(1.0, Number(volumeScale) || 0));
+    if (vol <= 0.02) return;
+    try {
+      const mass = Math.max(0.85, Math.min(1.75, Number(sizeFactor) || 1.0));
+      const now = ctx.currentTime;
+      const out = sfxBus || sfxMasterGain;
+
+      // Soft rising wind whoosh (zero sharp click!)
+      const air = ctx.createBufferSource();
+      air.buffer = noiseBuf;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(220 / Math.pow(mass, 0.16), now);
+      lp.frequency.exponentialRampToValueAtTime(980, now + 0.16);
+      lp.frequency.exponentialRampToValueAtTime(480, now + 0.36);
+      lp.Q.value = 0.75;
+      const ag = ctx.createGain();
+      ag.gain.setValueAtTime(0.001, now);
+      ag.gain.linearRampToValueAtTime(0.24 * vol, now + 0.055);
+      ag.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+      air.connect(lp);
+      lp.connect(ag);
+      ag.connect(out);
+      air.start(now, Math.random() * 0.8, 0.42);
+
+      // Gentle sand slip-off hiss rising with dune crest takeoff
+      if (whiteSandBuf) {
+        const slip = ctx.createBufferSource();
+        slip.buffer = whiteSandBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(880, now);
+        bp.frequency.exponentialRampToValueAtTime(2350, now + 0.18);
+        bp.frequency.exponentialRampToValueAtTime(1100, now + 0.34);
         bp.Q.value = 0.7;
         const sg = ctx.createGain();
         sg.gain.setValueAtTime(0.001, now);
-        sg.gain.linearRampToValueAtTime(0.18 * p, now + 0.02);
-        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-        splash.connect(bp);
+        sg.gain.linearRampToValueAtTime(0.15 * vol, now + 0.045);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+        slip.connect(bp);
         bp.connect(sg);
-        sg.connect(sfxMasterGain);
-        splash.start(now, Math.random() * 0.8, 0.52);
+        sg.connect(out);
+        slip.start(now, Math.random() * 0.8, 0.40);
       }
     } catch {}
   }
@@ -847,6 +1020,7 @@ export function createSoundEngine() {
     playKill,
     playDeath,
     playDive,
+    playJump,
     playBreach,
     playLand,
     setMusicVolume,

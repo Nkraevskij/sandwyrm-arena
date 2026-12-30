@@ -490,8 +490,10 @@ async function init() {
     hud.setPaused(paused);
     input.setEnabled(!paused);
     if (paused) {
+      sound.setExternalMute('pause', true);
       onGameplayStop();
     } else {
+      sound.setExternalMute('pause', false);
       sound.unlock();
       onGameplayStart();
     }
@@ -499,6 +501,7 @@ async function init() {
 
   function startRun(name) {
     playerName = name || 'Rider';
+    sound.setExternalMute('pause', false);
     sound.unlock();
     mode = 'playing';
     paused = false;
@@ -1080,14 +1083,17 @@ async function init() {
         stormLevel,
         onEvent: (type, strength) => {
           chaseCamera.onEvent(type, strength);
+          const sf = Math.max(0.85, Math.min(1.85, (sandwyrm.state.radius || 4.65) / 4.65));
           if (type === 'dive') {
             sound.playDive();
             input.haptic(10);
+          } else if (type === 'jump') {
+            sound.playJump(sf, Math.min(1.0, 0.72 + strength * 0.28));
           } else if (type === 'surface') {
-            sound.playBreach();
+            sound.playBreach(sf, 1.0);
             input.haptic(20);
           } else if (type === 'land') {
-            sound.playLand(strength);
+            sound.playLand(strength, sf, 1.0);
           }
         },
         onImpact: (power) => chaseCamera.addShake(power),
@@ -1119,9 +1125,22 @@ async function init() {
 
       crystals.update(dt, elapsed, camera.position);
       const playPlayerBody = sandwyrm.getBodySamples();
-      botsSystem.update(dt, elapsed, sandwyrm, camera, playPlayerBody, (_bot, strength) => {
-        chaseCamera.addShake(strength * 0.68);
-      });
+      botsSystem.update(
+        dt,
+        elapsed,
+        sandwyrm,
+        camera,
+        playPlayerBody,
+        (bot, strength, proximity = 0.5) => {
+          chaseCamera.addShake(strength * 0.68);
+          const botSf = Math.max(0.85, Math.min(1.85, (bot.radius || 4.65) / 4.65));
+          sound.playBreach(botSf, Math.min(0.55, proximity * 0.45));
+        },
+        (bot, impactPow, proximity = 0.4) => {
+          const botSf = Math.max(0.85, Math.min(1.85, (bot.radius || 4.65) / 4.65));
+          sound.playLand(impactPow, botSf, Math.min(0.42, proximity * 0.36));
+        }
+      );
 
       if (mode === 'playing') {
         checkCollisions({
@@ -1458,6 +1477,17 @@ async function init() {
       driftEnergy: Math.round((sandwyrm.state.driftEnergy ?? 1) * 100) / 100,
     }),
     getAudioState: () => sound.getAudioState(),
+    testSfx: () => {
+      sound.unlock();
+      sound.playJump(1.2, 1.0);
+      sound.playLand(1.3, 1.4, 1.0);
+      sound.playBreach(1.6, 1.0);
+      sound.playBreach(1.4, 0.35);
+      sound.setExternalMute('pause', true);
+      const muted = sound.isExternallyMuted();
+      sound.setExternalMute('pause', false);
+      return { muted, state: sound.getAudioState() };
+    },
     getParticleStats: () => (sandParticles.getStats ? sandParticles.getStats() : null),
     setGameMode: (m) => {
       gameMode = m === 'royale' ? 'royale' : 'classic';
