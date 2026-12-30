@@ -19,10 +19,17 @@ export function createSoundEngine() {
   let windHighFilter = null;
   let sandGain = null;
   let sandFilter = null;
+  let sandLowpass = null;
+  let sandBedGain = null;
+  let sandBedFilter = null;
+  let sandHissGain = null;
+  let sandHissFilter = null;
+  let sandHissLp = null;
   let rumbleGain = null;
   let rumbleOsc = null;
   let rumbleSubOsc = null;
   let noiseBuf = null;
+  let whiteSandBuf = null;
 
   // Background soundtrack WebAudio chain
   let musicEl = null;
@@ -147,6 +154,25 @@ export function createSoundEngine() {
     return buf;
   }
 
+  // Organic dry desert sand grain noise (micro-modulated white/pink grain packets -> crisp falling quartz hiss, zero harshness!)
+  function createDrySandBuffer(audioCtx) {
+    const len = Math.floor(audioCtx.sampleRate * 2.5);
+    const buf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const data = buf.getChannelData(0);
+    let prev = 0;
+    let env = 0.55;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      // Gentle random granular envelope so the hiss feels like tumbling individual sand grains, not flat TV static
+      env += (Math.random() - 0.5) * 0.012;
+      env = Math.max(0.28, Math.min(1.0, env));
+      const grit = white - 0.35 * prev;
+      prev = white;
+      data[i] = grit * 0.65 * env;
+    }
+    return buf;
+  }
+
   function ensureMusicPlaying() {
     if (!musicEl || isExternallyMuted()) return;
     if (musicEl.paused) {
@@ -198,6 +224,7 @@ export function createSoundEngine() {
       musicVolGain.connect(ctx.destination);
 
       noiseBuf = createNoiseBuffer(ctx);
+      whiteSandBuf = createDrySandBuffer(ctx);
 
       // 1A) Low desert wind howl with slow organic LFO sweep
       const windSrc = ctx.createBufferSource();
@@ -241,22 +268,76 @@ export function createSoundEngine() {
       windHighGain.connect(sfxMasterGain);
       windHighSrc.start();
 
-      // 2) Granular plowing sand friction
+      // 2A) Low heavy rolling/grinding sand bed beneath the worm's body (scales with speed & girth/length)
+      const sandBedSrc = ctx.createBufferSource();
+      sandBedSrc.buffer = noiseBuf;
+      sandBedSrc.loop = true;
+
+      sandBedFilter = ctx.createBiquadFilter();
+      sandBedFilter.type = 'lowpass';
+      sandBedFilter.frequency.value = 175;
+      sandBedFilter.Q.value = 0.72;
+
+      const bedLfo = ctx.createOscillator();
+      bedLfo.frequency.value = 0.35;
+      const bedLfoGain = ctx.createGain();
+      bedLfoGain.gain.value = 22;
+      bedLfo.connect(bedLfoGain);
+      bedLfoGain.connect(sandBedFilter.frequency);
+
+      sandBedGain = ctx.createGain();
+      sandBedGain.gain.value = 0.0;
+      sandBedSrc.connect(sandBedFilter);
+      sandBedFilter.connect(sandBedGain);
+      sandBedGain.connect(sfxMasterGain);
+      sandBedSrc.start();
+      bedLfo.start();
+
+      // 2B) Mid granular plowing sand drag (low-passes down smoothly when submerged underground!)
       const sandSrc = ctx.createBufferSource();
       sandSrc.buffer = noiseBuf;
       sandSrc.loop = true;
 
       sandFilter = ctx.createBiquadFilter();
       sandFilter.type = 'bandpass';
-      sandFilter.frequency.value = 680;
-      sandFilter.Q.value = 0.85;
+      sandFilter.frequency.value = 620;
+      sandFilter.Q.value = 0.75;
+
+      sandLowpass = ctx.createBiquadFilter();
+      sandLowpass.type = 'lowpass';
+      sandLowpass.frequency.value = 2600;
+      sandLowpass.Q.value = 0.6;
 
       sandGain = ctx.createGain();
       sandGain.gain.value = 0.0;
       sandSrc.connect(sandFilter);
-      sandFilter.connect(sandGain);
+      sandFilter.connect(sandLowpass);
+      sandLowpass.connect(sandGain);
       sandGain.connect(sfxMasterGain);
       sandSrc.start();
+
+      // 2C) Dry high-frequency cascading sand hiss (opens wide during Drift rooster-tail & Surge!)
+      const sandHissSrc = ctx.createBufferSource();
+      sandHissSrc.buffer = whiteSandBuf;
+      sandHissSrc.loop = true;
+
+      sandHissFilter = ctx.createBiquadFilter();
+      sandHissFilter.type = 'bandpass';
+      sandHissFilter.frequency.value = 2700;
+      sandHissFilter.Q.value = 0.62;
+
+      sandHissLp = ctx.createBiquadFilter();
+      sandHissLp.type = 'lowpass';
+      sandHissLp.frequency.value = 6500;
+      sandHissLp.Q.value = 0.55;
+
+      sandHissGain = ctx.createGain();
+      sandHissGain.gain.value = 0.0;
+      sandHissSrc.connect(sandHissFilter);
+      sandHissFilter.connect(sandHissLp);
+      sandHissLp.connect(sandHissGain);
+      sandHissGain.connect(sfxMasterGain);
+      sandHissSrc.start();
 
       // 3) Visceral Surge Boost deep sub-bass rumble (triangle + warm sawtooth octave)
       rumbleOsc = ctx.createOscillator();
@@ -307,30 +388,64 @@ export function createSoundEngine() {
     driftFactor = 0,
     diveActive = false,
     musicMode = 'playing',
-    diveDepthNorm = 0
+    diveDepthNorm = 0,
+    sizeFactor = 1.0
   ) {
     if (!unlocked || !ctx) return;
     const now = ctx.currentTime;
     const submerge = Math.max(diveActive ? 0.85 : 0, Math.min(1, diveDepthNorm));
+    const mass = Math.max(0.85, Math.min(1.65, sizeFactor));
 
-    // Wind & sand SFX (wind drops smoothly when buried underground!)
-    const surfaceAir = 1.0 - submerge * 0.72;
-    const targetWind = active ? (0.15 + surgeFactor * 0.16 + stormIntensity * 0.34) * surfaceAir : 0.10;
-    const targetHighWind = active ? (0.02 + surgeFactor * 0.18 + stormIntensity * 0.24) * surfaceAir : 0.01;
-    const targetSand = active ? (0.06 + speedRatio * 0.14 + surgeFactor * 0.12 + driftFactor * 0.10) : 0.0;
-    const targetRumble = active ? (surgeFactor * 0.22 + (diveActive || submerge > 0.25 ? 0.16 : 0.0)) : 0.0;
+    // Wind drops smoothly when buried underground!
+    const surfaceAir = 1.0 - submerge * 0.78;
+    const targetWind = active ? (0.14 + surgeFactor * 0.14 + stormIntensity * 0.34) * surfaceAir : 0.10;
+    const targetHighWind = active ? (0.02 + surgeFactor * 0.15 + stormIntensity * 0.24) * surfaceAir : 0.01;
+
+    // Layer 1: Low heavy rolling/grinding sand bed beneath the worm (mass scales depth & weight!)
+    const targetBed = active
+      ? (0.10 + speedRatio * 0.20 + surgeFactor * 0.14 + driftFactor * 0.16 + submerge * 0.24) * (0.78 + 0.34 * mass)
+      : 0.0;
+    const bedFreq = submerge > 0.15
+      ? (138 + speedRatio * 48 - submerge * 38)
+      : (130 + speedRatio * 90 + driftFactor * 55 + surgeFactor * 50) / Math.pow(mass, 0.28);
+
+    // Layer 2: Mid plowing sand roar (muffles gently underground via low-pass)
+    const targetSand = active
+      ? (0.07 + speedRatio * 0.16 + surgeFactor * 0.14 + driftFactor * 0.18 + submerge * 0.08) * (0.88 + 0.16 * mass)
+      : 0.0;
+    const sandFreq = submerge > 0.15
+      ? (520 - submerge * 290)
+      : (500 + speedRatio * 340 + surgeFactor * 360 + driftFactor * 280);
+    const sandLpFreq = 3200 * Math.pow(240 / 3200, submerge);
+
+    // Layer 3: Dry high-frequency cascading sand grains (opens wide in Drift rooster-tail & Surge, mutes underground!)
+    const targetHiss = active
+      ? (0.03 + speedRatio * 0.08 + surgeFactor * 0.18 + driftFactor * 0.32) * (1.0 - submerge * 0.88)
+      : 0.0;
+    const hissFreq = 2250 + speedRatio * 650 + surgeFactor * 850 + driftFactor * 1150;
+    const hissLpFreq = 7200 * Math.pow(360 / 7200, submerge);
+
+    // Subtle deep sub-earth rumble on Surge / subterranean Dive
+    const targetRumble = active ? (surgeFactor * 0.16 + (diveActive || submerge > 0.20 ? 0.18 * Math.max(0.5, submerge) : 0.0)) : 0.0;
 
     windGain.gain.setTargetAtTime(targetWind, now, 0.14);
     windHighGain.gain.setTargetAtTime(targetHighWind, now, 0.10);
     windHighFilter.frequency.setTargetAtTime(920 + surgeFactor * 680 + stormIntensity * 420, now, 0.12);
 
-    sandGain.gain.setTargetAtTime(targetSand, now, 0.10);
-    const sandFreq = (diveActive || submerge > 0.25) ? 260 : (560 + speedRatio * 420 + surgeFactor * 440 + driftFactor * 260);
-    sandFilter.frequency.setTargetAtTime(sandFreq, now, 0.10);
+    sandBedGain.gain.setTargetAtTime(targetBed, now, 0.10);
+    sandBedFilter.frequency.setTargetAtTime(Math.max(85, bedFreq), now, 0.12);
 
-    rumbleGain.gain.setTargetAtTime(targetRumble, now, 0.08);
-    rumbleOsc.frequency.setTargetAtTime(52 + surgeFactor * 20 - submerge * 14, now, 0.10);
-    rumbleSubOsc.frequency.setTargetAtTime(78 + surgeFactor * 30 - submerge * 20, now, 0.10);
+    sandGain.gain.setTargetAtTime(targetSand, now, 0.09);
+    sandFilter.frequency.setTargetAtTime(sandFreq, now, 0.10);
+    sandLowpass.frequency.setTargetAtTime(sandLpFreq, now, 0.12);
+
+    sandHissGain.gain.setTargetAtTime(targetHiss, now, 0.07);
+    sandHissFilter.frequency.setTargetAtTime(hissFreq, now, 0.09);
+    sandHissLp.frequency.setTargetAtTime(hissLpFreq, now, 0.10);
+
+    rumbleGain.gain.setTargetAtTime(targetRumble, now, 0.09);
+    rumbleOsc.frequency.setTargetAtTime(48 + surgeFactor * 16 - submerge * 12, now, 0.11);
+    rumbleSubOsc.frequency.setTargetAtTime(72 + surgeFactor * 24 - submerge * 18, now, 0.11);
 
     // ---- Adaptive Music Low-Pass Filter & Ducking ----
     if (musicFilter && musicDuckGain) {
@@ -580,12 +695,160 @@ export function createSoundEngine() {
     };
   }
 
+  function playDive() {
+    if (!unlocked || !ctx || !noiseBuf || isExternallyMuted() || sfxMuted || sfxVolume <= 0.001) return;
+    try {
+      const now = ctx.currentTime;
+      // 1) Heavy downward dune plunge / muffled sand collapse
+      const plunge = ctx.createBufferSource();
+      plunge.buffer = noiseBuf;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(520, now);
+      lp.frequency.exponentialRampToValueAtTime(92, now + 0.52);
+      lp.Q.value = 0.85;
+      const pGain = ctx.createGain();
+      pGain.gain.setValueAtTime(0.001, now);
+      pGain.gain.linearRampToValueAtTime(0.42, now + 0.045);
+      pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.62);
+      plunge.connect(lp);
+      lp.connect(pGain);
+      pGain.connect(sfxMasterGain);
+      plunge.start(now, Math.random() * 0.8, 0.66);
+
+      // 2) Short dry pouring crest as sand closes overhead
+      if (whiteSandBuf) {
+        const crest = ctx.createBufferSource();
+        crest.buffer = whiteSandBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1900, now);
+        bp.frequency.exponentialRampToValueAtTime(340, now + 0.36);
+        bp.Q.value = 0.8;
+        const cGain = ctx.createGain();
+        cGain.gain.setValueAtTime(0.001, now);
+        cGain.gain.linearRampToValueAtTime(0.24, now + 0.03);
+        cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+        crest.connect(bp);
+        bp.connect(cGain);
+        cGain.connect(sfxMasterGain);
+        crest.start(now, Math.random() * 0.8, 0.45);
+      }
+    } catch {}
+  }
+
+  function playBreach() {
+    if (!unlocked || !ctx || !noiseBuf || isExternallyMuted() || sfxMuted || sfxVolume <= 0.001) return;
+    try {
+      const now = ctx.currentTime;
+      // 1) Deep heavy subterranean eruption thud (pure shaped low noise -> zero synthetic boom)
+      const thud = ctx.createBufferSource();
+      thud.buffer = noiseBuf;
+      const tLp = ctx.createBiquadFilter();
+      tLp.type = 'lowpass';
+      tLp.frequency.setValueAtTime(240, now);
+      tLp.frequency.exponentialRampToValueAtTime(64, now + 0.40);
+      tLp.Q.value = 1.05;
+      const tGain = ctx.createGain();
+      tGain.gain.setValueAtTime(0.001, now);
+      tGain.gain.linearRampToValueAtTime(0.62, now + 0.022);
+      tGain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      thud.connect(tLp);
+      tLp.connect(tGain);
+      tGain.connect(sfxMasterGain);
+      thud.start(now, Math.random() * 0.6, 0.52);
+
+      // 2) Wide explosive sand curtain erupting outward
+      const blast = ctx.createBufferSource();
+      blast.buffer = noiseBuf;
+      const bBp = ctx.createBiquadFilter();
+      bBp.type = 'bandpass';
+      bBp.frequency.setValueAtTime(1020, now);
+      bBp.frequency.exponentialRampToValueAtTime(320, now + 0.65);
+      bBp.Q.value = 0.65;
+      const bGain = ctx.createGain();
+      bGain.gain.setValueAtTime(0.001, now);
+      bGain.gain.linearRampToValueAtTime(0.36, now + 0.032);
+      bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.72);
+      blast.connect(bBp);
+      bBp.connect(bGain);
+      bGain.connect(sfxMasterGain);
+      blast.start(now, Math.random() * 0.6, 0.76);
+
+      // 3) Long cascading tail of fine dry sand pouring back off the worm's armor plates
+      if (whiteSandBuf) {
+        const cascade = ctx.createBufferSource();
+        cascade.buffer = whiteSandBuf;
+        const cBp = ctx.createBiquadFilter();
+        cBp.type = 'bandpass';
+        cBp.frequency.setValueAtTime(3100, now + 0.04);
+        cBp.frequency.exponentialRampToValueAtTime(1450, now + 1.45);
+        cBp.Q.value = 0.6;
+        const cGain = ctx.createGain();
+        cGain.gain.setValueAtTime(0.001, now);
+        cGain.gain.linearRampToValueAtTime(0.34, now + 0.09);
+        cGain.gain.exponentialRampToValueAtTime(0.001, now + 1.55);
+        cascade.connect(cBp);
+        cBp.connect(cGain);
+        cGain.connect(sfxMasterGain);
+        cascade.start(now, Math.random() * 0.6, 1.6);
+      }
+    } catch {}
+  }
+
+  function playLand(impactPower = 0.8) {
+    if (!unlocked || !ctx || !noiseBuf || isExternallyMuted() || sfxMuted || sfxVolume <= 0.001) return;
+    try {
+      const p = Math.max(0.25, Math.min(1.5, Number(impactPower) || 0.7));
+      const now = ctx.currentTime;
+
+      // 1) Heavy compressed-sand landing thud
+      const boom = ctx.createBufferSource();
+      boom.buffer = noiseBuf;
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(160 + 70 * p, now);
+      lp.frequency.exponentialRampToValueAtTime(56, now + 0.30 + 0.08 * p);
+      lp.Q.value = 0.9;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.34 * p, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.36 + 0.09 * p);
+      boom.connect(lp);
+      lp.connect(g);
+      g.connect(sfxMasterGain);
+      boom.start(now, Math.random() * 0.8, 0.52);
+
+      // 2) Short dry sand splash scatter on impact
+      if (whiteSandBuf) {
+        const splash = ctx.createBufferSource();
+        splash.buffer = whiteSandBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(2200 + 600 * p, now);
+        bp.frequency.exponentialRampToValueAtTime(950, now + 0.42);
+        bp.Q.value = 0.7;
+        const sg = ctx.createGain();
+        sg.gain.setValueAtTime(0.001, now);
+        sg.gain.linearRampToValueAtTime(0.18 * p, now + 0.02);
+        sg.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+        splash.connect(bp);
+        bp.connect(sg);
+        sg.connect(sfxMasterGain);
+        splash.start(now, Math.random() * 0.8, 0.52);
+      }
+    } catch {}
+  }
+
   return {
     unlock,
     update,
     playPickup,
     playKill,
     playDeath,
+    playDive,
+    playBreach,
+    playLand,
     setMusicVolume,
     setSfxVolume,
     toggleMusicMute,

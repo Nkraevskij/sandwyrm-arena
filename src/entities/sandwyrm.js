@@ -2980,7 +2980,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
           } else if (sandParticles) {
             sandParticles.spawnBurst(state.x, getTerrainHeight(state.x, state.z), state.z, 1.05 + impactPower * 0.45, Math.max(1.0, baseRadius / 3.6), Math.round(32 * impactPower));
           }
-          if (options.onEvent) options.onEvent('land', Math.min(1.0, impactSpeed / 32.0));
+          if (options.onEvent) options.onEvent('land', Math.min(1.5, impactPower));
           if (options.onImpact) options.onImpact(impactPower);
         }
       } else {
@@ -3012,9 +3012,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     if (heightRel < -3.0) {
       state.belowSand = true;
     } else if (state.belowSand && heightRel > -1.5) {
-      // Exact 1-to-1 reference surface breach: smooth organic crest out of the sand + massive 22-column sand geyser!
+      // Exact 1-to-1 reference surface breach: smooth organic crest out of the sand + massive vertical-ring sand geyser!
       state.belowSand = false;
-      state.sandCling = 0.85;
+      state.sandCling = 1.0;
       if (state.surgeFactor > 0.35) {
         state.isAirborne = true;
         state.vy = Math.max(state.vy, 18.0 + state.surgeFactor * 4.5);
@@ -3022,7 +3022,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         state.vy = Math.max(state.vy, 8.5);
       }
       if (sandParticles && sandParticles.spawnEventBurst) {
-        sandParticles.spawnEventBurst('surface', state.x, state.z, state.heading, state.speed, baseRadius, 1.15);
+        sandParticles.spawnEventBurst('surface', state.x, state.z, state.heading, state.speed, baseRadius, 1.18);
       } else if (sandParticles) {
         sandParticles.spawnBurst(state.x, newGround, state.z, 1.85, Math.max(1.0, baseRadius / 3.6), 56);
       }
@@ -3030,9 +3030,9 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       if (options.onImpact) options.onImpact(1.1);
     }
 
-    // Decay subtle post-breach sand dusting smoothly over ~2.2s (NEVER coats the worm while diving down!)
+    // Decay post-breach sand shedding smoothly over ~2.3-3.1s (NEVER coats the worm while diving down!)
     if (state.sandCling > 0 && state.diveDepth < 1.8) {
-      const shedRate = 0.40 + state.surgeFactor * 0.28 + state.driftFactor * 0.24;
+      const shedRate = 0.32 + state.surgeFactor * 0.14 + state.driftFactor * 0.12;
       state.sandCling = Math.max(0.0, state.sandCling - dt * shedRate);
     }
     if (headMaterial?.userData?.uSandCling) headMaterial.userData.uSandCling.value = state.sandCling;

@@ -913,7 +913,12 @@ async function init() {
         drifting: driftOverride !== null ? driftOverride : input.isDrifting(),
         cameraPos: camera.position,
         stormLevel,
-        onEvent: (type, strength) => chaseCamera.onEvent(type, strength),
+        onEvent: (type, strength) => {
+          chaseCamera.onEvent(type, strength);
+          if (type === 'dive') sound.playDive();
+          else if (type === 'surface') sound.playBreach();
+          else if (type === 'land') sound.playLand(strength);
+        },
         onImpact: (power) => chaseCamera.addShake(power),
         onSurgeDrop: (dx, dz, val) => crystals.spawnDropped(dx, dz, val),
       });
@@ -1021,6 +1026,7 @@ async function init() {
 
       const speedRatio = Math.min(1, sandwyrm.state.speed / 72);
       const diveDepthNorm = Math.max(0, Math.min(1, (sandwyrm.state.diveDepth || 0) / 8.5));
+      const sizeFactor = Math.max(0.85, Math.min(1.65, (sandwyrm.state.radius || 3.6) / 3.6));
       sound.update(
         speedRatio,
         sandwyrm.state.surgeFactor,
@@ -1029,7 +1035,8 @@ async function init() {
         sandwyrm.state.driftFactor,
         sandwyrm.state.diveActive,
         sandwyrm.state.diveActive || diveDepthNorm > 0.25 ? 'dive' : 'playing',
-        diveDepthNorm
+        diveDepthNorm,
+        sizeFactor
       );
       // Speed-smear engages on both Surge AND high-speed underground Dive (00:48!)
       const smearAmt = Math.min(1.0, sandwyrm.state.surgeFactor + (sandwyrm.state.diveDepth > 2.0 ? 0.58 : 0));
@@ -1259,6 +1266,7 @@ async function init() {
       diveDepth: Math.round((sandwyrm.state.diveDepth || 0) * 10) / 10,
     }),
     getAudioState: () => sound.getAudioState(),
+    getParticleStats: () => (sandParticles.getStats ? sandParticles.getStats() : null),
     getCrazyGamesStatus: () => getCrazyGamesStatus(),
     setPaused: (v) => setPaused(v),
     isPaused: () => paused,
