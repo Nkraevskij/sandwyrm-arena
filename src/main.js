@@ -392,6 +392,7 @@ async function init() {
   let surgeOverride = null;
   let diveOverride = null;
   let driftOverride = null;
+  let mobileJoyDive = false;
   const popupProjVec = new THREE.Vector3();
 
   function computePlayerRank() {
@@ -871,11 +872,14 @@ async function init() {
       let targetHeadingOpt = undefined;
       if (steerOverride !== null) {
         steer = steerOverride;
+        mobileJoyDive = false;
       } else {
         const cmd = input.getSteerCommand();
         if (cmd.mode === 'touchVec') {
           if (chaseCamera.getMode() === 'top') {
             // Overhead ('top') 360-deg floating joystick: steer toward finger vector relative to fixed camHeading!
+            // Pull-down Dive is strictly disabled here because down = South!
+            mobileJoyDive = false;
             const mag = Math.hypot(cmd.x, cmd.y);
             if (mag > 0.06) {
               targetHeadingOpt = chaseCamera.getCamHeading() + Math.atan2(cmd.x, -cmd.y);
@@ -893,8 +897,18 @@ async function init() {
               const curved = Math.sign(cmd.x) * norm * (0.62 + 0.38 * norm);
               steer = cmd.drifting ? Math.sign(cmd.x) * Math.min(1, Math.abs(curved) * 1.35 + 0.25) : curved;
             }
+            // Pull straight down beyond threshold (y-up dy < -0.65, |dx| < 0.50) -> Dive with hysteresis!
+            const joyUpY = -cmd.y;
+            if (!mobileJoyDive) {
+              if (joyUpY < -0.65 && absX < 0.50) {
+                mobileJoyDive = true;
+              }
+            } else if (joyUpY > -0.45 || absX > 0.68) {
+              mobileJoyDive = false;
+            }
           }
         } else if (cmd.mode === 'targetOffset') {
+          mobileJoyDive = false;
           if (chaseCamera.getMode() === 'top') {
             // Fixed-compass Overhead ('top') 360-deg mouse steering: steer smoothly directly toward cursor on screen!
             const ptr = input.getPointer();
@@ -913,6 +927,7 @@ async function init() {
             steer = cmd.value;
           }
         } else {
+          mobileJoyDive = false;
           steer = cmd.value;
         }
       }
@@ -932,7 +947,7 @@ async function init() {
       sandwyrm.update(dt, elapsed, steer, surging, {
         targetHeading: targetHeadingOpt,
         turnBias: boundaryInfo.turnBias,
-        diving: diveOverride !== null ? diveOverride : input.isDiving(),
+        diving: diveOverride !== null ? diveOverride : (input.isDiving() || mobileJoyDive),
         drifting: driftOverride !== null ? driftOverride : input.isDrifting(),
         cameraPos: camera.position,
         stormLevel,
