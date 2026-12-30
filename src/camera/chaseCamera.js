@@ -187,18 +187,23 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
   function onEvent(type, strength = 1.0) {
     const n = clamp(strength, 0.1, 1.4);
     if (type === 'surface') {
-      fovSpring.speed += 72 * n;
+      fovSpring.speed += 82 * n;
+      addShake(0.65 * n);
     } else if (type === 'jump') {
       fovSpring.speed += 56 * n;
+      addShake(0.24 * n);
     } else if (type === 'land') {
-      fovSpring.speed -= 52 * n;
-      heightSpring.speed -= 5.0 * n;
+      fovSpring.speed -= 58 * n;
+      heightSpring.speed -= 5.8 * n;
+      addShake(0.55 * n);
     } else if (type === 'dive') {
-      fovSpring.speed -= 28 * n;
-      heightSpring.speed -= 2.2 * n;
+      fovSpring.speed -= 30 * n;
+      heightSpring.speed -= 2.4 * n;
+      addShake(0.28 * n);
     } else if (type === 'impact') {
       fovSpring.speed -= 42 * n;
       heightSpring.speed -= 3.8 * n;
+      addShake(0.45 * n);
     }
   }
 
@@ -526,8 +531,8 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
     heightSpring.step(dt);
 
     const kShake =
-      (0.016 + 0.012 * (speed / 27) + 0.035 * driftFactor + xSurge * 0.035 + shakeAmp * shakeAmp * 0.34) *
-      (1 - liftBlend * 0.7) * (1 - topBlend * 0.9);
+      (0.018 + 0.014 * (speed / 27) + 0.068 * driftFactor + xSurge * 0.064 + shakeAmp * shakeAmp * 0.42) *
+      (1 - liftBlend * 0.55) * (1 - topBlend * 0.85);
     const pe = camRumble * Math.min(1.2, speed / 27) * (1 - topBlend);
 
     const finalX = currentPos.x + waveNoise(shakeTime, 17, 1) * kShake;
@@ -607,9 +612,10 @@ export function createChaseCamera(camera, getTerrainHeight, rockObstacles = []) 
       camera.rotateZ(finalRoll);
     }
 
-    // Dynamic cinema FOV (speed + Surge + Drift carve + 120 Hz Jump/Breach/Land spring impulse!)
-    const speedFov = clamp((speed - 27) / 22, -0.2, 1.0) * 5.5;
-    currentFov = damp(currentFov, baseFov + (xSurge * 8.0 + speedFov) * (1 - liftBlend * 0.45), 3.4, dt);
+    // Dynamic cinema FOV (subtle ~+5.5 deg Surge zoom + speed + Drift carve + 120 Hz spring punch!)
+    const speedFov = clamp((speed - 27) / 22, -0.2, 1.0) * 4.2;
+    const surgeZoomFov = xSurge * 5.8;
+    currentFov = damp(currentFov, baseFov + (surgeZoomFov + speedFov) * (1 - liftBlend * 0.30) * (1 - topBlend * 0.85), 3.8, dt);
     const finalFov = clamp(currentFov + camOpenFov * (1 - liftBlend * 0.45) + fovSpring.at * (1 - liftBlend * 0.7), 44, 88);
     if (Math.abs(camera.fov - finalFov) > 0.02) {
       camera.fov = finalFov;

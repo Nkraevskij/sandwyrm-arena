@@ -18,18 +18,19 @@ import {
 
 /**
  * Monumental, unmistakable sandwyrm girth progression (shared by Player AND all 15 bots!):
- * - Starts at the crisp hero spawn size (100m -> R=3.60m, 1.00x)
- * - Grows dramatically thicker as you feast & reach giant length:
- *     200m -> R=4.56m (+27%)
- *     300m -> R=5.23m (+45%)
- *     400m -> R=5.79m (+61%)
- *     600m -> R=6.63m (+84%)
- *     1000m+ -> smoothly caps around R=7.35m (>2.0x start girth!)
+ * - Starts ~29% thicker than before (100m -> R=4.65m, 9.3m diameter!)
+ * - Scales powerfully into true Shai-Hulud Leviathans:
+ *     200m -> R=5.90m (+27%)
+ *     300m -> R=6.78m (+46%)
+ *     400m -> R=7.50m (+61%)
+ *     600m -> R=8.60m (+85%)
+ *     900m -> R=9.48m (~19m diameter!)
+ *     1200m+ -> smoothly caps around R=9.75m
  */
 export function computeWormRadius(len) {
-  const base = 3.60 + (Math.sqrt(Math.max(0, len - 40)) - Math.sqrt(60)) * 0.195;
-  if (base < 3.55) return 3.55;
-  return base > 6.45 ? 6.45 + Math.tanh((base - 6.45) / 1.25) * 0.90 : base;
+  const base = 4.65 + (Math.sqrt(Math.max(0, len - 40)) - Math.sqrt(60)) * 0.255;
+  if (base < 4.50) return 4.50;
+  return base > 8.60 ? 8.60 + Math.tanh((base - 8.60) / 1.55) * 1.15 : base;
 }
 
 /**
@@ -2202,8 +2203,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         hasRiderQuatInit = true;
       }
 
-      // Proportional heroic rider scaling as the worm grows from 100m to 500m+
-      const liveRiderWorldScale = riderPuppetWorldScale * Math.pow(Math.max(1.0, baseRadius / 3.55), 0.36);
+      // Proportional heroic rider scaling as the worm grows from 100m to 900m+
+      const liveRiderWorldScale = riderPuppetWorldScale * Math.pow(Math.max(1.0, baseRadius / 4.50), 0.34);
       riderModelPivot.position.set(0, 0, 0);
       riderModelPivot.rotation.set(0, Math.PI, 0);
       riderModelPivot.scale.setScalar(liveRiderWorldScale);

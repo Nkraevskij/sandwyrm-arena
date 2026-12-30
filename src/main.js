@@ -1119,7 +1119,9 @@ async function init() {
 
       crystals.update(dt, elapsed, camera.position);
       const playPlayerBody = sandwyrm.getBodySamples();
-      botsSystem.update(dt, elapsed, sandwyrm, camera, playPlayerBody);
+      botsSystem.update(dt, elapsed, sandwyrm, camera, playPlayerBody, (_bot, strength) => {
+        chaseCamera.addShake(strength * 0.68);
+      });
 
       if (mode === 'playing') {
         checkCollisions({

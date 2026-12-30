@@ -457,37 +457,41 @@ export function createDesertSandParticles(scene, terrain) {
         sampleTrail(sDist, tmpPt);
         // Push bow-wave slightly forward of the plowing snout on frontShoulder so it reads crisply in Close View too!
         const fwdBump = frontShoulder ? rnd(0.2, 1.4) : 0.0;
-        const lat = side * R * (isDr ? rnd(1.06, 1.38) : rnd(1.05, 1.32));
+        const lat = side * R * (isDr ? rnd(0.95, 1.98) : rnd(0.92, 1.72));
         const sx = tmpPt.x + fx * fwdBump + rx * lat;
         const sz = tmpPt.z + fz * fwdBump + rz * lat;
-        const sy = getTerrainHeight(sx, sz) + (frontShoulder ? 0.65 : 0.42);
-        const scR = Math.min(1.48, 0.72 + R * 0.095);
-        const latSpd = (isDr ? rnd(11, 21) * dr : rnd(7.2, 13.8) * (0.88 + sg * 0.48)) * scR;
-        const upSpd = (isDr ? rnd(7.5, 16.5) * dr : (frontShoulder ? rnd(5.6, 10.8) : rnd(4.2, 9.2)) * (0.88 + sg * 0.48)) * (0.78 + R * 0.075) * pulse;
+        const sy = getTerrainHeight(sx, sz) + (frontShoulder ? 0.78 : 0.48);
+        const scR = Math.min(1.62, 0.72 + R * 0.085);
+        const puffSc = Math.min(1.52, 0.76 + R * 0.068);
+        const latSpd = (isDr ? rnd(12, 23) * dr : rnd(8.4, 15.8) * (0.90 + sg * 0.52)) * scR;
+        const upSpd = (isDr ? rnd(8.5, 18.0) * dr : (frontShoulder ? rnd(6.8, 13.5) : rnd(5.4, 11.2)) * (0.90 + sg * 0.54)) * (0.80 + R * 0.062) * pulse;
         const fwdM = speed * (isDr ? 0.38 : (frontShoulder ? 0.54 : 0.46));
         const u = rx * side * latSpd + fx * fwdM;
         const w = rz * side * latSpd + fz * fwdM;
-        // Fine backlit golden sand plume (no chunky potato blobs!) + dense stream of individual sand grit
-        if (Math.random() < (isDr ? 0.72 : 0.84)) {
+        // Wide, soft, long-lived golden sand plume wrapping armor edges (no chunky potato blobs!)
+        if (Math.random() < (isDr ? 0.76 : 0.88)) {
           spawnPuff(
             sx, sy, sz,
-            u * 0.86, upSpd * 0.86, w * 0.86,
-            isDr ? rnd(0.72, 1.26) * Math.min(1.32, 0.78 + R * 0.065) : rnd(0.90, 1.48),
-            isDr ? rnd(2.0, 3.4) : rnd(2.1, 3.5),
-            isDr ? rnd(1.10, 1.75) : rnd(1.45, 2.25),
-            isDr ? rnd(0.36, 0.54) : rnd(0.30, 0.48) * (0.94 + sg * 0.24),
+            u * 0.82, upSpd * 0.86, w * 0.82,
+            isDr ? rnd(1.05, 1.78) * puffSc : rnd(1.12, 1.88) * puffSc,
+            isDr ? rnd(2.8, 4.6) * puffSc : rnd(2.8, 4.8) * puffSc,
+            isDr ? rnd(1.45, 2.35) : rnd(1.85, 2.85),
+            isDr ? rnd(0.32, 0.50) : rnd(0.28, 0.44) * (0.94 + sg * 0.28),
             0,
-            isDr ? 15.5 : 17.5,
-            isDr ? 0.34 : 0.22
+            isDr ? 13.0 : 14.5,
+            isDr ? 0.36 : 0.24
           );
         }
         const nG = isDr ? 5 : 4;
         for (let k = 0; k < nG; k++) {
+          const gLat = side * R * rnd(1.04, 1.82);
           spawnGrain(
-            sx + rnd(-0.55, 0.55), sy + rnd(0.05, 0.35), sz + rnd(-0.55, 0.55),
-            u * rnd(0.68, 1.38) + rnd(-1.4, 1.4),
-            upSpd * rnd(0.74, 1.42),
-            w * rnd(0.68, 1.38) + rnd(-1.4, 1.4),
+            tmpPt.x + fx * fwdBump + rx * gLat + rnd(-0.6, 0.6),
+            sy + rnd(0.05, 0.45),
+            tmpPt.z + fz * fwdBump + rz * gLat + rnd(-0.6, 0.6),
+            u * rnd(0.68, 1.38) + rnd(-1.6, 1.6),
+            upSpd * rnd(0.76, 1.44),
+            w * rnd(0.68, 1.38) + rnd(-1.6, 1.6),
             isDr ? rnd(0.009, 0.021) : rnd(0.011, 0.024),
             isDr ? rnd(0.82, 1.48) : rnd(1.5, 2.4),
             isDr && k === 0 && Math.random() < 0.14 ? 1 : 0,
@@ -555,33 +559,34 @@ export function createDesertSandParticles(scene, terrain) {
       }
     }
 
-    // 4) Continuous Plowing Sand Dust & Trailing Soft Plumes along Head & Shoulders
+    // 4) Continuous Wide Plowing Sand Dust & Trailing Soft Plumes wrapping both flanks (~1.8-2.2x worm width!)
     const dustRate = isPlayer
-      ? (56 + 34 * driftFactor + surgeFactor * 28)
-      : (40 * distFade + 30 * driftFactor * distFade);
+      ? (68 + 42 * driftFactor + surgeFactor * 36)
+      : (46 * distFade + 34 * driftFactor * distFade);
     dustAcc[slot] += dustRate * dt;
     while (dustAcc[slot] >= 1) {
       dustAcc[slot] -= 1;
       const side = (driftSide !== 0 && Math.random() < 0.5 + 0.35 * driftFactor)
         ? driftSide
         : (Math.random() < 0.5 ? 1 : -1);
-      const baseDist = isPlayer ? rnd(0, R * 2.5) : rnd(0, R * 3.2);
-      const sDist = Math.random() < 0.42 ? rnd(R * 2.2, Math.min(activeBodyLen * 0.55, isPlayer ? 30 : 52)) : baseDist;
+      const baseDist = isPlayer ? rnd(0, R * 2.8) : rnd(0, R * 3.4);
+      const sDist = Math.random() < 0.44 ? rnd(R * 2.0, Math.min(activeBodyLen * 0.58, isPlayer ? 36 : 58)) : baseDist;
       sampleTrail(sDist, tmpPt);
-      const lat = side * R * rnd(1.06, 1.42);
+      const lat = side * R * rnd(0.94, 1.88);
       const sx = tmpPt.x + rx * lat;
       const sz = tmpPt.z + rz * lat;
-      const sy = getTerrainHeight(sx, sz) + rnd(0.35, 1.15);
-      const latSpd = 4.8 + 9.0 * driftFactor + rnd(3.8);
+      const sy = getTerrainHeight(sx, sz) + rnd(0.35, 1.45);
+      const latSpd = 5.4 + 10.5 * driftFactor + rnd(4.5);
+      const dustSc = Math.min(1.65, R / 3.4);
       spawnPuff(
         sx, sy, sz,
         rx * side * latSpd + fx * speed * 0.28,
-        2.4 + rnd(3.2) * spdNorm + 4.2 * driftFactor,
+        3.2 + rnd(4.2) * spdNorm + 5.6 * driftFactor,
         rz * side * latSpd + fz * speed * 0.28,
-        rnd(0.78, 1.38) * (R / 3.4),
-        rnd(2.8, 5.4) * (1.0 + driftFactor * 0.45),
-        rnd(1.0, 2.0),
-        rnd(0.24, 0.40) * (1.0 - 0.25 * driftFactor),
+        rnd(1.08, 1.92) * dustSc,
+        rnd(3.6, 6.8) * (1.0 + driftFactor * 0.45),
+        rnd(1.6, 2.9),
+        rnd(0.24, 0.38) * (1.0 - 0.20 * driftFactor),
         0,
         0,
         0
@@ -1031,40 +1036,61 @@ export function createDesertSandParticles(scene, terrain) {
 
   function spawnEventBurst(type, x, z, heading, speed, radius, power = 1.0) {
     if (type === 'dive') {
-      spawnGeyserColumns(x, z, heading, speed, radius, 16, 0.90 * power, 0.42, 1.05);
-      spawnShockRing(x, z, radius, 0.80 * power);
+      spawnGeyserColumns(x, z, heading, speed, radius, 18, 0.96 * power, 0.42, 1.10);
+      spawnShockRing(x, z, radius, 0.88 * power);
     } else if (type === 'surface') {
       // Dramatic vertical-ring breach eruption + dense radial curtain of falling sand grains!
-      spawnGeyserColumns(x, z, heading, speed, radius, 26, 1.24 * power, 0.38, 1.28);
-      spawnShockRing(x, z, radius, 1.20 * power);
+      spawnGeyserColumns(x, z, heading, speed, radius, 30, 1.40 * power, 0.36, 1.38);
+      spawnShockRing(x, z, radius, 1.35 * power);
       const gY = getTerrainHeight(x, z);
       const fx = Math.sin(heading) * speed * 0.28;
       const fz = -Math.cos(heading) * speed * 0.28;
-      const sc = Math.min(1.48, 0.72 + radius * 0.095);
-      const ringGrains = 64;
+      const sc = Math.min(1.62, 0.72 + radius * 0.085);
+      const ringGrains = 80;
       for (let i = 0; i < ringGrains; i++) {
         const ang = (i / ringGrains) * Math.PI * 2 + rnd(-0.08, 0.08);
         const ca = Math.cos(ang);
         const sa = Math.sin(ang);
-        const rOff = radius * rnd(1.06, 1.28);
-        const outSpd = rnd(4.5, 13.5) * power * sc;
-        const upSpd = rnd(13.0, 26.5) * power * sc;
+        const rOff = radius * rnd(1.06, 1.34);
+        const outSpd = rnd(5.2, 15.5) * power * sc;
+        const upSpd = rnd(14.5, 30.0) * power * sc;
         spawnGrain(
-          x + ca * rOff, gY + rnd(0.2, 1.1), z + sa * rOff,
+          x + ca * rOff, gY + rnd(0.2, 1.2), z + sa * rOff,
           ca * outSpd + fx,
           upSpd,
           sa * outSpd + fz,
           rnd(0.011, 0.025),
-          rnd(1.2, 2.15),
-          i % 8 === 0 ? 1 : 0,
+          rnd(1.3, 2.3),
+          i % 7 === 0 ? 1 : 0,
           0.56
         );
       }
     } else if (type === 'jump') {
-      spawnGeyserColumns(x, z, heading, speed, radius, 12, 0.78 * power, 0.30, 1.0);
+      spawnGeyserColumns(x, z, heading, speed, radius, 14, 0.84 * power, 0.30, 1.05);
     } else if (type === 'land') {
-      spawnGeyserColumns(x, z, heading, speed, radius, 22, 0.90 * power, 0.56, 1.05);
-      spawnShockRing(x, z, radius, power);
+      spawnGeyserColumns(x, z, heading, speed, radius, 26, 1.12 * power, 0.56, 1.20);
+      spawnShockRing(x, z, radius, 1.22 * power);
+      const gY = getTerrainHeight(x, z);
+      const sc = Math.min(1.60, 0.72 + radius * 0.085);
+      const landGrains = 48;
+      for (let i = 0; i < landGrains; i++) {
+        const ang = (i / landGrains) * Math.PI * 2 + rnd(-0.1, 0.1);
+        const ca = Math.cos(ang);
+        const sa = Math.sin(ang);
+        const rOff = radius * rnd(1.04, 1.30);
+        const outSpd = rnd(6.5, 16.5) * power * sc;
+        const upSpd = rnd(8.5, 19.5) * power * sc;
+        spawnGrain(
+          x + ca * rOff, gY + rnd(0.2, 0.9), z + sa * rOff,
+          ca * outSpd,
+          upSpd,
+          sa * outSpd,
+          rnd(0.011, 0.024),
+          rnd(1.1, 2.0),
+          i % 8 === 0 ? 1 : 0,
+          0.52
+        );
+      }
     }
   }
 

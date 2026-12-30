@@ -34,7 +34,8 @@ const BOT_DEFS = [
   { name: 'Cinder', tint: 0xc46948, startLen: 98,  skill: 0.69, diver: false },
   { name: 'Orin',   tint: 0xebe2ce, startLen: 95,  skill: 0.67, diver: false },
 ];
-const MAX_BOT_LENGTH = 580;
+const MAX_BOT_LENGTH_CLASSIC = 960;
+const MAX_BOT_LENGTH_ROYALE = 580;
 
 const RAY_ANGLES = [0, -0.34, 0.34, -0.72, 0.72, -1.15, 1.15, -1.62, 1.62];
 const TWO_PI = Math.PI * 2;
@@ -749,7 +750,7 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
   const cullSphere = new THREE.Sphere();
   const screenVec = new THREE.Vector3();
 
-  function update(dt, time, playerWorm, camera, cachedPlayerBody = null) {
+  function update(dt, time, playerWorm, camera, cachedPlayerBody = null, onBotBreach = null) {
     const playerPos = playerWorm.state.position;
     const playerBody = cachedPlayerBody || playerWorm.getBodySamples();
 
@@ -1305,8 +1306,14 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         bot.belowSand = false;
         bot.isAirborne = true;
         bot.vy = Math.max(bot.vy, 14.5);
-        if (sandParticles && camera && Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) < 360) {
-          sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 1.85, Math.max(1.05, bot.radius / 3.6), 42);
+        const camDistB = camera ? Math.hypot(bot.x - camera.position.x, bot.z - camera.position.z) : 9999;
+        if (sandParticles && camDistB < 380) {
+          sandParticles.spawnBurst(bot.x, getTerrainHeight(bot.x, bot.z), bot.z, 2.15, Math.max(1.15, bot.radius / 4.2), 48);
+        }
+        if (onBotBreach && camDistB < 185) {
+          const proximity = 1.0 - camDistB / 185;
+          const massBoost = Math.min(1.5, bot.radius / 5.8);
+          onBotBreach(bot, proximity * massBoost);
         }
       }
 
@@ -1324,10 +1331,11 @@ export function createBotsSystem(scene, assets, rockObstacles, arena, crystals, 
         continue;
       }
 
-      // Collect crystals with balanced growth cap (MAX_BOT_LENGTH = 580m so Classic apex bots grow into 300-550m+ titans!)
+      // Collect crystals: Classic lets apex bots grow into real 500-960m Leviathans; Royale keeps matches crisp (580m cap)
       const picked = crystals.collectNear(bot.x, bot.z, bot.radius + 9.2);
       if (picked.gained > 0) {
-        bot.length = Math.min(MAX_BOT_LENGTH, bot.length + picked.gained * 0.92);
+        const lenCap = royaleMode ? MAX_BOT_LENGTH_ROYALE : MAX_BOT_LENGTH_CLASSIC;
+        bot.length = Math.min(lenCap, bot.length + picked.gained * 0.96);
       }
       // Smoothly interpolate visual displayLength so eating crystals NEVER snaps the tail in 1 frame!
       bot.displayLength += (bot.length - bot.displayLength) * (1 - Math.exp(-5.0 * dt));
