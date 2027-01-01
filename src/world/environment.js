@@ -81,12 +81,12 @@ function createSkyDome(sunDir, rippleTex = null) {
       uniform float uHasRippleTex;
       varying vec3 vWorldDir;
 
-      // Exact 1-to-1 reference desert haze (gold toward the sun, rose & umber away, brightest along horizon!)
+      // Shared Arrakeen desert haze (warm champagne-buff toward sun, dusty rose-taupe away, brightest along horizon!)
       vec3 evalHaze(vec3 v) {
         float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), uSunDir), 0.0);
-        vec3 c = mix(vec3(0.250, 0.130, 0.080), vec3(0.460, 0.262, 0.142), smoothstep(-0.7, 0.8, -v.z));
-        c *= 0.80 + 0.38 * exp(-max(v.y, 0.0) * 8.0);
-        c += vec3(0.80, 0.43, 0.19) * pow(s, 6.0) * 0.44 + vec3(1.0, 0.63, 0.32) * pow(s, 40.0) * 0.17;
+        vec3 c = mix(vec3(0.29, 0.19, 0.14), vec3(0.58, 0.43, 0.28), smoothstep(-0.7, 0.8, -v.z));
+        c *= 0.84 + 0.36 * exp(-max(v.y, 0.0) * 8.0);
+        c += vec3(0.95, 0.74, 0.48) * pow(s, 5.0) * 0.34 + vec3(1.0, 0.86, 0.62) * pow(s, 28.0) * 0.16;
         return mix(c, vec3(0.125, 0.050, 0.019) * (0.8 + 1.3 * s), uStorm * 0.93);
       }
 
@@ -113,8 +113,8 @@ function createSkyDome(sunDir, rippleTex = null) {
         float s = max(dot(v, uSunDir), 0.0);
         float az = atan(v.x, -v.z) / 6.2831853;
 
-        // Overhead the dust thins to a dull desert mauve — the one cool note in the desert!
-        c = mix(c, vec3(0.150, 0.112, 0.108) + evalHaze(v) * 0.24, smoothstep(0.04, 0.62, v.y) * 0.88);
+        // Overhead warm buff / dusty rose-taupe desert sky (eliminates olive-grey upper cast!)
+        c = mix(c, vec3(0.24, 0.18, 0.15) + evalHaze(v) * 0.42, smoothstep(0.10, 0.72, v.y) * 0.72);
 
         if (uHasRippleTex > 0.5) {
           // Broad dust bands & thin high cirrus streaks catching light around the low sun
@@ -126,7 +126,7 @@ function createSkyDome(sunDir, rippleTex = null) {
             vec2 u = v.xz / (v.y + 0.16);
             float w = texture2D(uRippleTex, u * vec2(0.050, 0.16) + vec2(uTime * 0.0010, 0.2)).a * 0.62
                     + texture2D(uRippleTex, u * vec2(0.13, 0.50) + vec2(uTime * 0.0022, 0.6)).a * 0.38;
-            c += vec3(1.0, 0.70, 0.46) * smoothstep(0.50, 0.80, w) * smoothstep(0.05, 0.30, v.y) * (0.045 + 0.42 * pow(s, 5.0));
+            c += vec3(1.0, 0.82, 0.60) * smoothstep(0.50, 0.80, w) * smoothstep(0.05, 0.30, v.y) * (0.045 + 0.42 * pow(s, 5.0));
           }
 
           // 3 terraced rock massifs dissolving softly into horizon haze
@@ -139,15 +139,15 @@ function createSkyDome(sunDir, rippleTex = null) {
               float t = max(n - 0.44, 0.0) * (0.40 - 0.08 * k);
               t = mix(t, floor(t * 60.0) / 60.0, 0.35);
               float m = smoothstep(t + 0.0025, t - 0.0015, v.y);
-              vec3 rc = evalHaze(normalize(vec3(v.x, 0.02, v.z))) * mix(0.82, 0.58, k * 0.5) * vec3(1.0, 0.93, 0.90);
-              c = mix(c, rc, m * mix(0.42, 0.72, k * 0.5) * smoothstep(-0.02, 0.03, v.y + 0.01 + t * 0.3));
+              vec3 rc = evalHaze(normalize(vec3(v.x, 0.02, v.z))) * mix(0.84, 0.66, k * 0.5) * vec3(1.0, 0.93, 0.90);
+              c = mix(c, rc, m * mix(0.38, 0.62, k * 0.5) * smoothstep(-0.02, 0.03, v.y + 0.01 + t * 0.3));
             }
           }
         }
 
-        // Blazing low desert sun disc in the dust, ringed by its own warm corona!
-        c += vec3(1.0, 0.74, 0.44) * (pow(s, 900.0) * 0.75 + pow(s, 160.0) * 0.20 + pow(s, 28.0) * 0.07) * (1.0 - uStorm * 0.8);
-        c = mix(c, vec3(9.0, 6.7, 4.1) * (1.0 - 0.40 * smoothstep(0.99985, 0.9992, s)), smoothstep(0.99895, 0.99915, s) * (1.0 - uStorm * 0.9));
+        // Dreamy hazy Arrakeen sun disc in the dust, ringed by a wide creamy Mie corona!
+        c += vec3(1.0, 0.88, 0.68) * (pow(s, 220.0) * 0.65 + pow(s, 36.0) * 0.34 + pow(s, 6.0) * 0.20) * (1.0 - uStorm * 0.8);
+        c = mix(c, vec3(4.8, 4.3, 3.3), smoothstep(0.9965, 0.9992, s) * (1.0 - uStorm * 0.9));
 
         // Exact 1-to-1 single-pass analytical Haboob storm wall (ZERO vertical banding, 10x faster than raymarching!)
         if (uHasRippleTex > 0.5) {
@@ -169,7 +169,7 @@ function createSkyDome(sunDir, rippleTex = null) {
         }
 
         if (v.y < 0.0) {
-          c = mix(vec3(0.50, 0.235, 0.110) * (vec3(1.0, 0.69, 0.46) * 4.9 * uSunDir.y + vec3(0.255, 0.196, 0.178)), c, exp(v.y * 9.0));
+          c = mix(vec3(0.62, 0.42, 0.25) * (vec3(1.0, 0.80, 0.58) * 4.0 * uSunDir.y + vec3(0.38, 0.31, 0.25)), c, exp(v.y * 9.0));
         }
 
         gl_FragColor = vec4(c, 1.0);
@@ -501,7 +501,7 @@ function createDesertIBL(renderer, sunDir) {
   envScene.add(envSky.mesh);
 
   // Subtle warm sand bounce hemisphere below horizon inside env scene
-  const groundMat = new THREE.MeshBasicMaterial({ color: 0xb88654 });
+  const groundMat = new THREE.MeshBasicMaterial({ color: 0xcda87a });
   const groundDisc = new THREE.Mesh(new THREE.CircleGeometry(95, 32), groundMat);
   groundDisc.rotation.x = -Math.PI / 2;
   groundDisc.position.y = -4;
@@ -1835,8 +1835,8 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
     scene.environmentIntensity = 0.48;
   }
 
-  // Moody warm bronze-amber horizon fog matching terrain refHaze seamlessly
-  const fogColor = new THREE.Color(0xa67950);
+  // Warm champagne-buff horizon fog matching terrain refHaze seamlessly
+  const fogColor = new THREE.Color(0xc5aa85);
   scene.background = fogColor;
   scene.fog = new THREE.Fog(fogColor.getHex(), 280, 1280);
 
@@ -1845,7 +1845,7 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
   const shadowMapSize = 2048;
   const SHADOW_ELEV = 0.48;
   const SHADOW_DIR = new THREE.Vector3(0, Math.sin(SHADOW_ELEV), -Math.cos(SHADOW_ELEV)).normalize();
-  const sunLight = new THREE.DirectionalLight(0xffdfb2, 3.10);
+  const sunLight = new THREE.DirectionalLight(0xfff0d4, 2.95);
   sunLight.castShadow = true;
   sunLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
   let curShadowHalf = 145;
@@ -1862,7 +1862,7 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
   scene.add(sunLight.target);
 
   // Warm sand-bounce & pale dusty sky ambient fill
-  const hemiLight = new THREE.HemisphereLight(0xc2b6a8, 0x7a4a26, 0.72);
+  const hemiLight = new THREE.HemisphereLight(0xdac9b0, 0x9b7450, 0.78);
   scene.add(hemiLight);
 
   // Crisp cool-blue opposite-sun rim keeps worm armor & cliff edges sculptural
@@ -1882,7 +1882,7 @@ export function createEnvironment(scene, renderer, maxAniso = 8, mountainAssets 
   scene.add(atmosphere.group);
 
   const sunDist = 420;
-  const baseFogCol = new THREE.Color(0xa67950);
+  const baseFogCol = new THREE.Color(0xc5aa85);
   const stormFogCol = new THREE.Color(0x522e17);
   const workFogCol = new THREE.Color();
   const shadowBounds = { x: 0, z: 0, half: curShadowHalf };

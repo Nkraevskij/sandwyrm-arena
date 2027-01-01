@@ -98,7 +98,7 @@ const CinematicGradeShader = {
   uniforms: {
     tDiffuse: { value: null },
     uTime: { value: 0 },
-    uVignetteStrength: { value: 0.48 },
+    uVignetteStrength: { value: 0.28 },
     uSurgeFactor: { value: 0.0 },
     uGrit: { value: 0.0 },
   },
@@ -175,8 +175,8 @@ const CinematicGradeShader = {
         col = max(texture2D(tDiffuse, baseUv).rgb, vec3(0.0));
       }
 
-      // Cinema vignette -> ACES filmic tone map -> umber/gold split -> sRGB gamma -> exact rN film print!
-      col *= 1.0 - smoothstep(0.12, 0.95, r2) * (uVignetteStrength + uSurgeFactor * 0.14);
+      // Gentle cinema vignette -> ACES filmic tone map -> umber/gold split -> sRGB gamma -> exact rN film print!
+      col *= 1.0 - smoothstep(0.22, 1.05, r2) * (uVignetteStrength + uSurgeFactor * 0.14);
       col = acesFilm(col * 0.90);
 
       float l = dot(col, vec3(0.30, 0.59, 0.11));
@@ -188,7 +188,7 @@ const CinematicGradeShader = {
       col = applyFilmPrint(col);
 
       // Fine organic 35mm film grain
-      col += (grainHash(gl_FragCoord.xy * 0.71 + fract(uTime * 7.0) * 91.0) - 0.5) * 0.022;
+      col += (grainHash(gl_FragCoord.xy * 0.71 + fract(uTime * 7.0) * 91.0) - 0.5) * 0.015;
 
       gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     }
@@ -356,12 +356,12 @@ async function init() {
 
   composer.addPass(new RenderPass(scene, camera));
 
-  // Quarter-res selective cinema bloom matching reference threshold (blazing sun disc, golden backlit crests & glowing crystals!)
+  // Quarter-res selective cinema bloom matching Arrakeen creamy sun/crest halation!
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(Math.ceil(initBuf.w / 4), Math.ceil(initBuf.h / 4)),
-    0.30,
+    0.24,
     0.55,
-    1.12
+    1.48
   );
   composer.addPass(bloomPass);
 
@@ -934,7 +934,7 @@ async function init() {
       for (let i = 0; i < Math.min(8, previewBotDive.length); i++) diveNodesBuf[4 + i] = previewBotDive[i];
       terrain.setDiveWave(diveNodesBuf);
       stepPierceHoles(dt);
-      const startFog = chaseCamera.getMode() === 'top' ? 0.00068 : (chaseCamera.getMode() === 'close' ? 0.0044 : 0.0033);
+      const startFog = chaseCamera.getMode() === 'top' ? 0.00068 : (chaseCamera.getMode() === 'close' ? 0.0036 : 0.0027);
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, startFog, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, startFog, stormLevel);
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
@@ -1215,7 +1215,7 @@ async function init() {
       terrain.setDiveWave(diveNodesBuf);
       stepPierceHoles(dt);
       const activeCamMode = chaseCamera.getMode();
-      const camFog = activeCamMode === 'top' ? 0.00068 : (activeCamMode === 'close' ? 0.0044 : 0.0033);
+      const camFog = activeCamMode === 'top' ? 0.00068 : (activeCamMode === 'close' ? 0.0036 : 0.0027);
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, camFog, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, camFog, stormLevel);
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
@@ -1300,8 +1300,8 @@ async function init() {
       botsSystem.update(dt, elapsed, sandwyrm, camera);
       stormLevel += (0 - stormLevel) * (1 - Math.exp(-1.5 * dt));
       arena.update(elapsed);
-      terrain.update(elapsed, deathFocusPos.x, deathFocusPos.z, camera.position, dt, 0.0033, stormLevel);
-      sandParticles.update(dt, elapsed, camera.position, 0.0033, stormLevel);
+      terrain.update(elapsed, deathFocusPos.x, deathFocusPos.z, camera.position, dt, 0.0027, stormLevel);
+      sandParticles.update(dt, elapsed, camera.position, 0.0027, stormLevel);
       environment.update(dt, elapsed, deathFocusPos, camera.position, stormLevel);
       terrain.setShadowBounds(environment.shadowBounds);
       sound.update(0.1, 0, 0, false, 0, false, 'dead', 0);
@@ -1310,7 +1310,7 @@ async function init() {
 
     // Update unified continuous GPU procedural worm renderer with IDENTICAL fog density as terrain & sky!
     const camModeNow = chaseCamera.getMode();
-    const activeFog = camModeNow === 'top' ? 0.00068 : (camModeNow === 'close' ? 0.0044 : 0.0033);
+    const activeFog = camModeNow === 'top' ? 0.00068 : (camModeNow === 'close' ? 0.0036 : 0.0027);
     const stFrame = arena.getStormState();
     wormRenderer.beginFrame(elapsed, camera, activeFog, stormLevel, stFrame.centerX, stFrame.centerZ, stFrame.radius);
     sandwyrm.pushToWormRenderer(wormRenderer);

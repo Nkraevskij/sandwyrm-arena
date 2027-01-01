@@ -80,12 +80,14 @@ export function createDesertSandParticles(scene, terrain) {
 
         vec3 fly = (viewMatrix * vec4(aV.xyz, 0.0)).xyz;
         if (aC.w > 0.5) {
-          // Natural fine wind-whipped desert sand grit (subtle warm micro-streaks, NEVER bright needles or confetti!)
+          // Natural wind-whipped desert sand grit & tactile airborne sand clumps
+          float isClump = aC.w < 1.5 ? smoothstep(0.036, 0.044, aP.w) : 0.0;
+          vC.z = isClump;
           vec2 dir = fly.xy * 0.0068;
           float len = length(dir) + 1e-4;
-          float w = max(aP.w * 0.65, -c.z * 0.00062);
+          float w = max(aP.w * mix(0.65, 0.92, isClump), -c.z * 0.00062);
           dir /= len;
-          float streak = min(len, w * 2.4 + 0.08);
+          float streak = min(len, mix(w * 2.4 + 0.08, w * 1.1 + 0.03, isClump));
           c.xy += dir * q.y * (w + streak) + vec2(-dir.y, dir.x) * q.x * w;
           vU = q;
         } else {
@@ -137,9 +139,9 @@ export function createDesertSandParticles(scene, terrain) {
 
       vec3 desertHaze(vec3 v, vec3 sunD) {
         float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), sunD), 0.0);
-        vec3 c = mix(vec3(0.24, 0.145, 0.088), vec3(0.46, 0.285, 0.165), smoothstep(-0.7, 0.8, -v.z));
-        c *= 0.86 + 0.26 * exp(-max(v.y, 0.0) * 8.0);
-        c += vec3(0.76, 0.46, 0.22) * pow(s, 6.0) * 0.32 + vec3(0.95, 0.66, 0.36) * pow(s, 40.0) * 0.16;
+        vec3 c = mix(vec3(0.29, 0.19, 0.14), vec3(0.58, 0.43, 0.28), smoothstep(-0.7, 0.8, -v.z));
+        c *= 0.84 + 0.36 * exp(-max(v.y, 0.0) * 8.0);
+        c += vec3(0.95, 0.74, 0.48) * pow(s, 5.0) * 0.34 + vec3(1.0, 0.86, 0.62) * pow(s, 28.0) * 0.16;
         return mix(c, vec3(0.125, 0.052, 0.020) * (0.8 + 1.3 * s), uStorm * 0.93);
       }
 
@@ -158,49 +160,50 @@ export function createDesertSandParticles(scene, terrain) {
         float terrainH = hTex.r;
         float duneSh = mix(0.34, 1.0, hTex.a);
 
-        // ---- Fine Natural Desert Sand Grit & Rare Sunlit Quartz Glints ----
+        // ---- Tactile Desert Sand Grit, Airborne Clumps & Rare Sunlit Quartz Glints ----
         if (vC.w > 0.5) {
           float r = length(vU);
           if (r > 1.0) discard;
-          float a = smoothstep(1.0, 0.25, r) * vC.x * 0.56 * smoothstep(0.45, 2.0, vZ);
+          float clumpGain = mix(0.58, 0.84, vC.z);
+          float a = smoothstep(1.0, 0.25, r) * vC.x * clumpGain * smoothstep(0.45, 2.0, vZ);
           if (a < 0.005) discard;
           if (vC.w > 1.5) {
-            // Subtle sunlit quartz glint (warm golden whisper, NEVER bright white dots!)
+            // Subtle sunlit quartz glint (creamy champagne whisper, NEVER harsh dots!)
             float twk = 0.45 + 0.55 * sin(uTime * 28.0 + vC.y * 40.0);
-            vec3 spk = vec3(1.35, 0.80, 0.30) * a * twk * duneSh * exp(-vZ * uFogDensity * 0.8);
+            vec3 spk = vec3(1.35, 1.05, 0.68) * a * twk * duneSh * exp(-vZ * uFogDensity * 0.8);
             gl_FragColor = vec4(spk, 0.0);
             return;
           }
-          // Exact natural dune sand color shaded by sun & dune shadows (reads as real sand spray, not bright needles!)
-          vec3 gCol = mix(vec3(0.36, 0.19, 0.095), vec3(0.76, 0.45, 0.22), clamp(fs * 0.65 + 0.25, 0.0, 1.0)) * duneSh;
+          // Warm shadowed desert umber-tan grit & clumps (silhouettes cleanly against bright sky/plumes!)
+          vec3 gCol = mix(vec3(0.28, 0.19, 0.12), vec3(0.88, 0.68, 0.44), clamp(fs * 0.65 + 0.25, 0.0, 1.0)) * duneSh;
           gCol = applyFog(gCol, vW, vDir);
           gl_FragColor = vec4(gCol * a, a);
           return;
         }
 
-        // ---- Rich Churning Volumetric Desert Sand Plumes (terrain height-softened -> ZERO card edges!) ----
+        // ---- Lush Volumetric Arrakeen Sand Plumes (terrain height-softened -> ZERO card edges!) ----
         vec4 t = texture2D(uPuff, vU);
         vec2 localUv = fract(vU * 2.0);
         vec2 centered = localUv * 2.0 - 1.0;
         float r2 = dot(centered, centered);
         if (r2 >= 1.0) discard;
         // Organic turbulent edge-fraying using baked fractal t.g (eliminates 3rd texture fetch on high-overdraw puffs!)
-        float softRad = pow(1.0 - r2, 1.55);
+        float softRad = pow(1.0 - r2, 1.25);
         float n = t.g;
-        float fray = smoothstep(-0.08, 0.48, t.r + 0.28 - vAge * 0.78 * (1.30 - n) - (0.58 - n) * 0.45);
+        float fray = smoothstep(-0.08, 0.48, t.r + 0.28 - vAge * 0.55 * (1.30 - n) - (0.58 - n) * 0.45);
         float body = softRad * t.r * fray;
         float terrainSoft = smoothstep(-0.65, 1.25, vW.y - terrainH);
-        float a = body * vC.x * 0.86 * mix(0.45, 1.0, terrainSoft) * smoothstep(1.2, 5.8, vZ);
+        float a = clamp(body * vC.x * 1.0 * mix(0.45, 1.0, terrainSoft) * smoothstep(1.2, 5.8, vZ), 0.0, 1.0);
         if (a < 0.003) discard;
 
-        // True Saharan desert sand shading: sunlit warm golden crests, deep umber shadow bellies, golden backlit rim!
+        // Warm dusty caramel-tan Arrakeen volumetric sand shading: sunlit tan crests, deep umber-taupe core, golden backlit rim!
         vec3 N = vec3(t.ba * 2.0 - 1.0, 0.0);
         N.z = sqrt(max(1.0 - dot(N.xy, N.xy), 0.06));
         float wrap = clamp(dot(normalize(N), vL) * 0.5 + 0.5, 0.0, 1.0);
         float lit = mix(0.16, 0.98, wrap * wrap) * (0.48 + 0.52 * t.g) * duneSh;
 
-        vec3 col = mix(vec3(0.20, 0.095, 0.048), vec3(1.16, 0.61, 0.265), lit);
-        col += vec3(0.98, 0.58, 0.27) * fs * (0.20 + 0.95 * (1.0 - body)) * (0.35 + 0.65 * t.g) * duneSh;
+        vec3 col = mix(vec3(0.24, 0.15, 0.09), vec3(0.95, 0.69, 0.42), lit);
+        col += vec3(1.00, 0.76, 0.48) * fs * (0.20 + 0.95 * (1.0 - body)) * (0.35 + 0.65 * t.g) * duneSh;
 
         col = applyFog(col, vW, vDir);
         gl_FragColor = vec4(col * a, a);
@@ -277,7 +280,8 @@ export function createDesertSandParticles(scene, terrain) {
     vx[i] = u;
     vy[i] = v;
     vz[i] = w;
-    size0[i] = sz;
+    // ~25% of ballistic sand grains are chunkier airborne sand clumps (0.04..0.10)
+    size0[i] = isSpark ? sz : (Math.random() < 0.25 ? rnd(0.04, 0.10) : sz);
     age[i] = 0;
     life[i] = lifeSec;
     alpha0[i] = 1;
@@ -468,15 +472,15 @@ export function createDesertSandParticles(scene, terrain) {
         const fwdM = speed * (isDr ? 0.38 : (frontShoulder ? 0.54 : 0.46));
         const u = rx * side * latSpd + fx * fwdM;
         const w = rz * side * latSpd + fz * fwdM;
-        // Wide, soft, long-lived golden sand plume wrapping armor edges (no chunky potato blobs!)
+        // Lush, dense billowing sand plume wrapping armor edges (~1.4x alpha0, ~1.25x size)
         if (Math.random() < (isDr ? 0.76 : 0.88)) {
           spawnPuff(
             sx, sy, sz,
             u * 0.82, upSpd * 0.86, w * 0.82,
-            isDr ? rnd(1.05, 1.78) * puffSc : rnd(1.12, 1.88) * puffSc,
-            isDr ? rnd(2.8, 4.6) * puffSc : rnd(2.8, 4.8) * puffSc,
+            isDr ? rnd(1.32, 2.22) * puffSc : rnd(1.40, 2.35) * puffSc,
+            isDr ? rnd(3.5, 5.75) * puffSc : rnd(3.5, 6.0) * puffSc,
             isDr ? rnd(1.45, 2.35) : rnd(1.85, 2.85),
-            isDr ? rnd(0.32, 0.50) : rnd(0.28, 0.44) * (0.94 + sg * 0.28),
+            isDr ? rnd(0.45, 0.68) : rnd(0.38, 0.55) * (0.94 + sg * 0.24),
             0,
             isDr ? 13.0 : 14.5,
             isDr ? 0.36 : 0.24
@@ -523,19 +527,19 @@ export function createDesertSandParticles(scene, terrain) {
           const sz = tmpPt.z + rz * lat;
           const sy = getTerrainHeight(sx, sz) + 0.26;
           const latSpd = (nearHead ? rnd(4.5, 12.0) : rnd(11.0, 21.0) * (1.12 - tPow * 0.28)) * sc;
-          const upSpd = (nearHead ? rnd(18.5, 31.0) : rnd(12.5, 23.0)) * sc * rPulse * rStrength;
+          const upSpd = (nearHead ? rnd(21.8, 36.6) : rnd(14.8, 27.1)) * sc * rPulse * rStrength;
           const fwdM = speed * (nearHead ? rnd(0.62, 0.98) : rnd(0.14, 0.56));
           const u = rx * dSide * latSpd + fx * fwdM;
           const w = rz * dSide * latSpd + fz * fwdM;
-          // Finer, velvety backlit sand-wall dust cloud (prevents chunky oversized puffs!)
+          // Towering dense velvety backlit sand-wall plume (alpha0 0.58..0.82, upward vel ~1.18x)
           if (Math.random() < 0.78) {
             spawnPuff(
               sx + rnd(-0.7, 0.7), sy, sz + rnd(-0.7, 0.7),
               u * 0.88, upSpd * 0.86, w * 0.88,
-              rnd(0.82, 1.42) * Math.min(1.36, 0.78 + R * 0.07),
-              rnd(2.6, 4.6) * Math.min(1.36, 0.78 + R * 0.07),
+              rnd(0.95, 1.65) * Math.min(1.36, 0.78 + R * 0.07),
+              rnd(3.0, 5.4) * Math.min(1.36, 0.78 + R * 0.07),
               rnd(1.00, 1.68),
-              rnd(0.42, 0.64) * rStrength,
+              rnd(0.58, 0.82) * rStrength,
               0,
               14.5,
               0.44
@@ -583,10 +587,10 @@ export function createDesertSandParticles(scene, terrain) {
         rx * side * latSpd + fx * speed * 0.28,
         3.2 + rnd(4.2) * spdNorm + 5.6 * driftFactor,
         rz * side * latSpd + fz * speed * 0.28,
-        rnd(1.08, 1.92) * dustSc,
-        rnd(3.6, 6.8) * (1.0 + driftFactor * 0.45),
+        rnd(1.35, 2.40) * dustSc,
+        rnd(4.5, 8.5) * (1.0 + driftFactor * 0.45),
         rnd(1.6, 2.9),
-        rnd(0.24, 0.38) * (1.0 - 0.20 * driftFactor),
+        rnd(0.38, 0.55) * (1.0 - 0.16 * driftFactor),
         0,
         0,
         0
