@@ -165,13 +165,13 @@ const BASE_POSE = {
   nod: -0.2,
   bank: 0,
   spin: 0,
-  // Natural braced forward-pulling rein stance: hands forward-outside ribs with clean V-line down to brow seams!
-  hand: [-0.38, 0.78, 0.52],
+  // Natural braced forward-pulling rein stance: hands at waist/lower-chest height with clean V-line down to brow seams!
+  hand: [-0.31, 0.94, 0.46],
   blade: [0, -0.18, 1],
-  other: [0.39, 0.81, 0.55],
+  other: [0.32, 0.96, 0.48],
   blade2: [0, -0.18, 1],
-  elbow: [-0.50, -0.58, -0.44],
-  elbow2: [0.51, -0.54, -0.46],
+  elbow: [-0.54, -0.58, -0.34],
+  elbow2: [0.55, -0.55, -0.36],
   firm: 1,
   grip: 0.78,
   splay: 0.8,
@@ -179,8 +179,8 @@ const BASE_POSE = {
   right: [-0.43, 0, -0.23, -0.6, 0, 0],
 };
 
-const vY = { back: 0.44, down: 0.20 };
-const yY = { back: 0.48, down: 0.22 };
+const vY = { back: 0.34, down: 0.12 };
+const yY = { back: 0.38, down: 0.14 };
 const bY = [-0.60, -0.78, -0.68];
 const xY = 0.28;
 const SY = 0.16;
@@ -250,8 +250,8 @@ const tX = {
   right: [-0.11, 0, -0.02, -0.2, 0.05, 0],
 };
 
-const nX = new THREE.Vector3(-0.04, 0.05, 0.24);
-const rX = new THREE.Vector3(-0.22, -0.02, 0.16);
+const nX = new THREE.Vector3(-0.07, 0.08, 0.24);
+const rX = new THREE.Vector3(-0.22, 0.07, 0.20);
 const EX = new THREE.Vector3(-0.78, -0.45, -0.42);
 const eZ = new THREE.Vector3(-0.56, -0.36, -0.82);
 // Anatomically downward-and-back elbow pole during Drift wrap (prevents upward elbow inversion!)
@@ -577,15 +577,15 @@ export function computeRiderPose(
   const ee = Math.min(1, D) * O;
 
   if (surge > 0) {
-    const k = 0.96 * sstep(0.05, 0.7, surge) * notDrift * (1 - C);
+    const k = 0.68 * sstep(0.05, 0.7, surge) * notDrift * (1 - C);
     S.haul.k = k * (1 - 0.6 * T);
     S.haul2.k = k * (1 - 0.6 * E);
     lineR.toArray(S.haul.to);
     lineL.toArray(S.haul2.to);
   } else if (D > 0.04 && O > 0.05) {
     // Gently align extended guiding arm forward along its cable without pulling across chest!
-    S.haul.k = clamp(E * 0.24 * O, 0, 0.28);
-    S.haul2.k = clamp(T * 0.24 * O, 0, 0.28);
+    S.haul.k = clamp(E * 0.22 * O, 0, 0.24);
+    S.haul2.k = clamp(T * 0.22 * O, 0, 0.24);
     lineR.toArray(S.haul.to);
     lineL.toArray(S.haul2.to);
   }
@@ -697,8 +697,8 @@ export function computeRiderPose(
     else S.full = d;
 
     const ae = 1 - sstep(0, 0.22, g);
-    S.haul.k = S.haul.k * ae + (m < 0 ? c : 0);
-    S.haul2.k = S.haul2.k * ae + (m > 0 ? c : 0);
+    S.haul.k = S.haul.k * ae + (m < 0 ? c * 0.58 : 0);
+    S.haul2.k = S.haul2.k * ae + (m > 0 ? c * 0.58 : 0);
     (m < 0 ? ie : lineR).toArray(S.haul.to);
     (m > 0 ? ie : lineL).toArray(S.haul2.to);
   }
@@ -835,8 +835,10 @@ export class ReferenceRiderPuppet {
     this.normScale = normScale;
     this.normFloorY = normFloorY;
     this.bonePairs = bonePairs;
-    // In native Mixamo hands, +Y points down the fingers and +Z points forward/palm-out; use +Z as perpendicular grip tip!
-    this.tip = new THREE.Vector3(0, 0, 1);
+    // Verified from rider_animated.glb rest axes: +Y = fingers, +Z = palm normal,
+    // RightHand +X = thumb edge, LeftHand -X = thumb edge! Using (+1,0,0) (mirrored to (-1,0,0) for Left in arm())
+    // aligns BOTH closed fists into a true thumb-forward/up hammer rope grip instead of palm-out!
+    this.tip = new THREE.Vector3(1, 0, 0);
     this.hips = getBone('Hips');
     this.back = ['Spine', 'Spine1', 'Spine2'].map(getBone).filter(Boolean);
     this.neck = getBone('Neck') || getBone('Head');
@@ -985,7 +987,7 @@ export class ReferenceRiderPuppet {
     if (u > c) s.setLength(c + (l - c) * (1 - Math.exp((c - u) / (l - c))));
     const d = s.add(a);
     if (!haul || haul.k <= 0) return d;
-    return d.lerp(tmpVFrom(haul.to).sub(a).setLength(o * 0.96).add(a), haul.k);
+    return d.lerp(tmpVFrom(haul.to).sub(a).setLength(o * 0.88).add(a), haul.k);
   }
 
   hold(chain, tipDir, targetDir, grip = 0) {
@@ -999,9 +1001,9 @@ export class ReferenceRiderPuppet {
     const s = projPerp(localDirWorld(tipDir, hand), o);
     const c = projPerp(tmpV().copy(targetDir).normalize(), o).multiplyScalar(aB).add(projPerp(tmpV().copy(AXIS_Y), o));
     if (s.length() > 0.1 && c.length() > 0.02) {
-      // Strict anatomical forearm pronation/supination clamp (±72° -> ZERO 180° candy-wrapper arm twist!)
+      // Anatomical forearm pronation/supination clamp (±92° -> full natural vertical-thumb rope grip, ZERO 180° twist!)
       const rawAng = Math.atan2(tmpV().crossVectors(s, c).dot(o), s.dot(c));
-      const ang = clamp(rawAng, -1.25, 1.25);
+      const ang = clamp(rawAng, -1.60, 1.60);
       const t = lerp(0.55, 0.72, grip);
       this.turn(fore, tmpQ().setFromAxisAngle(o, ang * t));
       this.turn(hand, tmpQ().setFromAxisAngle(o, ang * (1 - t)));
@@ -1129,7 +1131,9 @@ export class ReferenceRiderPuppet {
 }
 
 // ---------- Exact 1-to-1 Waist-Wrap Rope Solver (xZ) ----------
-const WAIST_ELLIPSE = { wide: 0.215, deep: 0.185, high: 0.07 };
+// Calibrated directly to rider_animated.glb vertex cross-section at dy=+0.10m above Hips
+// (mesh rx=0.204m, rz=0.140m, midZ=+0.008m) + snug rope half-radius -> flush cinch, ZERO air gap & ZERO clipping!
+const WAIST_ELLIPSE = { wide: 0.216, deep: 0.152, high: 0.10, fwd: 0.008 };
 const ellipseRad = (a) =>
   (WAIST_ELLIPSE.wide * WAIST_ELLIPSE.deep) /
   Math.max(1e-4, Math.hypot(WAIST_ELLIPSE.deep * Math.sin(a), WAIST_ELLIPSE.wide * Math.cos(a)));
@@ -1164,19 +1168,28 @@ function fillStraight(places, startIdx, count, pA, pB) {
  * Exact 1-to-1 xZ() waist-wrap polyline solver (44 nodes: [0..18] straight + [18..43] 26-node waist wrap).
  * `standMatrix` is the world matrix of `puppetMount` (where puppet +Z = forward, 1.80m scale).
  */
-export function buildWrappedRopePlaces(places, pinWorld, handWorld, wound, standMatrix) {
+export function buildWrappedRopePlaces(places, pinWorld, handWorld, wound, standMatrix, hipsMatrix = null) {
   if (!wound || wound.belt <= 0 || wound.round <= 0 || !standMatrix) {
     return fillStraight(places, 0, 44, pinWorld, handWorld);
   }
   _bZ.copy(handWorld);
   const i = wound.hand ? 1 : -1;
-  _hZ.set(0, WAIST_ELLIPSE.high, 0).applyQuaternion(wound.turn).add(_yZ.fromArray(wound.at)).applyMatrix4(standMatrix);
-  _gZ.set(0, 1, 0).applyQuaternion(wound.turn).transformDirection(standMatrix);
-  _Z.set(0, 0, 1).applyQuaternion(wound.turn).transformDirection(standMatrix);
-  _vZ.set(-i, 0, 0).applyQuaternion(wound.turn).transformDirection(standMatrix);
-
   // Account for world scale of puppetMount so waist ellipse scales cleanly with riderHeight
   const sc = _yZ.setFromMatrixScale(standMatrix).x;
+  if (hipsMatrix) {
+    // Lock waist wrap directly to the ACTUAL smoothed rendered Hips bone (zero lag/desync during 360° Drift spin!)
+    _gZ.set(0, 1, 0).transformDirection(hipsMatrix);
+    _Z.set(0, 0, 1).transformDirection(hipsMatrix);
+    _vZ.set(-i, 0, 0).transformDirection(hipsMatrix);
+    _hZ.setFromMatrixPosition(hipsMatrix)
+      .addScaledVector(_gZ, WAIST_ELLIPSE.high * sc)
+      .addScaledVector(_Z, WAIST_ELLIPSE.fwd * sc);
+  } else {
+    _hZ.set(0, WAIST_ELLIPSE.high, WAIST_ELLIPSE.fwd).applyQuaternion(wound.turn).add(_yZ.fromArray(wound.at)).applyMatrix4(standMatrix);
+    _gZ.set(0, 1, 0).applyQuaternion(wound.turn).transformDirection(standMatrix);
+    _Z.set(0, 0, 1).applyQuaternion(wound.turn).transformDirection(standMatrix);
+    _vZ.set(-i, 0, 0).applyQuaternion(wound.turn).transformDirection(standMatrix);
+  }
   const eRad = (ang) => ellipseRad(ang) * sc;
 
   toWaistPolar(_bZ, _SZ);
@@ -1196,16 +1209,20 @@ export function buildWrappedRopePlaces(places, pinWorld, handWorld, wound, stand
   m = sstep(0, 0.7, p);
 
   const g = p * 0.2;
-  const dh = clamp(((u - s) * g) / (g + l), -0.05 * sc, 0.05 * sc);
+  const dh = clamp(((u - s) * g) / (g + l), -0.04 * sc, 0.04 * sc);
+  const beltH = clamp(s, -0.035 * sc, 0.035 * sc);
   for (let k = 0; k < 26; k++) {
     const t = k / 25;
     const ang = h + p * t;
-    const rad = lerp(lerp(o, eRad(ang), m), o, sstep(0.55, 1, t));
+    // Stay cinched flush against the waist ellipse for 82% of the wrap, then pull taut straight to the fist!
+    const handRelease = sstep(0.82, 1.0, t);
+    const rad = lerp(lerp(o, eRad(ang), m), o, handRelease);
+    const localH = lerp(beltH + dh * (1 - t), s, handRelease);
     places[18 + k]
       .copy(_hZ)
       .addScaledVector(_vZ, Math.sin(ang) * rad)
       .addScaledVector(_Z, Math.cos(ang) * rad)
-      .addScaledVector(_gZ, s + dh * (1 - t));
+      .addScaledVector(_gZ, localH);
   }
   return fillStraight(places, 0, 19, pinWorld, _yZ.copy(places[18]));
 }

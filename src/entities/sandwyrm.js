@@ -1050,12 +1050,13 @@ function createPhysicalWrappedRope(baseRadius = 0.030, nodeCount = 44, radialSeg
       bank = 0,
       wound = null,
       standMatrix = null,
+      hipsMatrix = null,
       armorClear = null,
       cameraPos = null,
     } = {}
   ) {
     // 1) Exact 1-to-1 xZ() base / waist-wrap polyline (44 nodes: [0..43], armor seam -> closed fist palm center)
-    const straightCount = buildWrappedRopePlaces(places, pinWorld, handWorld, wound, standMatrix);
+    const straightCount = buildWrappedRopePlaces(places, pinWorld, handWorld, wound, standMatrix, hipsMatrix);
 
     // 2) Living physical cable catenary sag + subtle wind-wave (taut under load, gentle weighty curve at cruise!)
     if (straightCount > 2) {
@@ -2294,23 +2295,31 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       touchPts[2].x = tmpPinLeftW.x; touchPts[2].y = tmpPinLeftW.y; touchPts[2].z = tmpPinLeftW.z; touchPts[2].r = 0.72;
       touchPts[3].x = tmpPinRightW.x; touchPts[3].y = tmpPinRightW.y; touchPts[3].z = tmpPinRightW.z; touchPts[3].r = 0.72;
 
-      // Real taut braided cable physics: unmistakable asymmetric tension when hauling a turn
-      // (pulling cable snaps razor-taut, slack side drapes visibly in the desert wind!)
+      // Real taut braided cable physics: hauling hand ALWAYS snaps razor-taut!
+      // Normal steering (tug > 0 = right hand pulling right rope taut; tug < 0 = left hand pulling left rope taut).
+      // Drift (flankAmt > 0 = leaning right -> left anchoring rope razor-taut + right wrapped rope taut!).
       const speedNorm = Math.min(1.4, state.speed / 38.0);
-      const pullDir = flankAmt * 0.95 + riderSpring.tug * 0.85;
-      const baseSag = Math.max(0.016, 0.090 - state.surgeFactor * 0.065 - Math.abs(flankAmt) * 0.055 - (state.isAirborne ? 0.03 : 0));
-      const leftSag = Math.max(0.010, baseSag - Math.max(0, pullDir) * 0.075 + Math.max(0, -pullDir) * 0.095);
-      const rightSag = Math.max(0.010, baseSag - Math.max(0, -pullDir) * 0.075 + Math.max(0, pullDir) * 0.095);
-      const leftTension = Math.max(0.35, Math.min(1.0, 0.68 + state.surgeFactor * 0.28 + Math.max(0, pullDir) * 0.34 - Math.max(0, -pullDir) * 0.28));
-      const rightTension = Math.max(0.35, Math.min(1.0, 0.68 + state.surgeFactor * 0.28 + Math.max(0, -pullDir) * 0.34 - Math.max(0, pullDir) * 0.28));
+      const absFlank = Math.min(1, Math.abs(flankAmt));
+      const steerPull = riderSpring.tug * (1.0 - absFlank);
+      const leftPull = Math.max(0, -steerPull) * 0.90 + (flankAmt > 0 ? absFlank * 1.0 : absFlank * 0.72);
+      const rightPull = Math.max(0, steerPull) * 0.90 + (flankAmt < 0 ? absFlank * 1.0 : absFlank * 0.72);
+      const leftSlack = Math.max(0, steerPull) * 0.75;
+      const rightSlack = Math.max(0, -steerPull) * 0.75;
+      const baseSag = Math.max(0.016, 0.088 - state.surgeFactor * 0.062 - absFlank * 0.055 - (state.isAirborne ? 0.03 : 0));
+      const leftSag = Math.max(0.010, baseSag - leftPull * 0.070 + leftSlack * 0.085);
+      const rightSag = Math.max(0.010, baseSag - rightPull * 0.070 + rightSlack * 0.085);
+      const leftTension = Math.max(0.35, Math.min(1.0, 0.68 + state.surgeFactor * 0.28 + leftPull * 0.34 - leftSlack * 0.24));
+      const rightTension = Math.max(0.35, Math.min(1.0, 0.68 + state.surgeFactor * 0.28 + rightPull * 0.34 - rightSlack * 0.24));
+      const hipsMatW = riderBones.Hips ? riderBones.Hips.matrixWorld : null;
 
-      // Weld each rope directly into the exact center of each curled closed fist (palm midpoint -> ZERO gap!)
-      if (riderBones.LeftHandMiddle1) {
+      // Weld each rope directly into the exact hollow palm center of each curled closed fist!
+      // Both LeftHand & RightHand have +Y along fingers and +Z perpendicular out of palm (verified on rider_animated.glb).
+      if (riderBones.LeftHandMiddle1 && riderBones.LeftHand) {
         riderBones.LeftHandMiddle1.getWorldPosition(tmpHandW);
-        if (riderBones.LeftHandMiddle2) {
-          riderBones.LeftHandMiddle2.getWorldPosition(tmpPrev);
-          tmpHandW.lerp(tmpPrev, 0.35);
-        }
+        tmpPrev.set(0, 1, 0).transformDirection(riderBones.LeftHand.matrixWorld);
+        tmpNext.set(0, 0, 1).transformDirection(riderBones.LeftHand.matrixWorld);
+        tmpHandW.addScaledVector(tmpPrev, 0.016 * liveRiderWorldScale);
+        tmpHandW.addScaledVector(tmpNext, 0.032 * liveRiderWorldScale);
       } else if (riderBones.LeftHand) {
         riderBones.LeftHand.getWorldPosition(tmpHandW);
       } else {
@@ -2325,16 +2334,17 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         bank: state.bank,
         wound: activeWound && activeWound.hand === 0 ? activeWound : null,
         standMatrix: riderModelPivot.matrixWorld,
+        hipsMatrix: hipsMatW,
         armorClear: ropeArmorClear,
         cameraPos: lastCameraPos,
       });
 
-      if (riderBones.RightHandMiddle1) {
+      if (riderBones.RightHandMiddle1 && riderBones.RightHand) {
         riderBones.RightHandMiddle1.getWorldPosition(tmpHandW);
-        if (riderBones.RightHandMiddle2) {
-          riderBones.RightHandMiddle2.getWorldPosition(tmpPrev);
-          tmpHandW.lerp(tmpPrev, 0.35);
-        }
+        tmpPrev.set(0, 1, 0).transformDirection(riderBones.RightHand.matrixWorld);
+        tmpNext.set(0, 0, 1).transformDirection(riderBones.RightHand.matrixWorld);
+        tmpHandW.addScaledVector(tmpPrev, 0.016 * liveRiderWorldScale);
+        tmpHandW.addScaledVector(tmpNext, 0.032 * liveRiderWorldScale);
       } else if (riderBones.RightHand) {
         riderBones.RightHand.getWorldPosition(tmpHandW);
       } else {
@@ -2349,6 +2359,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
         bank: state.bank,
         wound: activeWound && activeWound.hand === 1 ? activeWound : null,
         standMatrix: riderModelPivot.matrixWorld,
+        hipsMatrix: hipsMatW,
         armorClear: ropeArmorClear,
         cameraPos: lastCameraPos,
       });
