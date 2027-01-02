@@ -968,17 +968,17 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
 
         // Real 3D sculpted sand banks (+2.4m), canyons (-1.9m), and LIVE traveling 3D underground Dive waves/craters!
         // STRICTLY ring-independent height function (depends ONLY on continuous world position & camera distance, NEVER clipC!)
-        // so Ring 0/1/2 seams are 100% crack-free and tracks NEVER pop, jump, or boil as the clipmap snaps!
+        // Keeps full 3D carved relief out across Ring 0/1/2 (~155m+) so far tracks look genuinely 3D and NEVER inflate on approach!
         float boxDist = max(abs(clipAt.x - uCameraPos.x), abs(clipAt.y - uCameraPos.z));
         float camDist3D = length(vec3(clipAt.x, sandH, clipAt.y) - uCameraPos);
-        float deepCarve = (1.0 - smoothstep(26.0, 66.0, boxDist)) * (1.0 - smoothstep(95.0, 165.0, camDist3D));
+        float deepCarve = (1.0 - smoothstep(155.0, 265.0, boxDist)) * (1.0 - smoothstep(200.0, 330.0, camDist3D));
         if (deepCarve > 0.0) {
           vec2 cUV = worldToCarveUV(clipAt);
           float cEdge = smoothstep(0.004, 0.025, cUV.x) * smoothstep(0.004, 0.025, 1.0 - cUV.x)
                       * smoothstep(0.004, 0.025, cUV.y) * smoothstep(0.004, 0.025, 1.0 - cUV.y);
           if (cEdge > 0.0) {
-            // Smoothly widen pre-filter with horizontal distance (ring-independent!) to eliminate 2m-grid vertex swimming
-            float o = mix(0.75, 2.0, smoothstep(24.0, 60.0, boxDist)) / ${CARVE_TEX_SIZE.toFixed(1)};
+            // Smooth ring-independent distance-matched pre-filter prevents vertex boiling on Ring 1/2 while keeping strong 3D banks
+            float o = mix(0.75, 1.95, smoothstep(32.0, 150.0, boxDist)) / ${CARVE_TEX_SIZE.toFixed(1)};
             vec4 tAvg = 0.25 * (
               texture2D(uCarveMap, cUV + vec2( o,  o)) +
               texture2D(uCarveMap, cUV + vec2(-o,  o)) +
@@ -988,7 +988,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
             sandH += carveH(tAvg) * deepCarve * cEdge;
           }
         }
-        float diveWaveFade = (1.0 - smoothstep(40.0, 72.0, boxDist)) * (1.0 - smoothstep(115.0, 185.0, camDist3D));
+        float diveWaveFade = (1.0 - smoothstep(155.0, 250.0, boxDist)) * (1.0 - smoothstep(200.0, 320.0, camDist3D));
         if (diveWaveFade > 0.0) {
           if (uHasDiveWave > 0.5) {
             vec4 dwV = evalDiveWave(clipAt, uTime);
@@ -1058,7 +1058,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         vec2 cUV = worldToCarveUV(sandXZ);
         float inBounds = smoothstep(0.004, 0.025, cUV.x) * smoothstep(0.004, 0.025, 1.0 - cUV.x)
                        * smoothstep(0.004, 0.025, cUV.y) * smoothstep(0.004, 0.025, 1.0 - cUV.y);
-        vec4 T = inBounds * texture2D(uCarveMap, cUV);
+        float farTrackFade = 1.0 - smoothstep(240.0, 360.0, d);
+        float trackMask = inBounds * farTrackFade;
+        vec4 T = trackMask * texture2D(uCarveMap, cUV);
         float cut = clamp((T.r + T.g) * 1.6, 0.0, 1.0);
         // Keep ripples alive across the rolling sand mound during underground Dive (T.b > 0), flatten only inside open furrow!
         float ripSuppress = clamp((T.r * (1.0 - T.b * 0.72) + T.g) * 1.45, 0.0, 1.0);
@@ -1073,8 +1075,9 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           float hT = carveH(texture2D(uCarveMap, cUV + vec2(0.0,  du)));
           float hB = carveH(texture2D(uCarveMap, cUV + vec2(0.0, -du)));
           tg = vec2((hR - hL) / wStep, (hB - hT) / wStep);
-          float cutFeather = smoothstep(0.004, 0.06, cut) * inBounds;
-          float trailStrength = mix(1.12, 0.70, smoothstep(75.0, 235.0, d)) * cutFeather;
+          float cutFeather = smoothstep(0.004, 0.06, cut) * trackMask;
+          // Keep 3D slope shading consistently sculpted from close to far (no flat 2D stripe transition!)
+          float trailStrength = mix(1.14, 1.00, smoothstep(140.0, 280.0, d)) * cutFeather;
           g += tg * trailStrength;
 
           // Sunward bank casts crisp soft shadow into furrow floor (sun is toward -Z -> +cUV.y)
