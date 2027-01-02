@@ -1949,6 +1949,10 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
   let trHead = 0;   // index of newest 1m spine point
   let trCount = 0;  // number of valid points (<= TRAIL_CAP)
   let trAcc = 0;    // distance traveled since last 1.000m push, in [0..1)
+  let trTotalDist = 0; // monotonic world distance traveled along spine (for gap-free carve stamping)
+  let lastCarveDist = -1;
+  const stampP0 = new THREE.Vector3();
+  const stampP1 = new THREE.Vector3();
 
   function pushExactTrailPoint(x, y, z) {
     const nextIdx = trCount === 0 ? 0 : (trHead + 1) & TRAIL_MASK;
@@ -1981,6 +1985,8 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
     trHead = 0;
     trCount = 0;
     trAcc = 0;
+    trTotalDist = 0;
+    lastCarveDist = -1;
     for (let i = seedSteps - 1; i >= 0; i--) {
       pushExactTrailPoint(xs[i], ys[i], zs[i]);
     }
@@ -2963,6 +2969,7 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
       state.x += stepX;
       state.z += stepZ;
       trAcc += stepDist;
+      trTotalDist += stepDist;
       const prevY = state.surfaceY;
 
       if (state.isAirborne) {
@@ -3163,36 +3170,68 @@ export function createSandwyrm(scene, dustTexture, assets, sandParticles = null)
 
   function stampToCarveMap(stampFn, seedFullTrail = false, dt = 0.016) {
     if (!state.alive || !stampFn) return;
+    const anchorS = Math.max(3.0, baseRadius * 0.65);
     if (seedFullTrail) {
-      const p0 = new THREE.Vector3();
-      const p1 = new THREE.Vector3();
-      for (let s = 0; s < 170; s += 5.0) {
-        sampleTrail(s, p0);
-        sampleTrail(s + 5.0, p1);
-        const h = Math.atan2(p0.x - p1.x, -(p0.z - p1.z));
-        stampFn(p0.x, p0.z, baseRadius * 2.0, 0.92, false, h, 0, 5.5);
+      for (let s = anchorS; s < 170; s += 4.5) {
+        sampleTrail(s, stampP0);
+        sampleTrail(s + 4.5, stampP1);
+        const mx = 0.5 * (stampP0.x + stampP1.x);
+        const mz = 0.5 * (stampP0.z + stampP1.z);
+        const h = Math.atan2(stampP0.x - stampP1.x, -(stampP0.z - stampP1.z));
+        stampFn(mx, mz, baseRadius * 2.0, 0.92, false, h, 0, 4.5);
       }
+      lastCarveDist = trTotalDist;
       return;
     }
-    const fwdX = Math.sin(state.heading);
-    const fwdZ = -Math.cos(state.heading);
-    const driftBias = state.driftFactor > 0.08 ? -Math.sign(state.bank || 0) * state.driftFactor * 0.75 : 0;
-    const halfLen = Math.max(state.speed * dt * 2.6, 4.4);
-    const strength = Math.min(1.0, 0.68 + baseRadius * 0.05 + state.driftFactor * 0.28 + state.surgeFactor * 0.14);
     const relH = state.heightRel ?? 0;
+    // Only stop carving when truly airborne or climbing high over own body (NEVER drop out on normal fast dune crests!)
+    if ((state.isAirborne && relH > 2.2) || state.lift > baseRadius * 0.48) {
+      lastCarveDist = trTotalDist;
+      return;
+    }
+    const contactRaw = Math.max(0, Math.min(1, (3.0 - relH) / 1.8));
+    const contactT = contactRaw * contactRaw * (3 - 2 * contactRaw);
+    if (contactT <= 0.02) {
+      lastCarveDist = trTotalDist;
+      return;
+    }
+
+    const driftBias = state.driftFactor > 0.08 ? -Math.sign(state.bank || 0) * state.driftFactor * 0.75 : 0;
+    const strength = Math.min(1.0, (0.68 + baseRadius * 0.05 + state.driftFactor * 0.28 + state.surgeFactor * 0.14) * contactT);
     // Exact reference smoothstep(1.5, 5.0, -e) transitions smoothly from open trench -> huge +2.4m rolling sand mound on Dive!
     const diveT = Math.max(0, Math.min(1, (-relH - 1.2) / 3.4));
     const diveMix = diveT * diveT * (3 - 2 * diveT);
-    if (relH < 1.2 && state.lift < 0.8) {
+
+    // Walk exact distance moved along the real curved spine behind the nose in <=2.4m chord sub-steps:
+    // ZERO ahead-of-nose teleporting on dt spikes, ZERO freezing on recovery, ZERO gaps on sharp Drift curves!
+    const moved = lastCarveDist < 0
+      ? Math.min(4.0, state.speed * dt)
+      : Math.min(28.0, Math.max(0, trTotalDist - lastCarveDist));
+    lastCarveDist = trTotalDist;
+
+    const steps = Math.max(1, Math.min(10, Math.ceil(moved / 2.4)));
+    const segStep = moved / steps;
+    for (let k = 0; k < steps; k++) {
+      const s0 = anchorS + k * segStep;
+      const s1 = s0 + Math.max(segStep, 1.4);
+      sampleTrail(s0, stampP0);
+      sampleTrail(s1, stampP1);
+      const dx = stampP0.x - stampP1.x;
+      const dz = stampP0.z - stampP1.z;
+      const segLen = Math.hypot(dx, dz);
+      const segHeading = segLen > 1e-3 ? Math.atan2(dx, -dz) : state.heading;
+      const mx = 0.5 * (stampP0.x + stampP1.x);
+      const mz = 0.5 * (stampP0.z + stampP1.z);
+      const halfLen = Math.max(segLen * 0.95, 2.5) * (1.0 + diveMix * 0.22);
       stampFn(
-        state.x - fwdX * (baseRadius * 0.45),
-        state.z - fwdZ * (baseRadius * 0.45),
+        mx,
+        mz,
         baseRadius * 2.0,
         strength,
         diveMix,
-        state.heading,
+        segHeading,
         driftBias,
-        halfLen * (1.0 + diveMix * 0.22)
+        halfLen
       );
     }
   }

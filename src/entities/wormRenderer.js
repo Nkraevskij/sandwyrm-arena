@@ -241,7 +241,7 @@ const WORM_FRAG = /* glsl */ `
   varying float vDie;
   varying float vMaw;
 
-  const vec3 SUN_COL = vec3(1.0, 0.80, 0.58) * 4.0;
+  const vec3 SUN_COL = vec3(1.0, 0.70, 0.42) * 3.55;
   // Exact 1-to-1 reference screen-space analytic bump mapping (craggy stone fractures + 130 crisp micro-scales per ring!)
   vec3 bumpNormal(vec3 p, vec3 n, float h) {
     vec3 dx = dFdx(p);
@@ -256,7 +256,7 @@ const WORM_FRAG = /* glsl */ `
   }
 
   vec3 ambientLight(vec3 n) {
-    return mix(vec3(0.26, 0.17, 0.11), vec3(0.38, 0.31, 0.25), n.y * 0.5 + 0.5) * (1.0 + 0.30 * max(-n.z, 0.0));
+    return mix(vec3(0.18, 0.10, 0.065), vec3(0.28, 0.20, 0.15), n.y * 0.5 + 0.5) * (1.0 + 0.24 * max(-n.z, 0.0));
   }
 
   // Exact contact shadows under rider boots, grappling pins & hooks (uTouch)
@@ -270,12 +270,12 @@ const WORM_FRAG = /* glsl */ `
     return a;
   }
 
-  // Shared Arrakeen desert air haze & storm wall color (blends seamlessly with terrain & sky!)
+  // Shared warm Arrakeen desert air haze & storm wall color (blends seamlessly with terrain & sky!)
   vec3 evalHaze(vec3 v) {
     float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), uSun), 0.0);
-    vec3 c = mix(vec3(0.29, 0.19, 0.14), vec3(0.58, 0.43, 0.28), smoothstep(-0.7, 0.8, -v.z));
-    c *= 0.84 + 0.36 * exp(-max(v.y, 0.0) * 8.0);
-    c += vec3(0.95, 0.74, 0.48) * pow(s, 5.0) * 0.34 + vec3(1.0, 0.86, 0.62) * pow(s, 28.0) * 0.16;
+    vec3 c = mix(vec3(0.22, 0.13, 0.09), vec3(0.42, 0.27, 0.16), smoothstep(-0.7, 0.8, -v.z));
+    c *= 0.84 + 0.30 * exp(-max(v.y, 0.0) * 8.0);
+    c += vec3(0.92, 0.64, 0.36) * pow(s, 5.0) * 0.22 + vec3(1.0, 0.78, 0.50) * pow(s, 28.0) * 0.10;
     return mix(c, vec3(0.125, 0.050, 0.019) * (0.8 + 1.3 * s), uStorm * 0.93);
   }
 
@@ -343,11 +343,11 @@ const WORM_FRAG = /* glsl */ `
     float horizonSh = mix(0.35, 1.0, hSample.a);
 
     float dust = smoothstep(0.45, 1.05, n.y * 0.90 + n1.a * 0.75 - 0.32) * (0.35 + 0.65 * n2.a);
-    vec3 alb = mix(vec3(0.070, 0.044, 0.030), vec3(0.21, 0.135, 0.088), n1.a * 0.55 + n2.a * 0.45) * vSkin;
-    alb = mix(alb, vec3(0.46, 0.31, 0.18), dust * 0.45);
+    vec3 alb = mix(vec3(0.055, 0.032, 0.020), vec3(0.18, 0.105, 0.062), n1.a * 0.55 + n2.a * 0.45) * vSkin;
+    alb = mix(alb, vec3(0.38, 0.23, 0.12), dust * 0.36);
 
     float low = smoothstep(3.2, 0.2, vW.y - terrainY);
-    alb = mix(alb, vec3(0.46, 0.31, 0.18), low * (0.25 + 0.50 * n2.a));
+    alb = mix(alb, vec3(0.38, 0.23, 0.12), low * (0.25 + 0.50 * n2.a));
     alb *= mix(0.16, 1.0, groove)
          * mix(0.45, 1.0, crack)
          * mix(1.0, mix(0.56, 1.06, sc), fine * 0.85);
@@ -368,9 +368,9 @@ const WORM_FRAG = /* glsl */ `
 
     vec3 c = alb * (SUN_COL * ndl * sh * (1.0 - 0.25 * rest) + ambientLight(n) * under) + SUN_COL * sp * sh * groove;
 
-    // Soft creamy backlit desert rim light!
+    // Warm golden backlit desert rim light!
     float rim = pow(clamp(1.0 - dot(n, -v), 0.0, 1.0), 3.5);
-    c += vec3(1.0, 0.84, 0.58) * rim * (0.12 + 1.05 * pow(max(dot(v, uSun), 0.0), 3.0)) * mix(0.30, 1.0, sh);
+    c += vec3(1.0, 0.74, 0.44) * rim * (0.12 + 1.05 * pow(max(dot(v, uSun), 0.0), 3.0)) * mix(0.30, 1.0, sh);
 
     // Ember seams between plates carry each rider's colour!
     float seam = (1.0 - smoothstep(0.0, 0.10, f)) * smoothstep(0.45, 0.75, n1.a + 0.18 * sin(uT * 1.6 - seg * 0.6));
@@ -620,7 +620,7 @@ export function createProceduralWormRenderer(scene, terrain) {
     uSun: { value: SUN_DIR.clone() },
     uCam: { value: new THREE.Vector3() },
     uT: { value: 0 },
-    uFogDensity: { value: 0.0027 },
+    uFogDensity: { value: 0.0018 },
     uStorm: { value: 0 },
     uStormCenter: { value: new THREE.Vector2(0, 0) },
     uStormRadius: { value: 540.0 },
@@ -672,7 +672,7 @@ export function createProceduralWormRenderer(scene, terrain) {
   const tmpMid = new THREE.Vector3();
   const tmpEnd = new THREE.Vector3();
 
-  function beginFrame(time, cameraOrPos, fogDensity = 0.0027, stormLevel = 0.0, stormCx = 0, stormCz = 0, stormRadius = 540.0) {
+  function beginFrame(time, cameraOrPos, fogDensity = 0.0018, stormLevel = 0.0, stormCx = 0, stormCz = 0, stormRadius = 540.0) {
     rowCursor = 0;
     nearCursor = 0;
     farCursor = 0;

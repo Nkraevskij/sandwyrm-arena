@@ -132,8 +132,8 @@ const CinematicGradeShader = {
       float t = dot(e, vec3(0.2126, 0.7152, 0.0722));
       float n = max(e.r, max(e.g, e.b)) - min(e.r, min(e.g, e.b));
       float r = smoothstep(0.02, 0.14, e.b - e.r);
-      float sat = mix(mix(0.60, 0.88, smoothstep(0.55, 0.80, n)), 1.0, r)
-                * mix(1.0, 0.50, smoothstep(0.60, 0.98, t));
+      float sat = mix(mix(0.76, 0.96, smoothstep(0.55, 0.80, n)), 1.0, r)
+                * mix(1.0, 0.78, smoothstep(0.70, 0.99, t));
       vec3 a = vec3(t) + (e - vec3(t)) * sat;
       vec3 sc = a * a * (3.0 - 2.0 * clamp(a, 0.0, 1.0));
       a = pow(max(mix(a, sc, 0.16), vec3(0.0)), vec3(0.92));
@@ -175,9 +175,9 @@ const CinematicGradeShader = {
         col = max(texture2D(tDiffuse, baseUv).rgb, vec3(0.0));
       }
 
-      // Gentle cinema vignette -> ACES filmic tone map -> umber/gold split -> sRGB gamma -> exact rN film print!
+      // Gentle cinema vignette -> ACES filmic tone map -> umber/gold split -> sRGB gamma -> warm film print!
       col *= 1.0 - smoothstep(0.22, 1.05, r2) * (uVignetteStrength + uSurgeFactor * 0.14);
-      col = acesFilm(col * 0.90);
+      col = acesFilm(col * 0.80);
 
       float l = dot(col, vec3(0.30, 0.59, 0.11));
       col = mix(vec3(l), col, 0.96);
@@ -359,9 +359,9 @@ async function init() {
   // Quarter-res selective cinema bloom matching Arrakeen creamy sun/crest halation!
   const bloomPass = new UnrealBloomPass(
     new THREE.Vector2(Math.ceil(initBuf.w / 4), Math.ceil(initBuf.h / 4)),
-    0.24,
-    0.55,
-    1.48
+    0.20,
+    0.50,
+    1.55
   );
   composer.addPass(bloomPass);
 
@@ -530,6 +530,8 @@ async function init() {
 
     crystals.cancelAllPulls();
     sandParticles.clear();
+    terrain.clearCarve();
+    for (let i = 0; i < botsSystem.bots.length; i++) botsSystem.bots[i]._lastCarveX = undefined;
     sandwyrm.reset(sp.x, sp.z, sp.heading, 100, 3.0);
     chaseCamera.reset({
       position: sandwyrm.state.position,
@@ -678,6 +680,8 @@ async function init() {
       botsSystem.setRoyaleMode(false);
       environment.setStormCircle(0, 0, arena.ARENA_RADIUS);
       terrain.setStormCircle(0, 0, arena.ARENA_RADIUS);
+      terrain.clearCarve();
+      for (let i = 0; i < botsSystem.bots.length; i++) botsSystem.bots[i]._lastCarveX = undefined;
       sandwyrm.reset(0, 0, 0.16, 100);
       chaseCamera.reset({
         position: sandwyrm.state.position,
@@ -783,24 +787,64 @@ async function init() {
     sandwyrm.stampToCarveMap(terrain.stampCarve, false, dt);
     for (let i = 0; i < botsSystem.bots.length; i++) {
       const b = botsSystem.bots[i];
-      if (!b.alive) continue;
+      if (!b.alive) {
+        b._lastCarveX = undefined;
+        continue;
+      }
       // Carve continuous, gap-free sand trenches & underground dive mounds for all bots visible in Overhead view!
-      if (Math.hypot(b.x - sandwyrm.state.x, b.z - sandwyrm.state.z) > 660) continue;
-      if (b.isAirborne || (b.lift || 0) > 1.2) continue;
-      const halfLen = Math.max(b.speed * dt * 3.6, 5.4);
+      if (Math.hypot(b.x - sandwyrm.state.x, b.z - sandwyrm.state.z) > 660) {
+        b._lastCarveX = undefined;
+        continue;
+      }
+      if (b.isAirborne || (b.lift || 0) > b.radius * 0.48) {
+        b._lastCarveX = undefined;
+        continue;
+      }
+      const fwdX = Math.sin(b.heading);
+      const fwdZ = -Math.cos(b.heading);
+      const anchor = Math.max(2.6, b.radius * 0.60);
+      const ax = b.x - fwdX * anchor;
+      const az = b.z - fwdZ * anchor;
       const diveT = Math.max(0, Math.min(1, ((b.diveDepth || 0) - 1.0) / 3.2));
       const diveMix = diveT * diveT * (3 - 2 * diveT);
-      const strength = Math.min(1.02, 0.80 + b.radius * 0.04 + (b.wantDrift ? 0.20 : 0) + diveMix * 0.20);
-      terrain.stampCarve(
-        b.x,
-        b.z,
-        b.radius * (1.85 + diveMix * 0.28),
-        strength,
-        diveMix,
-        b.heading,
-        b.wantDrift ? -Math.sign(b.wantSteer || 0) * 0.72 : 0,
-        halfLen * (1.0 + diveMix * 0.22)
-      );
+      const strength = Math.min(1.0, 0.80 + b.radius * 0.04 + (b.wantDrift ? 0.20 : 0) + diveMix * 0.20);
+      const driftBias = b.wantDrift ? -Math.sign(b.wantSteer || 0) * 0.72 : 0;
+      const radiusM = b.radius * (1.85 + diveMix * 0.28);
+
+      const prevX = b._lastCarveX;
+      const prevZ = b._lastCarveZ;
+      b._lastCarveX = ax;
+      b._lastCarveZ = az;
+
+      if (prevX === undefined) {
+        terrain.stampCarve(ax, az, radiusM, strength, diveMix, b.heading, driftBias, 2.6 * (1.0 + diveMix * 0.22));
+        continue;
+      }
+      const dx = ax - prevX;
+      const dz = az - prevZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 35.0) {
+        // Respawn / teleport jump: start fresh without streaking across the map!
+        terrain.stampCarve(ax, az, radiusM, strength, diveMix, b.heading, driftBias, 2.6 * (1.0 + diveMix * 0.22));
+        continue;
+      }
+      const steps = Math.max(1, Math.min(6, Math.ceil(dist / 3.0)));
+      const segHeading = dist > 1e-3 ? Math.atan2(dx, -dz) : b.heading;
+      const segLen = dist / steps;
+      const halfLen = Math.max(segLen * 0.95, 2.5) * (1.0 + diveMix * 0.22);
+      for (let k = 0; k < steps; k++) {
+        const f = (k + 0.5) / steps;
+        terrain.stampCarve(
+          prevX + dx * f,
+          prevZ + dz * f,
+          radiusM,
+          strength,
+          diveMix,
+          segHeading,
+          driftBias,
+          halfLen
+        );
+      }
     }
   }
   // Pre-stamp starter worm trail so frame 1 already shows a carved desert trench!
@@ -934,7 +978,7 @@ async function init() {
       for (let i = 0; i < Math.min(8, previewBotDive.length); i++) diveNodesBuf[4 + i] = previewBotDive[i];
       terrain.setDiveWave(diveNodesBuf);
       stepPierceHoles(dt);
-      const startFog = chaseCamera.getMode() === 'top' ? 0.00068 : (chaseCamera.getMode() === 'close' ? 0.0036 : 0.0027);
+      const startFog = chaseCamera.getMode() === 'top' ? 0.00068 : (chaseCamera.getMode() === 'close' ? 0.0024 : 0.0018);
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, startFog, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, startFog, stormLevel);
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
@@ -1215,7 +1259,7 @@ async function init() {
       terrain.setDiveWave(diveNodesBuf);
       stepPierceHoles(dt);
       const activeCamMode = chaseCamera.getMode();
-      const camFog = activeCamMode === 'top' ? 0.00068 : (activeCamMode === 'close' ? 0.0036 : 0.0027);
+      const camFog = activeCamMode === 'top' ? 0.00068 : (activeCamMode === 'close' ? 0.0024 : 0.0018);
       terrain.update(elapsed, sandwyrm.state.x, sandwyrm.state.z, camera.position, dt, camFog, stormLevel);
       sandParticles.update(dt, elapsed, camera.position, camFog, stormLevel);
       environment.update(dt, elapsed, sandwyrm.state.position, camera.position, stormLevel);
@@ -1300,8 +1344,8 @@ async function init() {
       botsSystem.update(dt, elapsed, sandwyrm, camera);
       stormLevel += (0 - stormLevel) * (1 - Math.exp(-1.5 * dt));
       arena.update(elapsed);
-      terrain.update(elapsed, deathFocusPos.x, deathFocusPos.z, camera.position, dt, 0.0027, stormLevel);
-      sandParticles.update(dt, elapsed, camera.position, 0.0027, stormLevel);
+      terrain.update(elapsed, deathFocusPos.x, deathFocusPos.z, camera.position, dt, 0.0018, stormLevel);
+      sandParticles.update(dt, elapsed, camera.position, 0.0018, stormLevel);
       environment.update(dt, elapsed, deathFocusPos, camera.position, stormLevel);
       terrain.setShadowBounds(environment.shadowBounds);
       sound.update(0.1, 0, 0, false, 0, false, 'dead', 0);
@@ -1310,7 +1354,7 @@ async function init() {
 
     // Update unified continuous GPU procedural worm renderer with IDENTICAL fog density as terrain & sky!
     const camModeNow = chaseCamera.getMode();
-    const activeFog = camModeNow === 'top' ? 0.00068 : (camModeNow === 'close' ? 0.0036 : 0.0027);
+    const activeFog = camModeNow === 'top' ? 0.00068 : (camModeNow === 'close' ? 0.0024 : 0.0018);
     const stFrame = arena.getStormState();
     wormRenderer.beginFrame(elapsed, camera, activeFog, stormLevel, stFrame.centerX, stFrame.centerZ, stFrame.radius);
     sandwyrm.pushToWormRenderer(wormRenderer);

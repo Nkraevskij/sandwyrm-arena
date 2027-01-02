@@ -139,9 +139,9 @@ export function createDesertSandParticles(scene, terrain) {
 
       vec3 desertHaze(vec3 v, vec3 sunD) {
         float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), sunD), 0.0);
-        vec3 c = mix(vec3(0.29, 0.19, 0.14), vec3(0.58, 0.43, 0.28), smoothstep(-0.7, 0.8, -v.z));
-        c *= 0.84 + 0.36 * exp(-max(v.y, 0.0) * 8.0);
-        c += vec3(0.95, 0.74, 0.48) * pow(s, 5.0) * 0.34 + vec3(1.0, 0.86, 0.62) * pow(s, 28.0) * 0.16;
+        vec3 c = mix(vec3(0.22, 0.13, 0.09), vec3(0.42, 0.27, 0.16), smoothstep(-0.7, 0.8, -v.z));
+        c *= 0.84 + 0.30 * exp(-max(v.y, 0.0) * 8.0);
+        c += vec3(0.92, 0.64, 0.36) * pow(s, 5.0) * 0.22 + vec3(1.0, 0.78, 0.50) * pow(s, 28.0) * 0.10;
         return mix(c, vec3(0.125, 0.052, 0.020) * (0.8 + 1.3 * s), uStorm * 0.93);
       }
 
@@ -168,14 +168,14 @@ export function createDesertSandParticles(scene, terrain) {
           float a = smoothstep(1.0, 0.25, r) * vC.x * clumpGain * smoothstep(0.45, 2.0, vZ);
           if (a < 0.005) discard;
           if (vC.w > 1.5) {
-            // Subtle sunlit quartz glint (creamy champagne whisper, NEVER harsh dots!)
+            // Subtle sunlit quartz glint (warm amber-gold whisper, NEVER harsh dots!)
             float twk = 0.45 + 0.55 * sin(uTime * 28.0 + vC.y * 40.0);
-            vec3 spk = vec3(1.35, 1.05, 0.68) * a * twk * duneSh * exp(-vZ * uFogDensity * 0.8);
+            vec3 spk = vec3(1.35, 0.92, 0.46) * a * twk * duneSh * exp(-vZ * uFogDensity * 0.8);
             gl_FragColor = vec4(spk, 0.0);
             return;
           }
-          // Warm shadowed desert umber-tan grit & clumps (silhouettes cleanly against bright sky/plumes!)
-          vec3 gCol = mix(vec3(0.28, 0.19, 0.12), vec3(0.88, 0.68, 0.44), clamp(fs * 0.65 + 0.25, 0.0, 1.0)) * duneSh;
+          // Warm shadowed desert umber-amber grit & clumps (silhouettes cleanly against bright sky/plumes!)
+          vec3 gCol = mix(vec3(0.22, 0.12, 0.065), vec3(0.72, 0.46, 0.24), clamp(fs * 0.65 + 0.25, 0.0, 1.0)) * duneSh;
           gCol = applyFog(gCol, vW, vDir);
           gl_FragColor = vec4(gCol * a, a);
           return;
@@ -196,14 +196,14 @@ export function createDesertSandParticles(scene, terrain) {
         float a = clamp(body * vC.x * 1.0 * mix(0.45, 1.0, terrainSoft) * smoothstep(1.2, 5.8, vZ), 0.0, 1.0);
         if (a < 0.003) discard;
 
-        // Warm dusty caramel-tan Arrakeen volumetric sand shading: sunlit tan crests, deep umber-taupe core, golden backlit rim!
+        // Warm dusty amber-ochre Arrakeen volumetric sand shading: sunlit amber crests, deep umber core, golden backlit rim!
         vec3 N = vec3(t.ba * 2.0 - 1.0, 0.0);
         N.z = sqrt(max(1.0 - dot(N.xy, N.xy), 0.06));
         float wrap = clamp(dot(normalize(N), vL) * 0.5 + 0.5, 0.0, 1.0);
         float lit = mix(0.16, 0.98, wrap * wrap) * (0.48 + 0.52 * t.g) * duneSh;
 
-        vec3 col = mix(vec3(0.24, 0.15, 0.09), vec3(0.95, 0.69, 0.42), lit);
-        col += vec3(1.00, 0.76, 0.48) * fs * (0.20 + 0.95 * (1.0 - body)) * (0.35 + 0.65 * t.g) * duneSh;
+        vec3 col = mix(vec3(0.20, 0.11, 0.06), vec3(0.68, 0.44, 0.23), lit);
+        col += vec3(0.82, 0.56, 0.30) * fs * (0.20 + 0.95 * (1.0 - body)) * (0.35 + 0.65 * t.g) * duneSh;
 
         col = applyFog(col, vW, vDir);
         gl_FragColor = vec4(col * a, a);

@@ -20,7 +20,7 @@ const HEIGHT_TEX_SIZE = 768;
 const CARVE_WORLD_SPAN = DESERT_TILE;
 const CARVE_WORLD_HALF = CARVE_WORLD_SPAN * 0.5;
 const CARVE_TEX_SIZE = 1536;
-const MAX_CAPSULE_STAMPS = 32;
+const MAX_CAPSULE_STAMPS = 128;
 const CLIPMAP_HALF = 40;
 
 // Exact 1-to-1 reference low desert sun elevation (hN = 0.29 rad = 16.6 deg toward -Z)
@@ -361,7 +361,7 @@ function bakeDesertHeightTexture() {
 
 /**
  * Exact reference aF() 512x512 asymmetric wind-ripple + quartz grain + multi-octave cloud/gust texture (uN):
- * - R, G = 68% windward / 32% steep lee normal gradient (x 240)
+ * - R, G = 68% windward / 32% steep lee normal gradient (x 360)
  * - B    = random quartz sand grain brightness (70..255, avg 0.637)
  * - A    = multi-octave cloud veil & wind-gust/saltation noise
  */
@@ -416,8 +416,8 @@ function createSandRippleNormalMap(maxAniso = 8) {
       const xm = ix === 0 ? size - 1 : ix - 1;
       const xp = ix === size - 1 ? 0 : ix + 1;
       const o = (row + ix) * 4;
-      data[o] = clamp(Math.round(127 + (h[row + xp] - h[row + xm]) * 240), 0, 255);
-      data[o + 1] = clamp(Math.round(127 + (h[rowN + ix] - h[rowP + ix]) * 240), 0, 255);
+      data[o] = clamp(Math.round(127 + (h[row + xp] - h[row + xm]) * 360), 0, 255);
+      data[o + 1] = clamp(Math.round(127 + (h[rowN + ix] - h[rowP + ix]) * 360), 0, 255);
       data[o + 2] = Math.round(70 + rand() * 185);
     }
   }
@@ -563,12 +563,13 @@ function createGpuCapsuleTrail(renderer) {
       varying float vL;
       void main() {
         // True rounded capsule distance (ZERO rectangular corners on dives or sharp turns!)
+        // Twin side banks use lateral distance ax strictly so front/back end-caps NEVER stamp transverse lumps across the furrow centerline!
         float ax = abs(vQ.x) * 2.2;
-        float ay = max(0.0, abs(vQ.y) - 0.35) / 0.65 * 2.2;
+        float ay = max(0.0, abs(vQ.y) - 0.50) / 0.50 * 2.2;
         float dCap = length(vec2(ax, ay));
-        float yCap = 1.0 - smoothstep(0.35, 1.0, abs(vQ.y));
+        float yCap = 1.0 - smoothstep(0.50, 1.0, abs(vQ.y));
         float side = clamp(1.0 + vL * sign(vQ.x), 0.35, 1.70);
-        float bank = smoothstep(0.58, 1.08, dCap) * (1.0 - smoothstep(1.12, 1.66 + 0.44 * min(side, 1.0), dCap)) * side;
+        float bank = smoothstep(0.58, 1.08, ax) * (1.0 - smoothstep(1.12, 1.66 + 0.44 * min(side, 1.0), ax)) * side;
         float furrow = 1.0 - smoothstep(0.46, 1.06, dCap);
         // Smooth circular rolling sand wave mound when worm dives beneath the desert
         float mound = 1.0 - smoothstep(0.08, 1.85, dCap);
@@ -601,7 +602,8 @@ function createGpuCapsuleTrail(renderer) {
       void main() { gl_Position = vec4(position.xy, 0.0, 1.0); }
     `,
     fragmentShader: /* glsl */ `
-      void main() { gl_FragColor = vec4(0.007, 0.0075, 0.008, 0.0); }
+      // Exact 1/255 UNORM8 step (0.0042 * 255 = 1.07 -> guaranteed 1 LSB on both floor & round GPUs) every 0.13s (~20s smooth fade!)
+      void main() { gl_FragColor = vec4(0.0042, 0.0042, 0.0044, 0.0); }
     `,
   });
   const fadeScene = new THREE.Scene();
@@ -654,7 +656,7 @@ function createGpuCapsuleTrail(renderer) {
     aSData[i4 + 1] = z;
     // Sleek, tight sand banks hugging the worm's flanks during normal riding; wider rolling ridge only when Diving
     aSData[i4 + 2] = Math.max(2.0, radiusMeters * (m > 0.2 ? 0.72 : 0.44));
-    aSData[i4 + 3] = Math.max(3.2, halfLen);
+    aSData[i4 + 3] = Math.max(2.0, halfLen);
     aDData[i4] = Math.sin(heading);
     aDData[i4 + 1] = -Math.cos(heading);
     aDData[i4 + 2] = clamp(intensity, 0.1, 1.0);
@@ -666,8 +668,8 @@ function createGpuCapsuleTrail(renderer) {
     flushStamps();
     if (!renderer) return;
     fadeAccum += dt;
-    if (fadeAccum >= 0.26) {
-      fadeAccum = 0;
+    if (fadeAccum >= 0.13) {
+      fadeAccum = Math.min(fadeAccum - 0.13, 0.13);
       const prevTarget = renderer.getRenderTarget();
       const prevAutoClear = renderer.autoClear;
       renderer.autoClear = false;
@@ -867,12 +869,12 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
     return vec4(hOut, gOut.x, gOut.y, clamp(darkOut, 0.0, 1.0));
   }
 
-  // Shared Arrakeen desert air haze (warm champagne-gold toward sun, dusty taupe away, brightest along horizon!)
+  // Shared warm Arrakeen desert air haze (toasted amber toward sun, dusty umber away, zero milky whiteout!)
   vec3 refHaze(vec3 v, vec3 sunD, float stormAmt) {
     float s = max(dot(normalize(vec3(v.x, v.y * 0.6, v.z)), sunD), 0.0);
-    vec3 c = mix(vec3(0.29, 0.19, 0.14), vec3(0.58, 0.43, 0.28), smoothstep(-0.7, 0.8, -v.z));
-    c *= 0.84 + 0.36 * exp(-max(v.y, 0.0) * 8.0);
-    c += vec3(0.95, 0.74, 0.48) * pow(s, 5.0) * 0.34 + vec3(1.0, 0.86, 0.62) * pow(s, 28.0) * 0.16;
+    vec3 c = mix(vec3(0.22, 0.13, 0.09), vec3(0.42, 0.27, 0.16), smoothstep(-0.7, 0.8, -v.z));
+    c *= 0.84 + 0.30 * exp(-max(v.y, 0.0) * 8.0);
+    c += vec3(0.92, 0.64, 0.36) * pow(s, 5.0) * 0.22 + vec3(1.0, 0.78, 0.50) * pow(s, 28.0) * 0.10;
     return mix(c, vec3(0.125, 0.050, 0.019) * (0.8 + 1.3 * s), stormAmt * 0.93);
   }
 
@@ -895,7 +897,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
   }
 
   vec3 refAmbient(vec3 n) {
-    return mix(vec3(0.26, 0.17, 0.11), vec3(0.38, 0.31, 0.25), n.y * 0.5 + 0.5) * (1.0 + 0.30 * max(-n.z, 0.0));
+    return mix(vec3(0.18, 0.10, 0.065), vec3(0.28, 0.20, 0.15), n.y * 0.5 + 0.5) * (1.0 + 0.24 * max(-n.z, 0.0));
   }
 
   float sandHash(vec2 p) {
@@ -916,7 +918,7 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
 
   vec2 blownRipple(vec2 r, out float lee) {
     lee = smoothstep(0.08, 0.36, dot(r, vec2(-0.19, -0.98)));
-    return r * (1.0 + 0.22 * lee);
+    return r * (1.0 + 0.36 * lee);
   }
   `;
 
@@ -965,26 +967,28 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         vec3 objectNormal = normalize(vec3(-HData.g, 1.0, -HData.b));
 
         // Real 3D sculpted sand banks (+2.4m), canyons (-1.9m), and LIVE traveling 3D underground Dive waves/craters!
-        // Attenuate 3D VERTEX displacement by both GeoClipmap cell size (clipC <= 2m) AND 3D camera distance so coarse
-        // Overhead rings NEVER boil or crawl across sharp craters, while per-pixel fragment shading stays razor-sharp!
+        // STRICTLY ring-independent height function (depends ONLY on continuous world position & camera distance, NEVER clipC!)
+        // so Ring 0/1/2 seams are 100% crack-free and tracks NEVER pop, jump, or boil as the clipmap snaps!
+        float boxDist = max(abs(clipAt.x - uCameraPos.x), abs(clipAt.y - uCameraPos.z));
         float camDist3D = length(vec3(clipAt.x, sandH, clipAt.y) - uCameraPos);
-        float fineCell = 1.0 - smoothstep(1.6, 3.4, clipC);
-        float deepCarve = (1.0 - smoothstep(95.0, 185.0, camDist3D)) * fineCell;
+        float deepCarve = (1.0 - smoothstep(26.0, 66.0, boxDist)) * (1.0 - smoothstep(95.0, 165.0, camDist3D));
         if (deepCarve > 0.0) {
           vec2 cUV = worldToCarveUV(clipAt);
-          if (cUV.x > 0.006 && cUV.x < 0.994 && cUV.y > 0.006 && cUV.y < 0.994) {
-            // Ring-independent carve filter offset so adjacent clipmap rings match height 1:1 at seams
-            float o = 0.75 / ${CARVE_TEX_SIZE.toFixed(1)};
+          float cEdge = smoothstep(0.004, 0.025, cUV.x) * smoothstep(0.004, 0.025, 1.0 - cUV.x)
+                      * smoothstep(0.004, 0.025, cUV.y) * smoothstep(0.004, 0.025, 1.0 - cUV.y);
+          if (cEdge > 0.0) {
+            // Smoothly widen pre-filter with horizontal distance (ring-independent!) to eliminate 2m-grid vertex swimming
+            float o = mix(0.75, 2.0, smoothstep(24.0, 60.0, boxDist)) / ${CARVE_TEX_SIZE.toFixed(1)};
             vec4 tAvg = 0.25 * (
               texture2D(uCarveMap, cUV + vec2( o,  o)) +
               texture2D(uCarveMap, cUV + vec2(-o,  o)) +
               texture2D(uCarveMap, cUV + vec2( o, -o)) +
               texture2D(uCarveMap, cUV + vec2(-o, -o))
             );
-            sandH += carveH(tAvg) * deepCarve;
+            sandH += carveH(tAvg) * deepCarve * cEdge;
           }
         }
-        float diveWaveFade = (1.0 - smoothstep(115.0, 210.0, camDist3D)) * fineCell;
+        float diveWaveFade = (1.0 - smoothstep(40.0, 72.0, boxDist)) * (1.0 - smoothstep(115.0, 185.0, camDist3D));
         if (diveWaveFade > 0.0) {
           if (uHasDiveWave > 0.5) {
             vec4 dwV = evalDiveWave(clipAt, uTime);
@@ -1052,14 +1056,15 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
 
         vec2 g = H.yz;
         vec2 cUV = worldToCarveUV(sandXZ);
-        float inBounds = step(0.005, cUV.x) * step(cUV.x, 0.995) * step(0.005, cUV.y) * step(cUV.y, 0.995);
+        float inBounds = smoothstep(0.004, 0.025, cUV.x) * smoothstep(0.004, 0.025, 1.0 - cUV.x)
+                       * smoothstep(0.004, 0.025, cUV.y) * smoothstep(0.004, 0.025, 1.0 - cUV.y);
         vec4 T = inBounds * texture2D(uCarveMap, cUV);
         float cut = clamp((T.r + T.g) * 1.6, 0.0, 1.0);
         // Keep ripples alive across the rolling sand mound during underground Dive (T.b > 0), flatten only inside open furrow!
         float ripSuppress = clamp((T.r * (1.0 - T.b * 0.72) + T.g) * 1.45, 0.0, 1.0);
         vec2 tg = vec2(0.0);
         float bankSh = 0.0;
-        if (cut > 0.008) {
+        if (cut > 0.004) {
           // Fast hardware-bilinear 4-tap cross gradient on 1536x1536 UNORM uCarveMap (2.25x faster than 9-tap Sobel, silky smooth!)
           float du = 1.65 / ${CARVE_TEX_SIZE.toFixed(1)};
           float wStep = 2.0 * du * ${CARVE_WORLD_SPAN.toFixed(1)};
@@ -1068,7 +1073,8 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
           float hT = carveH(texture2D(uCarveMap, cUV + vec2(0.0,  du)));
           float hB = carveH(texture2D(uCarveMap, cUV + vec2(0.0, -du)));
           tg = vec2((hR - hL) / wStep, (hB - hT) / wStep);
-          float trailStrength = mix(1.12, 0.70, smoothstep(75.0, 235.0, d));
+          float cutFeather = smoothstep(0.004, 0.06, cut) * inBounds;
+          float trailStrength = mix(1.12, 0.70, smoothstep(75.0, 235.0, d)) * cutFeather;
           g += tg * trailStrength;
 
           // Sunward bank casts crisp soft shadow into furrow floor (sun is toward -Z -> +cUV.y)
@@ -1133,11 +1139,11 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         }
 
         float lee;
-        vec2 rip = blownRipple(r1.xy - 0.5, lee) * 0.62 * nearF * hold
-                 + (r2.xy - 0.5) * 0.24 * midF * (1.0 - 0.80 * steep);
+        vec2 rip = blownRipple(r1.xy - 0.5, lee) * 1.05 * nearF * hold
+                 + (r2.xy - 0.5) * 0.42 * midF * (1.0 - 0.80 * steep);
         if (fine2 > 0.0 && ripSuppress < 1.0) {
           vec4 rF = texture2D(uRippleTex, mat2(0.95, 0.31, -0.31, 0.95) * sandXZ * vec2(0.36, 0.44) + creep * 7.0);
-          rip += (rF.xy - 0.5) * 0.45 * exp(-d * 0.055) * hold * fine2 * (1.0 - ripSuppress);
+          rip += (rF.xy - 0.5) * 0.72 * exp(-d * 0.055) * hold * fine2 * (1.0 - ripSuppress);
         }
         if (cut > 0.02) {
           rip += ((r3.xy - 0.5) * 1.70 * nearF + (texture2D(uRippleTex, sandXZ.yx * 0.23).xy - 0.5) * 1.10 * midF) * cut * (1.0 - T.b * 0.65);
@@ -1151,39 +1157,39 @@ export function createDesertTerrain(sunDir = SUN_DIR, maxAniso = 8, renderer = n
         g += rip;
         vec3 n = normalize(vec3(-g.x, 1.0, -g.y));
 
-        // Arrakeen warm golden-wheat desert albedo: sunlit champagne crests, rich wheat flanks, velvety taupe hollows!
+        // Arrakeen toasted golden-amber / copper-ochre desert albedo (rich sunlit relief, silky umber slip-faces!)
         float big = lay.b;
-        vec3 alb = mix(vec3(0.49, 0.29, 0.15), vec3(0.62, 0.40, 0.22), big);
-        alb = mix(alb, vec3(0.74, 0.53, 0.32), crest * 0.50);
-        alb = mix(alb, vec3(0.39, 0.23, 0.13), dip * 0.48);
+        vec3 alb = mix(vec3(0.38, 0.19, 0.085), vec3(0.54, 0.30, 0.135), big);
+        alb = mix(alb, vec3(0.68, 0.42, 0.20), crest * 0.40);
+        alb = mix(alb, vec3(0.27, 0.135, 0.065), dip * 0.48);
 
         alb *= mix(1.0, 0.72 + 0.56 * grain, exp(-d * 0.03));
         alb *= (1.0 - 0.34 * T.g);
-        alb = mix(alb, vec3(0.74, 0.54, 0.34), T.r * (1.0 - T.b) * 0.22);
+        alb = mix(alb, vec3(0.66, 0.40, 0.20), T.r * (1.0 - T.b) * 0.22);
         float turnedSand = max(smoothstep(0.30, 0.90, T.b), diveW.w);
         alb *= (1.0 - 0.55 * turnedSand * (0.45 + 0.55 * grain));
         if (pierceCr.w > 0.005) {
           alb *= mix(1.0, 0.09, pierceCr.w);
           sh *= (1.0 - pierceCr.w * 0.88);
         }
-        alb *= (1.0 - 0.075 * lee);
+        alb *= (1.0 - 0.14 * lee);
 
-        // Shared Arrakeen SUN lighting, creamy grazing warmth, soft sky relief & luminous backlit dune crests!
-        const vec3 SUN_COL = vec3(1.0, 0.80, 0.58) * 4.0;
+        // Shared warm Arrakeen SUN lighting, rich amber grazing warmth, crisp ripple sky relief & backlit crests!
+        const vec3 SUN_COL = vec3(1.0, 0.70, 0.42) * 3.55;
         float ndl = dot(n, uSunDir);
         float lit = max(ndl * 0.94 + 0.06, 0.0) * sh;
-        vec3 lowGrazing = mix(vec3(1.0, 0.80, 0.58), vec3(1.0), smoothstep(0.02, 0.40, ndl));
+        vec3 lowGrazing = mix(vec3(1.0, 0.72, 0.44), vec3(1.0), smoothstep(0.02, 0.40, ndl));
 
         float relief = dot(n - normalize(vec3(-H.y, 1.0, -H.z)), vec3(0.25, 0.3, -1.0));
-        float skyRel = clamp(1.0 + 0.65 * relief - 0.4 * clamp(n.z, -0.6, 0.6), 0.6, 1.8);
+        float skyRel = clamp(1.0 + 1.10 * relief - 0.4 * clamp(n.z, -0.6, 0.6), 0.6, 1.8);
         vec3 col = alb * (SUN_COL * lit * lowGrazing + refAmbient(n) * skyRel * mix(1.0, 0.86, dip) * (1.0 - 0.52 * T.g));
 
         // Forward scatter through wind-lifted sand near crests + bright sunlit knife-edge ridge line!
         float toSun = max(dot(v, uSunDir), 0.0);
         float fw = pow(toSun, 6.0);
         float fres = pow(1.0 - max(dot(-v, n), 0.0), 4.0);
-        col += vec3(1.0, 0.82, 0.56) * fw * fres * 0.62 * mix(0.35, 1.0, sh);
-        col += vec3(1.0, 0.86, 0.62) * ridge * (0.08 + 0.52 * toSun * toSun * toSun) * sh * (0.5 + 0.5 * fres);
+        col += vec3(1.0, 0.72, 0.42) * fw * fres * 0.55 * mix(0.35, 1.0, sh);
+        col += vec3(1.0, 0.76, 0.46) * ridge * (0.06 + 0.44 * toSun * toSun * toSun) * sh * (0.5 + 0.5 * fres);
 
         // Loose sheen on the way to the sun
         vec3 hv = normalize(uSunDir - v);
